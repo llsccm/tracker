@@ -20,7 +20,17 @@ export const CARD_INSTANCE_STATUSES = [
 
 export type CardInstanceStatus = (typeof CARD_INSTANCE_STATUSES)[number]
 type CardIDSet = Set<CardID>
-type QueryDimension = 'nameIndex' | 'colorIndex' | 'numberIndex' | 'typeIndex'
+export type QueryDimension =
+  | 'nameIndex'
+  | 'colorIndex'
+  | 'numberIndex'
+  | 'typeIndex'
+  | 'statusIndex'
+type CardQuery = {
+  dimension: QueryDimension
+  key: string | number
+  status?: CardInstanceStatus
+}
 
 /**
  * 重构版卡牌副本实例类
@@ -56,7 +66,7 @@ export class CardCounter {
   private dirtyCards: Set<Card>
   // room.cards 只追加实体牌；游标用于发现未显式 addCard 的新增牌并补建倒排索引。
   private roomCardCursor: number
-  declare querySet: CardIDSet
+  declare currentQuery: CardQuery | null
 
   /**
    * @param room - 所属 Room 引用
@@ -73,7 +83,7 @@ export class CardCounter {
     this.cardsByStatusCache = this.createCardsByStatus()
 
     // 当前选中查询集与过滤状态
-    this.querySet = new Set()
+    this.currentQuery = null
     this.cardInstancesCache = [] // 以 ID 为索引的 CardInstance 实例数组
     this.registeredCards = new Set()
     this.dirtyCards = new Set()
@@ -97,6 +107,21 @@ export class CardCounter {
   get cardInstances(): CardInstance[] {
     this.update()
     return this.cardInstancesCache
+  }
+
+  // 保留查询条件，读取时按最新索引筛选，避免弃牌进出后沿用点击时的旧集合。
+  get querySet(): CardIDSet {
+    const query = this.currentQuery
+    if (!query) return new Set()
+
+    this.update()
+    const index = this[query.dimension] as Record<string | number, CardIDSet | undefined>
+    const matchingIDs = index[query.key]
+    if (!matchingIDs) return new Set()
+    if (query.status === undefined) return new Set(matchingIDs)
+
+    const statusIDs = this.statusIndexCache[query.status]
+    return new Set(Array.from(matchingIDs).filter((id) => statusIDs.has(id)))
   }
 
   /**
@@ -317,15 +342,11 @@ export class CardCounter {
   }
 
   /**
-   * 单维度快速过滤查询
-   * @param dimension 'nameIndex' | 'colorIndex' | 'numberIndex' | 'typeIndex'
+   * 设置查询维度及可选的状态筛选
+   * @param dimension 查询索引维度
+   * @param status 可选的卡牌状态筛选
    */
-  query(dimension: QueryDimension, key: string | number): void {
-    const index = this[dimension] as Record<string | number, CardIDSet | undefined>
-    if (index && index[key]) {
-      this.querySet = new Set(Array.from(index[key]))
-    } else {
-      this.querySet.clear()
-    }
+  query(dimension: QueryDimension, key: string | number, status?: CardInstanceStatus): void {
+    this.currentQuery = { dimension, key, status }
   }
 }
