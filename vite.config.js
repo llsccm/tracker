@@ -58,7 +58,7 @@ export default defineConfig(({ mode }) => {
           'run-at': 'document-start',
           description: '三国杀记牌器',
           supportURL: 'https://github.com/llsccm/tracker/issues',
-          icon: 'https://i0.hdslb.com/bfs/new_dyn/17ec41a0ca79633b77399065ab80da3f2138912.png',
+          icon: 'https://i0.hdslb.com/bfs/new_dyn/4b250e9d66e92f864cb86ec26afe1bd93432718.png@128w.avif',
           namespace: 'https://greasyfork.org/scripts/448004',
           match: SCRIPT_MATCH,
           exclude: SCRIPT_EXCLUDE,
