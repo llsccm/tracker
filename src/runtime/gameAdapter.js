@@ -485,12 +485,23 @@ export class GameRuntime {
     if (!seatUIs) return
 
     seatUIs.forEach(({ seat, otherTopManager }) => {
-      if (seat?.playerInfo?.ClientId >= 4e9) return
-      otherTopManager?.createPlayerNameBg()
-      otherTopManager?.createPlayerName()
-      otherTopManager?.UpdatePlayerName(seat.playerInfo)
-      otherTopManager?.SetPlayNameVisible(true)
-      otherTopManager?.layout()
+      if (seat?.playerInfo?.ClientId >= 4e9 || !otherTopManager) return
+      otherTopManager.createPlayerNameBg()
+      otherTopManager.createPlayerName()
+      otherTopManager.UpdatePlayerName(seat.playerInfo)
+      otherTopManager.SetPlayNameVisible(true)
+      otherTopManager.layout()
+    })
+  }
+
+  async botName() {
+    const seatUIs = await wait(() => this.gamescene?.seatContainer?.seatUIs)
+    if (!seatUIs) return
+    seatUIs.forEach(({ seat, otherTopManager }) => {
+      if (seat?.playerInfo?.ClientId < 4e9 || !otherTopManager) return
+      const name = 'AI-' + (seat.playerInfo?.ShowName ?? '')
+      otherTopManager.playerNameTxt.text = name
+      otherTopManager.layout()
     })
   }
 

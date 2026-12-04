@@ -33,6 +33,84 @@ describe('CardCounter 状态索引', () => {
     expect(ids(room.counter.querySet)).toEqual([3, 4])
   })
 
+  it('弃牌查询支持全部与四种花色，排除同花色的其他区域牌', () => {
+    const colors = [1, 2, 3, 4, 1, 2, 3, 4, 0]
+    vi.spyOn(CardConfig.GetInstance(), 'getCard').mockImplementation((id) => ({
+      name: '杀',
+      color: colors[id - 1],
+      spellId: id === 9 ? 8 : 1
+    }))
+    const { room } = createTestRoom({ cardIDs: [1, 2, 3, 4, 5, 6, 7, 8, 9], seatIDs: [1] })
+    room.moveCards([1, 2, 3, 4, 9], {
+      from: { type: 'public', zone: 'pile', position: POSITION_TOP },
+      to: { type: 'public', zone: 'discard', position: POSITION_TOP },
+      cardCount: 5
+    })
+    room.moveCards([5], {
+      from: { type: 'public', zone: 'pile', position: POSITION_TOP },
+      to: { type: 'player', seatID: 1, subZone: 'hand' },
+      cardCount: 1
+    })
+    room.moveCards([6], {
+      from: { type: 'public', zone: 'pile', position: POSITION_TOP },
+      to: { type: 'public', zone: 'exile', position: POSITION_TOP },
+      cardCount: 1
+    })
+
+    room.counter.query('statusIndex', CARD_INSTANCE_STATUS.DISCARD)
+    expect(ids(room.counter.querySet)).toEqual([1, 2, 3, 4, 9])
+    for (const color of [1, 2, 3, 4]) {
+      room.counter.query('colorIndex', color, CARD_INSTANCE_STATUS.DISCARD)
+      expect(ids(room.counter.querySet)).toEqual([color])
+    }
+
+    room.counter.query('nameIndex', '杀')
+    expect(ids(room.counter.querySet)).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9])
+    room.counter.query('nameIndex', '不存在的牌')
+    expect(room.counter.querySet.size).toBe(0)
+  })
+
+  it('弃牌花色查询随牌的进入、获得、洗回和游戏外新牌实时更新', () => {
+    vi.spyOn(CardConfig.GetInstance(), 'getCard').mockImplementation(() => ({
+      name: '杀',
+      color: 1,
+      spellId: 1
+    }))
+    const { room } = createTestRoom({ cardIDs: [1, 2], seatIDs: [1] })
+    room.counter.query('colorIndex', 1, CARD_INSTANCE_STATUS.DISCARD)
+    expect(room.counter.querySet.size).toBe(0)
+
+    room.moveCards([1], {
+      from: { type: 'public', zone: 'pile', position: POSITION_TOP },
+      to: { type: 'public', zone: 'discard', position: POSITION_TOP },
+      cardCount: 1
+    })
+    expect(ids(room.counter.querySet)).toEqual([1])
+
+    room.moveCards([1], {
+      from: { type: 'public', zone: 'discard', position: POSITION_TOP },
+      to: { type: 'player', seatID: 1, subZone: 'hand' },
+      cardCount: 1
+    })
+    expect(room.counter.querySet.size).toBe(0)
+
+    room.moveCards([1], {
+      from: { type: 'player', seatID: 1, subZone: 'hand' },
+      to: { type: 'public', zone: 'discard', position: POSITION_TOP },
+      cardCount: 1
+    })
+    room.shufflePile({ cardCount: 2 })
+    expect(room.counter.querySet.size).toBe(0)
+
+    const [externalCard] = room.createExternalCards([3], 1)
+    room.moveCards([externalCard.id], {
+      from: { type: 'outside' },
+      to: { type: 'public', zone: 'discard', position: POSITION_TOP },
+      cardCount: 1
+    })
+    expect(ids(room.counter.querySet)).toEqual([3])
+  })
+
   it('按未知、出现、弃牌、移出游戏四类同步派生索引', () => {
     const { room } = createTestRoom({ cardIDs: [1, 2, 3, 4, 5], seatIDs: [1] })
 

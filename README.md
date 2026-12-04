@@ -1,4 +1,10 @@
+<p align="center">
+  <img src="docs/assets/tracker-logo-512.png" alt="三国杀小抄 Lite Logo" width="128">
+</p>
+
 # 三国杀小抄 Lite
+
+![三国杀小抄 Lite](docs/assets/tracker.gif)
 
 ![GitHub Release](https://img.shields.io/github/v/release/llsccm/tracker)
 [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/llsccm/tracker)

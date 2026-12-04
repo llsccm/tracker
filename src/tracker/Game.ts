@@ -61,6 +61,7 @@ export class GameState {
   declare isRoguelike1v1: boolean
   declare isSWJG: boolean
   declare isShenFen: boolean
+  declare isHuaiJiu: boolean
   /** 房间人数 由 Room 同步 */
   declare size: number | undefined
 
@@ -148,6 +149,7 @@ export class GameState {
     this.isRoguelike1v1 = false
     this.isSWJG = false
     this.isShenFen = false
+    this.isHuaiJiu = false
     this.needShowName = false
   }
 
@@ -234,8 +236,7 @@ export class GameState {
   }
 
   updateRecordInfo({ gameId, matchName }: GameRecordInitInfo): void {
-    // gameId 是 64 位整数，按高低位比较，不能转换成可能丢失精度的 Number。
-    const gameKey = gameId ? `${gameId.high >>> 0}:${gameId.low >>> 0}` : null
+    const gameKey = gameId ? getGameKey(gameId) : null
     if (gameKey && gameKey !== this.currentGameKey) {
       this.resetGameInfo()
       this.currentGameKey = gameKey
@@ -247,10 +248,19 @@ export class GameState {
     this.applyRecordMode()
   }
 
+  isCurrentGame(gameId: NonNullable<GameRecordInitInfo['gameId']>): boolean {
+    return getGameKey(gameId) === this.currentGameKey
+  }
+
+  isOtherGame(gameId: NonNullable<GameRecordInitInfo['gameId']>): boolean {
+    return this.currentGameKey !== null && !this.isCurrentGame(gameId)
+  }
+
   private applyRecordMode(): void {
     const matchName = this.recordMatchName
     if (!matchName) return
     this.isShenFen = matchName.includes('身份演武')
+    this.isHuaiJiu = matchName.includes('怀旧身份')
     this.isDouDiZhu = matchName.includes('斗地主')
     this.isRoguelike1v1 = matchName === '单骑无双'
     this.needShowName =
@@ -373,6 +383,11 @@ export class GameState {
   private clearStateStore(): void {
     this.stateStore.clear()
   }
+}
+
+function getGameKey(gameId: NonNullable<GameRecordInitInfo['gameId']>): string {
+  // gameId 是 64 位整数，按无符号高低位比较，不能转换成可能丢失精度的 Number。
+  return `${gameId.high >>> 0}:${gameId.low >>> 0}`
 }
 
 function getStateStoreKey(scope: GameStateScope, stateKey: GameStateKey): StoredGameStateKey {

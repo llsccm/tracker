@@ -17,6 +17,7 @@ import {
 } from './dirtyRenderState'
 import type { Player } from '@/tracker/model'
 import type { Room } from '../Room'
+import type { CardInstanceStatus, QueryDimension } from '../projection/CardCounter'
 
 let currentRoom: Room | null = null
 let doc: Document | null = null
@@ -123,11 +124,16 @@ function flushRender(): void {
 
 /**
  * 设置查询条件并重绘查询面板
- * @param dimension - 'nameIndex' | 'numberIndex' | 'colorIndex' | 'typeIndex'
+ * @param dimension 查询索引维度
  */
-export function setQuery(dimension: string, key: string | number): void {
+export function setQuery(
+  dimension: QueryDimension,
+  key: string | number,
+  status?: CardInstanceStatus
+): void {
   if (!currentRoom?.isDeckReady || !doc) return
-  currentRoom.counter.query(dimension as any, key)
+  currentRoom.counter.query(dimension, key, status)
+  renderStatistics(currentRoom, doc)
   renderQueryPanel(currentRoom, doc)
 }
 
@@ -146,7 +152,7 @@ export function reset(): void {
 }
 
 function clearRenderedContent(targetDoc: Document): void {
-  for (const id of ['type1', 'type2', 'type3', 'type4']) {
+  for (const id of ['type1', 'type2', 'type3', 'type4', 'discardFilters']) {
     targetDoc.getElementById(id)?.replaceChildren()
   }
 

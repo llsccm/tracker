@@ -1,6 +1,6 @@
 import { CardConfig } from '@/config'
 import { createQueryButton } from './cardButton'
-import { CARD_INSTANCE_STATUSES } from '../projection/CardCounter'
+import { CARD_INSTANCE_STATUS, CARD_INSTANCE_STATUSES } from '../projection/CardCounter'
 import type { CardInstance } from '../projection/CardCounter'
 import type { Room } from '../Room'
 
@@ -14,7 +14,16 @@ export function renderQueryPanel(room: Room, doc: Document): void {
   div.replaceChildren()
 
   const counter = room.counter
-  if (!counter.querySet || counter.querySet.size === 0) return
+  const query = counter.currentQuery
+  const showingDiscard =
+    query?.status === CARD_INSTANCE_STATUS.DISCARD ||
+    (query?.dimension === 'statusIndex' && query.key === CARD_INSTANCE_STATUS.DISCARD)
+  div.dataset.queryStatus = showingDiscard ? 'discard' : ''
+  const querySet = counter.querySet
+  if (querySet.size === 0) {
+    if (showingDiscard) div.textContent = '暂无符合条件的弃牌'
+    return
+  }
 
   const instance = CardConfig.GetInstance()
   const grouped = CARD_INSTANCE_STATUSES.map(() => [] as CardInstance[])
@@ -22,7 +31,7 @@ export function renderQueryPanel(room: Room, doc: Document): void {
   const cardInstances = counter.cardInstances
 
   instance.cardIDsOrder
-    .filter((id) => counter.querySet.has(id))
+    .filter((id) => querySet.has(id))
     .forEach((id) => {
       const inst = cardInstances[id]
       if (!inst) return
