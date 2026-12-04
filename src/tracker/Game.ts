@@ -61,6 +61,7 @@ export class GameState {
   declare isRoguelike1v1: boolean
   declare isSWJG: boolean
   declare isShenFen: boolean
+  declare isHuaiJiu: boolean
   /** 房间人数 由 Room 同步 */
   declare size: number | undefined
 
@@ -148,6 +149,7 @@ export class GameState {
     this.isRoguelike1v1 = false
     this.isSWJG = false
     this.isShenFen = false
+    this.isHuaiJiu = false
     this.needShowName = false
   }
 
@@ -258,6 +260,7 @@ export class GameState {
     const matchName = this.recordMatchName
     if (!matchName) return
     this.isShenFen = matchName.includes('身份演武')
+    this.isHuaiJiu = matchName.includes('怀旧身份')
     this.isDouDiZhu = matchName.includes('斗地主')
     this.isRoguelike1v1 = matchName === '单骑无双'
     this.needShowName =

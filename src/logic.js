@@ -143,6 +143,8 @@ export function logic(msg) {
         // 新录像两个消息都有 旧录像只有这个消息
         handleRecordStartGame(msg)
         if (globalConfig.showNameSwitch && Game.needShowName) laya.showName()
+        // 显示怀旧身份的AI玩家
+        if (globalConfig.showNameSwitch && Game.isHuaiJiu) laya.botName()
         break
 
       // 山河图等模式的座位临时显隐
