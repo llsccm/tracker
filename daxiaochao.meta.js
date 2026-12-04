@@ -1,11 +1,11 @@
 // ==UserScript==
 // @name         三国杀小抄 Lite
 // @namespace    https://greasyfork.org/scripts/448004
-// @version      0.21.2
+// @version      0.21.3
 // @author       三国杀小抄
 // @description  三国杀记牌器
 // @license      GPL-3.0-or-later
-// @icon         https://i0.hdslb.com/bfs/new_dyn/17ec41a0ca79633b77399065ab80da3f2138912.png
+// @icon         https://i0.hdslb.com/bfs/new_dyn/4b250e9d66e92f864cb86ec26afe1bd93432718.png@128w.avif
 // @homepage     https://github.com/llsccm/tracker#readme
 // @homepageURL  https://github.com/llsccm/tracker#readme
 // @source       https://github.com/llsccm/tracker.git

@@ -1,11 +1,11 @@
 // ==UserScript==
 // @name         三国杀小抄 Lite
 // @namespace    https://greasyfork.org/scripts/448004
-// @version      0.21.2
+// @version      0.21.3
 // @author       三国杀小抄
 // @description  三国杀记牌器
 // @license      GPL-3.0-or-later
-// @icon         https://i0.hdslb.com/bfs/new_dyn/17ec41a0ca79633b77399065ab80da3f2138912.png
+// @icon         https://i0.hdslb.com/bfs/new_dyn/4b250e9d66e92f864cb86ec26afe1bd93432718.png@128w.avif
 // @homepage     https://github.com/llsccm/tracker#readme
 // @homepageURL  https://github.com/llsccm/tracker#readme
 // @source       https://github.com/llsccm/tracker.git
@@ -1795,6 +1795,7 @@
 			this.isRoguelike1v1 = false;
 			this.isSWJG = false;
 			this.isShenFen = false;
+			this.isHuaiJiu = false;
 			this.needShowName = false;
 		}
 		setGeneral(seatID, generalID, index = 0, _an = false) {
@@ -1848,7 +1849,7 @@
 			this.configHandCardsRejected = false;
 		}
 		updateRecordInfo({ gameId, matchName }) {
-			const gameKey = gameId ? `${gameId.high >>> 0}:${gameId.low >>> 0}` : null;
+			const gameKey = gameId ? getGameKey(gameId) : null;
 			if (gameKey && gameKey !== this.currentGameKey) {
 				this.resetGameInfo();
 				this.currentGameKey = gameKey;
@@ -1857,10 +1858,17 @@
 			this.recordMatchName = matchName;
 			this.applyRecordMode();
 		}
+		isCurrentGame(gameId) {
+			return getGameKey(gameId) === this.currentGameKey;
+		}
+		isOtherGame(gameId) {
+			return this.currentGameKey !== null && !this.isCurrentGame(gameId);
+		}
 		applyRecordMode() {
 			const matchName = this.recordMatchName;
 			if (!matchName) return;
 			this.isShenFen = matchName.includes("身份演武");
+			this.isHuaiJiu = matchName.includes("怀旧身份");
 			this.isDouDiZhu = matchName.includes("斗地主");
 			this.isRoguelike1v1 = matchName === "单骑无双";
 			this.needShowName = this.isDouDiZhu || this.isRoguelike1v1 || matchName === "新欢乐排位" || matchName.includes("cmk");
@@ -1938,6 +1946,9 @@
 			this.stateStore.clear();
 		}
 	};
+	function getGameKey(gameId) {
+		return `${gameId.high >>> 0}:${gameId.low >>> 0}`;
+	}
 	function getStateStoreKey(scope, stateKey) {
 		const numericKey = Number(stateKey);
 		return `${scope}:${Number.isNaN(numericKey) ? String(stateKey) : String(numericKey)}`;
@@ -4183,7 +4194,7 @@
 			this.typeIndex = Array.from({ length: 4 }, () => new Set());
 			this.statusIndexCache = this.createStatusIndex();
 			this.cardsByStatusCache = this.createCardsByStatus();
-			this.querySet = new Set();
+			this.currentQuery = null;
 			this.cardInstancesCache = [];
 			this.registeredCards = new Set();
 			this.dirtyCards = new Set();
@@ -4202,6 +4213,16 @@
 		get cardInstances() {
 			this.update();
 			return this.cardInstancesCache;
+		}
+		get querySet() {
+			const query = this.currentQuery;
+			if (!query) return new Set();
+			this.update();
+			const matchingIDs = this[query.dimension][query.key];
+			if (!matchingIDs) return new Set();
+			if (query.status === void 0) return new Set(matchingIDs);
+			const statusIDs = this.statusIndexCache[query.status];
+			return new Set(Array.from(matchingIDs).filter((id) => statusIDs.has(id)));
 		}
 		initInstances() {
 			this.room.unlocatedIdentities.forEach((cardID) => {
@@ -4310,10 +4331,12 @@
 			this.cardsByStatusCache[CARD_INSTANCE_STATUS.UNKNOWN].add(card);
 			this.dirtyCards.delete(card);
 		}
-		query(dimension, key) {
-			const index = this[dimension];
-			if (index && index[key]) this.querySet = new Set(Array.from(index[key]));
-			else this.querySet.clear();
+		query(dimension, key, status) {
+			this.currentQuery = {
+				dimension,
+				key,
+				status
+			};
 		}
 	};
 	var CardLocationIndex = class {
@@ -11314,15 +11337,43 @@
 		"hongsha",
 		"heisha"
 	];
+	var DISCARD_FILTERS = [
+		{
+			color: 0,
+			label: "全部",
+			title: "全部弃牌"
+		},
+		{
+			color: 1,
+			label: "♥",
+			title: "红桃"
+		},
+		{
+			color: 2,
+			label: "♦",
+			title: "方片"
+		},
+		{
+			color: 3,
+			label: "♠",
+			title: "黑桃"
+		},
+		{
+			color: 4,
+			label: "♣",
+			title: "梅花"
+		}
+	];
 	function buildCardTypeButtons(room, doc, onQuery) {
 		const counter = room.counter;
 		const instance = CardConfig.GetInstance();
 		for (const id of [
-			1,
-			2,
-			3,
-			4
-		]) doc.getElementById("type" + id)?.replaceChildren();
+			"type1",
+			"type2",
+			"type3",
+			"type4",
+			"discardFilters"
+		]) doc.getElementById(id)?.replaceChildren();
 		for (const name of Object.keys(counter.nameIndex)) {
 			const ids = counter.nameIndex[name];
 			if (!ids || !ids.size) continue;
@@ -11348,6 +11399,25 @@
 			button.textContent = number === 0 ? "闪电牌" : String(n2N(number));
 			button.onclick = () => onQuery("numberIndex", number);
 			numberContainer.appendChild(button);
+		}
+		const discardContainer = doc.getElementById("discardFilters");
+		if (!discardContainer) return;
+		for (const { color, label, title } of DISCARD_FILTERS) {
+			const button = doc.createElement("button");
+			button.type = "button";
+			button.id = "discardColor" + color;
+			button.className = "cardType";
+			button.textContent = label;
+			button.title = title;
+			button.setAttribute("aria-pressed", "false");
+			button.onclick = () => {
+				if (color === 0) {
+					onQuery("statusIndex", CARD_INSTANCE_STATUS.DISCARD);
+					return;
+				}
+				onQuery("colorIndex", color, CARD_INSTANCE_STATUS.DISCARD);
+			};
+			discardContainer.appendChild(button);
 		}
 	}
 	function renderStatistics(room, doc) {
@@ -11378,6 +11448,20 @@
 			const lb = doc.getElementById(COLOR_MAP[c]);
 			if (!lb) continue;
 			lb.innerHTML = lb.innerHTML.replace(/-?\d+|\?/, hasFullHistory ? String(n) : "?");
+		}
+		const discardSet = counter.statusIndex[CARD_INSTANCE_STATUS.DISCARD];
+		const query = counter.currentQuery;
+		const showingDiscard = query?.status === CARD_INSTANCE_STATUS.DISCARD || query?.dimension === "statusIndex" && query.key === CARD_INSTANCE_STATUS.DISCARD;
+		const selectedColor = query?.dimension === "colorIndex" ? query.key : 0;
+		for (const { color, label, title } of DISCARD_FILTERS) {
+			const button = doc.getElementById("discardColor" + color);
+			if (!button) continue;
+			const count = color === 0 ? discardSet.size : countInSet(counter.colorIndex[color], discardSet);
+			button.textContent = color === 0 ? label : `${label} ${count}`;
+			button.className = count > 0 ? "cardType active" : "cardType inactive";
+			button.title = `${title}：${count} 张`;
+			button.setAttribute("aria-label", `${title}：${count} 张`);
+			button.setAttribute("aria-pressed", String(showingDiscard && selectedColor === color));
 		}
 	}
 	function countInSet(set, target) {
@@ -11437,11 +11521,18 @@
 		if (!div) return;
 		div.replaceChildren();
 		const counter = room.counter;
-		if (!counter.querySet || counter.querySet.size === 0) return;
+		const query = counter.currentQuery;
+		const showingDiscard = query?.status === CARD_INSTANCE_STATUS.DISCARD || query?.dimension === "statusIndex" && query.key === CARD_INSTANCE_STATUS.DISCARD;
+		div.dataset.queryStatus = showingDiscard ? "discard" : "";
+		const querySet = counter.querySet;
+		if (querySet.size === 0) {
+			if (showingDiscard) div.textContent = "暂无符合条件的弃牌";
+			return;
+		}
 		const instance = CardConfig.GetInstance();
 		const grouped = CARD_INSTANCE_STATUSES.map(() => []);
 		const cardInstances = counter.cardInstances;
-		instance.cardIDsOrder.filter((id) => counter.querySet.has(id)).forEach((id) => {
+		instance.cardIDsOrder.filter((id) => querySet.has(id)).forEach((id) => {
 			const inst = cardInstances[id];
 			if (!inst) return;
 			grouped[inst.status]?.push(inst);
@@ -11906,9 +11997,10 @@
 		if (shouldRenderPlayerHands && !playerOrderResolved) return;
 		finishDirtyRender(currentRoom, renderState);
 	}
-	function setQuery(dimension, key) {
+	function setQuery(dimension, key, status) {
 		if (!currentRoom?.isDeckReady || !doc) return;
-		currentRoom.counter.query(dimension, key);
+		currentRoom.counter.query(dimension, key, status);
+		renderStatistics(currentRoom, doc);
 		renderQueryPanel(currentRoom, doc);
 	}
 	function reset() {
@@ -11927,7 +12019,8 @@
 			"type1",
 			"type2",
 			"type3",
-			"type4"
+			"type4",
+			"discardFilters"
 		]) targetDoc.getElementById(id)?.replaceChildren();
 		getPanelContentInner(targetDoc.getElementById("button"))?.replaceChildren();
 		for (const id of [
@@ -11985,6 +12078,42 @@
 		getSeatUIs: () => readSeatUIs(),
 		logger: trackerLogger
 	});
+	function bindPointerDrag(handle, { onStart, onMove, onStop }) {
+		let activePointerId = null;
+		const releasePointer = () => {
+			const pointerId = activePointerId;
+			activePointerId = null;
+			if (pointerId !== null && handle.hasPointerCapture?.(pointerId)) handle.releasePointerCapture?.(pointerId);
+		};
+		const start = (event) => {
+			if (activePointerId !== null || event.isPrimary === false) return;
+			if (event.button !== void 0 && event.button !== 0) return;
+			if (onStart(event) === false) return;
+			activePointerId = event.pointerId ?? 0;
+			handle.setPointerCapture?.(activePointerId);
+		};
+		const move = (event) => {
+			if ((event.pointerId ?? 0) !== activePointerId) return;
+			onMove(event);
+		};
+		const stop = (event) => {
+			if ((event.pointerId ?? 0) !== activePointerId) return;
+			releasePointer();
+			onStop(event);
+		};
+		const listeners = [
+			["pointerdown", start],
+			["pointermove", move],
+			["pointerup", stop],
+			["pointercancel", stop],
+			["lostpointercapture", stop]
+		];
+		for (const [type, listener] of listeners) handle.addEventListener(type, listener);
+		return () => {
+			releasePointer();
+			for (const [type, listener] of listeners) handle.removeEventListener(type, listener);
+		};
+	}
 	var boundPenetrationDocs = new WeakSet();
 	function addDragHint() {
 		var sidebarHint = document.createElement("div");
@@ -12001,7 +12130,6 @@
 		const container = document.getElementById("tracker-shell");
 		const sidebarHint = document.getElementById("sidebarHint");
 		if (!draggable || !container) return;
-		let activePointerId = null;
 		let hasMoved = false;
 		let startX = 0;
 		let startY = 0;
@@ -12024,9 +12152,7 @@
 			container.style.transform = "translate(0px, 0px)";
 		};
 		const startDrag = (e) => {
-			if (activePointerId !== null || e.isPrimary === false) return;
-			if (e.button !== void 0 && e.button !== 0) return;
-			if (e.target?.closest?.("#toggle-me")) return;
+			if (e.target?.closest?.("#toggle-me")) return false;
 			const current = readTranslate(container);
 			translateX = current.x;
 			translateY = current.y;
@@ -12036,17 +12162,14 @@
 			baseLeft = rect.left - current.x;
 			baseTop = rect.top - current.y;
 			containerWidth = rect.width || 230;
-			activePointerId = e.pointerId ?? 0;
 			hasMoved = false;
 			startX = e.clientX ?? 0;
 			startY = e.clientY ?? 0;
 			draggable.style.cursor = "grabbing";
 			container.style.userSelect = "none";
 			container.style.willChange = "transform";
-			draggable.setPointerCapture?.(activePointerId);
 		};
 		const onDrag = (e) => {
-			if ((e.pointerId ?? 0) !== activePointerId) return;
 			hasMoved = true;
 			if (sidebarHint) sidebarHint.style.display = "flex";
 			const clientX = e.clientX ?? startX;
@@ -12070,9 +12193,6 @@
 			if (sidebarHint) sidebarHint.style.backgroundColor = viewportWidth - clientX < 25 ? "rgba(55, 40, 32, 1)" : "rgba(55, 40, 32, 0.8)";
 		};
 		const stopDrag = (e) => {
-			if ((e.pointerId ?? 0) !== activePointerId) return;
-			const pointerId = activePointerId;
-			activePointerId = null;
 			if (pendingFrame) {
 				if (typeof cancelAnimationFrame === "function") cancelAnimationFrame(rafId);
 				pendingFrame = false;
@@ -12082,7 +12202,6 @@
 			draggable.style.cursor = "grab";
 			container.style.userSelect = "";
 			container.style.willChange = "auto";
-			if (draggable.hasPointerCapture?.(pointerId)) draggable.releasePointerCapture?.(pointerId);
 			if (e.type !== "pointercancel" && e.type !== "lostpointercapture") {
 				const finalClientX = e.clientX ?? startX;
 				if (hasMoved && getLayoutViewportWidth() - finalClientX < 25 && draggable.id === "header") {
@@ -12092,11 +12211,11 @@
 			}
 			if (hasMoved) container.style.transform = `translate(${translateX}px, ${translateY}px)`;
 		};
-		draggable.addEventListener("pointerdown", startDrag);
-		draggable.addEventListener("pointermove", onDrag);
-		draggable.addEventListener("pointerup", stopDrag);
-		draggable.addEventListener("pointercancel", stopDrag);
-		draggable.addEventListener("lostpointercapture", stopDrag);
+		bindPointerDrag(draggable, {
+			onStart: startDrag,
+			onMove: onDrag,
+			onStop: stopDrag
+		});
 	}
 	function bindSorderPenetration() {
 		if (boundPenetrationDocs.has(document)) return;
@@ -12241,42 +12360,28 @@
 	}
 	function bindDrag(element, handle, state) {
 		state.cleanupDrag?.();
-		let pointerId = null;
 		let offsetX = 0;
 		let offsetY = 0;
 		const move = (event) => {
-			if (event.pointerId !== pointerId) return;
 			state.lastPosition = setPosition(element, event.clientX - offsetX, event.clientY - offsetY);
 		};
-		const stop = (event) => {
-			if (event.pointerId !== pointerId) return;
-			pointerId = null;
+		const stop = () => {
 			element.classList.remove("is-dragging");
-			if (handle.hasPointerCapture?.(event.pointerId)) handle.releasePointerCapture?.(event.pointerId);
 		};
 		const start = (event) => {
-			if (pointerId !== null || event.isPrimary === false || event.button !== 0) return;
 			const rect = element.getBoundingClientRect();
-			pointerId = event.pointerId;
 			offsetX = event.clientX - rect.left;
 			offsetY = event.clientY - rect.top;
 			element.classList.add("is-dragging");
-			handle.setPointerCapture?.(pointerId);
 		};
-		handle.addEventListener("pointerdown", start);
-		handle.addEventListener("pointermove", move);
-		handle.addEventListener("pointerup", stop);
-		handle.addEventListener("pointercancel", stop);
-		handle.addEventListener("lostpointercapture", stop);
+		const cleanup = bindPointerDrag(handle, {
+			onStart: start,
+			onMove: move,
+			onStop: stop
+		});
 		state.cleanupDrag = () => {
-			if (pointerId !== null && handle.hasPointerCapture?.(pointerId)) handle.releasePointerCapture?.(pointerId);
-			pointerId = null;
-			element.classList.remove("is-dragging");
-			handle.removeEventListener("pointerdown", start);
-			handle.removeEventListener("pointermove", move);
-			handle.removeEventListener("pointerup", stop);
-			handle.removeEventListener("pointercancel", stop);
-			handle.removeEventListener("lostpointercapture", stop);
+			cleanup();
+			stop();
 			state.cleanupDrag = null;
 		};
 	}
@@ -13637,12 +13742,22 @@
 			const seatUIs = await wait(() => this.gamescene?.seatContainer?.seatUIs);
 			if (!seatUIs) return;
 			seatUIs.forEach(({ seat, otherTopManager }) => {
-				if (seat?.playerInfo?.ClientId >= 4e9) return;
-				otherTopManager?.createPlayerNameBg();
-				otherTopManager?.createPlayerName();
-				otherTopManager?.UpdatePlayerName(seat.playerInfo);
-				otherTopManager?.SetPlayNameVisible(true);
-				otherTopManager?.layout();
+				if (seat?.playerInfo?.ClientId >= 4e9 || !otherTopManager) return;
+				otherTopManager.createPlayerNameBg();
+				otherTopManager.createPlayerName();
+				otherTopManager.UpdatePlayerName(seat.playerInfo);
+				otherTopManager.SetPlayNameVisible(true);
+				otherTopManager.layout();
+			});
+		}
+		async botName() {
+			const seatUIs = await wait(() => this.gamescene?.seatContainer?.seatUIs);
+			if (!seatUIs) return;
+			seatUIs.forEach(({ seat, otherTopManager }) => {
+				if (seat?.playerInfo?.ClientId < 4e9 || !otherTopManager) return;
+				const name = "AI-" + (seat.playerInfo?.ShowName ?? "");
+				otherTopManager.playerNameTxt.text = name;
+				otherTopManager.layout();
 			});
 		}
 		blockPowerSlogan() {
@@ -14621,20 +14736,24 @@
 	var gameOverFallbackTimer = null;
 	var gameOverTask = null;
 	var gameOverHandled = false;
+	var gameCleanedUp = false;
 	function cancelGameOverTask({ resetForNewGame = false } = {}) {
 		if (gameOverFallbackTimer !== null) {
 			clearTimeout(gameOverFallbackTimer);
 			gameOverFallbackTimer = null;
 		}
 		gameOverTask = null;
-		if (resetForNewGame) gameOverHandled = false;
+		if (resetForNewGame) {
+			gameOverHandled = false;
+			gameCleanedUp = false;
+		}
 	}
 	function isCurrentGameOverTask(task) {
 		return gameOverTask === task;
 	}
 	async function closeGameOverWindows(task) {
 		if (!isCurrentGameOverTask(task)) return;
-		for (const windowName of task.windowNames) await waitAndCloseGameOverWindow(task, windowName);
+		for (const windowName of task) await waitAndCloseGameOverWindow(task, windowName);
 		if (isCurrentGameOverTask(task)) cancelGameOverTask();
 	}
 	async function waitAndCloseGameOverWindow(task, windowName) {
@@ -14645,7 +14764,7 @@
 				if (!canClose()) return true;
 				const win = laya.GetWindow(windowName);
 				return win?.visible ? win : null;
-			});
+			}, 10, 250, { immediate: true });
 			if (!canClose() || !win || win === true) return;
 			await wait(() => !canClose() || win.destroyed || !win.isShowWait, 5, 250, { immediate: true });
 			if (win.destroyed) return;
@@ -14655,19 +14774,23 @@
 			console.warn("[game-over] 关闭结算窗口失败", windowName, e);
 		}
 	}
-	function handleGameOver() {
-		if (gameOverHandled) return;
+	function handleGameOver(data) {
+		if (gameOverHandled || Game.isOtherGame(data.game_id)) return;
 		if (gameOverTask !== null) {
-			finishGameOver(gameOverTask);
+			finishGameOver(gameOverTask, data);
 			return;
 		}
 		const windowNames = Game.isShanHeTu ? ["GameResultWindow"] : ["GameResultWindow", "GameMvpWindow"];
-		const task = { windowNames: new Set(windowNames) };
+		const task = new Set(windowNames);
 		gameOverTask = task;
-		gameOverFallbackTimer = setTimeout(() => finishGameOver(task), 2e3);
+		gameOverFallbackTimer = setTimeout(() => finishGameOver(task, data), 1200);
 	}
-	function finishGameOver(task) {
+	function finishGameOver(task, data) {
 		if (!isCurrentGameOverTask(task) || gameOverHandled) return;
+		if (Game.isOtherGame(data.game_id)) {
+			cancelGameOverTask();
+			return;
+		}
 		gameOverHandled = true;
 		if (gameOverFallbackTimer !== null) {
 			clearTimeout(gameOverFallbackTimer);
@@ -14682,10 +14805,11 @@
 		closeGameOverWindows(task);
 	}
 	function handleLeaveTable() {
-		cancelGameOverTask();
 		cleanupGame();
 	}
 	function cleanupGame() {
+		if (gameCleanedUp) return;
+		gameCleanedUp = true;
 		Game.isPassed = null;
 		laya.zhanfaMap.clear();
 		Game.end();
@@ -15448,7 +15572,7 @@
 		return response.text();
 	}
 	var iframe = null;
-	var version = "0.21.2";
+	var version = "0.21.3";
 	var GAME_SIZE_DEBOUNCE_MS = 150;
 	function getTrackedHandNumbers(seatID) {
 		const config = CardConfig.GetInstance();
@@ -15628,7 +15752,7 @@
 			} else {
 				container.classList.remove("collapsed");
 				toggle.innerText = "-";
-				document.getElementById("title").innerText = "三国杀小抄0.21.2";
+				document.getElementById("title").innerText = "三国杀小抄0.21.3";
 				expandJiePanel({ defer: true });
 			}
 		};
@@ -15756,6 +15880,7 @@
 				case "decodeGsClientUserSeatFlagNtf":
 					handleRecordStartGame(msg);
 					if (globalConfig.showNameSwitch && Game.needShowName) laya.showName();
+					if (globalConfig.showNameSwitch && Game.isHuaiJiu) laya.botName();
 					break;
 				case "MsgGamePlayerShowStatusNtf":
 					tracker.setTrackerPlayerShowStatuses(msg.SeatData);
@@ -15773,7 +15898,7 @@
 					if (msg.isPassed) Game.isPassed = msg.isPassed;
 					break;
 				case "MsgGameOver":
-					handleGameOver();
+					handleGameOver(ProtoObj);
 					break;
 				case "ClientLeavetableRep":
 					handleLeaveTable();
