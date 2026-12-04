@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/assets/tracker-logo.png" alt="三国杀小抄 Lite Logo" width="160">
+  <img src="docs/assets/tracker-logo-512.png" alt="三国杀小抄 Lite Logo" width="128">
 </p>
 
 # 三国杀小抄 Lite
