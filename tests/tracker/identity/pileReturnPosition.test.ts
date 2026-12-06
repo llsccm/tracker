@@ -128,6 +128,118 @@ describe('回堆位置与匿名身份', () => {
     expect(errorSpy).not.toHaveBeenCalled()
   })
 
+  it.each([
+    { cardIDs: [], SpellID: 7180 },
+    { cardIDs: [0], SpellID: 7180 },
+    { cardIDs: [], SpellID: 4567 }
+  ])(
+    'MoveType=7 技能 $SpellID 弃牌堆全暗回顶 $cardIDs 不按端点确定具体身份',
+    ({ cardIDs, SpellID }) => {
+      const { controller, room, pile, errorSpy } = createHarness()
+      controller.syncTrackerMove(protocolMove({ CardIDs: [17, 18], CardCount: 2, ToZone: 2 }))
+      controller.revealTrackerCards({ type: 'public', zoneName: 'pile' }, [19])
+      const originalPileCard = pile.cards[0]
+
+      controller.syncTrackerMove(
+        protocolMove({
+          CardIDs: cardIDs,
+          CardCount: 1,
+          FromZone: 2,
+          FromPosition: POSITION_RANDOM,
+          ToID: 255,
+          ToZone: 1,
+          ToPosition: POSITION_TOP,
+          MoveType: 7,
+          SpellID
+        })
+      )
+
+      expect(pile.cards).toHaveLength(2)
+      expect(pile.cards[0]).toBe(originalPileCard)
+      expect(pile.cards[0]).toMatchObject({ id: 19, isKnown: true })
+      expect(pile.cards.at(-1)!.isAnonymous).toBe(true)
+      expect(pile.cards.at(-1)!.isKnown).toBe(false)
+      expect(room.getPublicZone('discard').cards).toHaveLength(1)
+      expect(room.getPublicZone('discard').cards[0].isAnonymous).toBe(true)
+      expect(room.unlocatedIdentities.has(17)).toBe(true)
+      expect(room.unlocatedIdentities.has(18)).toBe(true)
+      expect(getPileIdentitySnapshot(room.pileIdentityLedger).knownPileIdentityIDs).toEqual([19])
+      expect(assertPileIdentityLedgerConsistency(room, 'test:anonymous-discard-return')).toEqual([])
+      expect(errorSpy).not.toHaveBeenCalled()
+    }
+  )
+
+  it('MoveType=7 明牌回顶保留协议身份与顺序', () => {
+    const { controller, room, pile, errorSpy } = createHarness()
+    controller.syncTrackerMove(protocolMove({ CardIDs: [17, 18], CardCount: 2, ToZone: 2 }))
+    controller.syncTrackerMove(
+      protocolMove({
+        CardIDs: [18, 17],
+        CardCount: 2,
+        FromZone: 2,
+        FromPosition: POSITION_RANDOM,
+        ToID: 255,
+        ToZone: 1,
+        ToPosition: POSITION_TOP,
+        MoveType: 7,
+        SpellID: 7180
+      })
+    )
+
+    expect(pile.cards.slice(-2).map((card) => card.id)).toEqual([18, 17])
+    expect(pile.cards.slice(-2).every((card) => card.isKnown)).toBe(true)
+    expect(room.getPublicZone('discard').cards).toEqual([])
+    expect(assertPileIdentityLedgerConsistency(room, 'test:known-discard-return')).toEqual([])
+    expect(errorSpy).not.toHaveBeenCalled()
+  })
+
+  it('此前弃牌堆暗取后，震寰数量失配的回顶及后续暗摸始终保持匿名', () => {
+    const { controller, room, pile, errorSpy } = createHarness()
+    controller.syncTrackerMove(protocolMove({ CardIDs: [17, 18], CardCount: 2, ToZone: 2 }))
+    room.cardIndex.get(17)!.type = 1
+    room.cardIndex.get(18)!.type = 3
+    controller.syncTrackerMove(
+      protocolMove({
+        CardIDs: [],
+        CardCount: 1,
+        FromZone: 2,
+        FromPosition: POSITION_RANDOM,
+        ToID: 1,
+        ToZone: 5,
+        MoveType: 18,
+        SpellID: 4023
+      })
+    )
+    controller.dispatchSkillProtocolEvent({
+      type: 'useSpell',
+      message: { SpellID: 7180, SeatID: 1, Params: [30, 0], isSend: 0 }
+    })
+    expect(room.getPublicZone('discard').cards).toHaveLength(2)
+    controller.syncTrackerMove(
+      protocolMove({
+        CardIDs: [],
+        CardCount: 1,
+        FromZone: 2,
+        FromPosition: POSITION_RANDOM,
+        ToID: 255,
+        ToZone: 1,
+        ToPosition: POSITION_TOP,
+        MoveType: 7,
+        SpellID: 7180
+      })
+    )
+
+    expect(pile.cards).toHaveLength(2)
+    expect(pile.cards.every((card) => card.isAnonymous && !card.isKnown)).toBe(true)
+    expect(room.readSkillState(7180)).toBeUndefined()
+    controller.syncTrackerMove(protocolMove({ CardIDs: [], CardCount: 1 }))
+    expect(room.getPlayer(1)!.knownHandCards).toEqual([])
+    expect(room.getPlayer(1)!.unknownCardCount).toBe(2)
+    expect(getPileIdentitySnapshot(room.pileIdentityLedger).knownPileIdentityIDs).toEqual([])
+    expect(assertPileIdentityLedgerConsistency(room, 'test:uncertain-zhenhuan-return')).toEqual([])
+    expect(errorSpy).not.toHaveBeenCalled()
+  })
+
   it.each([POSITION_BOTTOM, POSITION_TOP, 1])(
     '来源随机但目标精确为 %i 时保留实体身份',
     (position) => {
