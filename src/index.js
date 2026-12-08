@@ -54,8 +54,11 @@ function main() {
   }
 }
 
-main('INIT').then((r) => {
-  if (r) {
-    window._SGSMODULE.push(main)
-  }
-})
+main('INIT')
+  .then((ready) => {
+    if (ready) window._SGSMODULE.push(main)
+  })
+  .catch((error) => {
+    console.error('[INIT] 初始化失败:', error)
+    notifyScriptError(error, 'main.INIT')
+  })
