@@ -8,7 +8,7 @@ import { drawCitiesUI } from './ui/CitiesUI'
 import { bindDelegatedTooltips } from './ui/domHelpers'
 import { addDragHint, initDragElement } from './ui/drag'
 import { getPanelContentInner, initInjectedInterface } from './ui/frameContent'
-import { configureViewport, removeInjectedDom, waitForLegacyFrameReady } from './ui/lifecycle'
+import { configureViewport, waitForFrameEnvironment } from './ui/lifecycle'
 import { createSeatOverlay, setSeatOverlayVisible, updateSeatOverlay } from './ui/seatOverlay'
 import { createMainShell } from './ui/shell'
 import { requestWindowResize, subscribeWindowResize } from './ui/windowResize'
@@ -18,7 +18,6 @@ import { loadInterfaceHtml } from './utils/htmlResource'
 import { addTooltip } from './utils/notification'
 import { setPeiXiuMapWindowVisible } from './ui/PeiXiuMapWindow'
 
-let iframe = null
 const version = import.meta.env.VITE_version ?? '0.9.0'
 const GAME_SIZE_DEBOUNCE_MS = 150
 
@@ -30,11 +29,14 @@ function getTrackedHandNumbers(seatID) {
     .filter((number) => number > 0)
 }
 
-export function Init() {
+export async function Init() {
   configureViewport(globalConfig)
   startGameSizeUpdates()
   console.info('🚀 初始化...')
-  return waitForLegacyFrameReady(initFrame)
+  const environment = await waitForFrameEnvironment()
+  if (environment === 'legacy') await initFrame()
+
+  return true
 }
 
 function updateViewportCenter() {
@@ -42,24 +44,14 @@ function updateViewportCenter() {
 }
 
 let updateTimeout = null
-let stopWindowResize = null
 let overflowFrame = null
+let frameReady = null
 
 function startGameSizeUpdates() {
-  stopGameSizeUpdates()
-  stopWindowResize = subscribeWindowResize(() => {
+  subscribeWindowResize(() => {
     updateViewportCenter()
     scheduleSetGameSize()
   })
-}
-
-function stopGameSizeUpdates() {
-  stopWindowResize?.()
-  stopWindowResize = null
-  if (updateTimeout !== null) clearTimeout(updateTimeout)
-  updateTimeout = null
-  if (overflowFrame !== null) cancelAnimationFrame(overflowFrame)
-  overflowFrame = null
 }
 
 function scheduleSetGameSize() {
@@ -71,40 +63,32 @@ function scheduleSetGameSize() {
   }, GAME_SIZE_DEBOUNCE_MS)
 }
 
-export async function initFrame(force = false) {
-  if (!stopWindowResize) return
+export function initFrame() {
+  // 页面内只初始化一次，成功或失败的结果都保留到页面刷新。
+  frameReady ??= createFrame()
+  return frameReady
+}
 
-  if (force) {
-    stopGameSizeUpdates()
-    removeInjectedDom(globalState)
+async function createFrame() {
+  try {
+    //禁止拖动背景
+    document.getElementById('bgDiv').firstElementChild.draggable = false
+    //移除4399服的CSS
+    document.querySelector('link[rel=stylesheet]')?.remove()
+  } catch {
+    console.error('移除4399服的CSS失败')
   }
 
-  if (!globalState.isFrameAdd) {
-    startGameSizeUpdates()
-    const stopCurrentResize = stopWindowResize
+  //injectCSS()
+  createSeatOverlay(globalConfig)
+  // addDynamicBG()
+  await addFrame()
+  setGameSize()
+  bindPeiXiuHandSuitColorRefresh()
 
-    try {
-      //禁止拖动背景
-      document.getElementById('bgDiv').firstElementChild.draggable = false
-      //移除4399服的CSS
-      document.querySelector('link[rel=stylesheet]')?.remove()
-    } catch {
-      console.error('移除4399服的CSS失败')
-    }
+  laya.init()
 
-    //injectCSS()
-    createSeatOverlay(globalConfig)
-    // addDynamicBG()
-    await addFrame(stopCurrentResize)
-    // 重建后，不继续处理旧界面的异步初始化。
-    if (stopWindowResize !== stopCurrentResize) return
-    setGameSize()
-    bindPeiXiuHandSuitColorRefresh()
-
-    globalState.isFrameAdd = true
-
-    return ConfigManager.GetInstance().loadAndParseConfigs()
-  }
+  return ConfigManager.GetInstance().loadAndParseConfigs()
 }
 
 function setGameSize() {
@@ -129,32 +113,23 @@ function setGameSize() {
 
 setTrackerSeatUIReader(() => updateSeatOverlay(tracker.getTrackerRoom()))
 
-export async function addFrame(stopCurrentResize = stopWindowResize) {
-  if (!document.getElementById('tracker-shell')) {
-    const shell = createMainShell(version)
-    iframe = shell.iframe
+async function addFrame() {
+  const shell = createMainShell(version)
+  const iframe = shell.iframe
 
-    if (localStorage.getItem('DXCVersion') != version) {
-      addTooltip(`小抄已经更新到${version}`, 'acTooltip', 15000)
-      localStorage.setItem('DXCVersion', version)
-    }
-
-    let html
-    try {
-      html = await loadInterfaceHtml()
-    } catch (error) {
-      console.error('Failed to load iframe content:', error)
-    }
-
-    if (stopWindowResize !== stopCurrentResize) return
-    if (html !== undefined) iframe.innerHTML = html
-
-    initInjectedInterface({
-      container: iframe,
-      expandJiePanel,
-      bindDelegatedTooltips
-    })
+  if (localStorage.getItem('DXCVersion') != version) {
+    addTooltip(`小抄已经更新到${version}`, 'acTooltip', 15000)
+    localStorage.setItem('DXCVersion', version)
   }
+
+  const html = await loadInterfaceHtml()
+  iframe.innerHTML = html
+
+  initInjectedInterface({
+    container: iframe,
+    expandJiePanel,
+    bindDelegatedTooltips
+  })
 
   addDragHint()
   buttonClick()
