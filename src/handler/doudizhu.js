@@ -1,4 +1,5 @@
 import { laya } from '@/runtime/gameAdapter'
+import { clamp } from '@/utils/math'
 
 export function hasRuntime() {
   if (isDoudizhuRuntimeReady()) return true
@@ -325,10 +326,6 @@ function getCanvasMetrics() {
     scaleX: rect.width / width,
     scaleY: rect.height / height
   }
-}
-
-function clamp(value, min, max) {
-  return Math.min(max, Math.max(min, value))
 }
 
 function updateResponsiveVars() {

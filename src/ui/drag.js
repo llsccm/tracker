@@ -1,3 +1,4 @@
+import { clamp } from '@/utils/math'
 import { bindPointerDrag } from './pointerDrag'
 
 const boundPenetrationDocs = new WeakSet()
@@ -202,8 +203,4 @@ function readTranslate(element) {
   )
   if (!match) return { x: 0, y: 0 }
   return { x: Number(match[1]) || 0, y: Number(match[2]) || 0 }
-}
-
-function clamp(value, min, max) {
-  return Math.max(min, Math.min(max, value))
 }

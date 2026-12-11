@@ -6,6 +6,8 @@ export interface SkillUseSpellMessage {
   SrcSeatID?: SeatID
   SkillOwerSeatID?: SeatID
   EffectIndex?: number
+  Params?: number[]
+  isSend?: number
   CardIDs?: CardID[]
   card_count?: number
   DestSeatIDs?: SeatID[]

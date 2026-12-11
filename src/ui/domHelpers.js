@@ -1,10 +1,8 @@
+import { clamp } from '@/utils/math'
+
 let tooltipDelegationBound = false
 let activeTooltipTarget = null
 let activeTooltipElement = null
-
-function clamp(value, min, max) {
-  return Math.max(min, Math.min(max, value))
-}
 
 function getReusableTooltip(owner = document.body) {
   if (!activeTooltipElement) {

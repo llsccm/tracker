@@ -1,8 +1,4 @@
-import { unbindTrackerVisibilityShortcut } from './trackerVisibility'
-import { destroyPeiXiuMapWindow } from '@/ui/PeiXiuMapWindow'
-import { destroyPingJianWindow } from './PingJianWindow'
-import { unbindPeiXiuHandSuitColorRefresh } from './PeiXiuHandMirror'
-import { destroySeatOverlay } from './seatOverlay'
+import { sleep } from '@/utils'
 
 export function configureViewport(globalConfig) {
   window.WDVerSion = '1.0.0'
@@ -18,47 +14,21 @@ export function configureViewport(globalConfig) {
   })
 }
 
-export function removeInjectedDom(globalState) {
-  unbindPeiXiuHandSuitColorRefresh()
-  unbindTrackerVisibilityShortcut()
-  //document.getElementById('injectCSS')?.remove()
-  destroySeatOverlay()
-  document.getElementById('cusBGDiv')?.remove()
-  document.getElementById('tracker-shell')?.remove()
-  destroyPeiXiuMapWindow()
-  destroyPingJianWindow()
-  document.getElementById('peixiu-map-style')?.remove()
-  globalState.isFrameAdd = false
-}
-
-export function waitForLegacyFrameReady(initFrame) {
-  return new Promise((resolve, reject) => {
-    // 检查 JSZipUtils、CtrUtil 和其他脚本的加载状态
-    function checkLibraries() {
-      return new Promise((libResolve) => {
-        function checkLibs() {
-          if (
-            typeof JSZipUtils !== 'undefined' &&
-            typeof CtrUtil !== 'undefined' &&
-            typeof CtrUtil?.Ctr?.Ofb_Dec !== 'undefined' &&
-            typeof ChannelUtils !== 'undefined' &&
-            document.getElementById('bgDiv')
-          ) {
-            initFrame(true).then(libResolve)
-          }
-          // 重制版入口
-          else if (typeof PUERTS_JS_RESOURCES !== 'undefined') {
-            libResolve(true)
-          } else {
-            setTimeout(checkLibs, 1000)
-          }
-        }
-
-        checkLibs()
-      })
+export async function waitForFrameEnvironment() {
+  while (true) {
+    if (
+      typeof JSZipUtils !== 'undefined' &&
+      typeof CtrUtil !== 'undefined' &&
+      typeof CtrUtil?.Ctr?.Ofb_Dec !== 'undefined' &&
+      typeof ChannelUtils !== 'undefined' &&
+      document.getElementById('bgDiv')
+    ) {
+      return 'legacy'
     }
 
-    // 并行执行两个异步操作，全部完成后 resolve
-    Promise.all([checkLibraries()]).then(resolve).catch(reject)
-  })
+    // 重置版在协议入口初始化界面。
+    if (typeof PUERTS_JS_RESOURCES !== 'undefined') return 'puerts'
+
+    await sleep(1000)
+  }
 }

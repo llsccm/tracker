@@ -29,7 +29,7 @@ import {
 } from './handler/clientEnhancements'
 import { handleUserSession } from './handler/userSession'
 import { laya } from './runtime/gameAdapter'
-import { Game, globalConfig, UI } from './tracker'
+import { Game, UI } from './tracker'
 import { tracker } from './tracker/runtime/browser'
 import { recordTrackerProtocol } from './tracker/runtime/protocolRecorder'
 import { handleBroadMsg } from './handler/chat'
@@ -142,9 +142,8 @@ export function logic(msg) {
         if (import.meta.env.DEV) console.info(msg)
         // 新录像两个消息都有 旧录像只有这个消息
         handleRecordStartGame(msg)
-        if (globalConfig.showNameSwitch && Game.needShowName) laya.showName()
-        // 显示怀旧身份的AI玩家
-        if (globalConfig.showNameSwitch && Game.isHuaiJiu) laya.botName()
+        // 场景先切换、信息后到时，完成待处理的昵称刷新请求。
+        laya.refreshPlayerNames()
         break
 
       // 山河图等模式的座位临时显隐

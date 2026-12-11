@@ -57,7 +57,7 @@ pnpm build
 - Vite 别名 `@` 指向 `src/`。
 - 目标页面会提供若干全局对象，例如 `Laya`、`JSZip`、`CtrUtil`、`SystemContext` 等；新增代码前请确认现有适配层是否已覆盖。
 
-编码风格细节见 `docs/agents/conventions.md` 中的「Style Guide」，核心包括：
+编码风格细节见 `docs/agents/code_conventions.md` 中的「Style Guide」，核心包括：
 
 - 不要别名导入：禁止 `import { foo as bar }`。
 - 优先 `const`，用三元或 early return 代替先声明再赋值。
@@ -110,7 +110,7 @@ pnpm test:tracker
 
 ## 提交与 PR
 
-提交与 PR 标题请遵循 Conventional Commits，完整约定见 `docs/agents/conventions.md` 中的「PR 与提交」。
+提交与 PR 标题请遵循 Conventional Commits，完整约定见 `docs/agents/pr_conventions.md`。
 
 ### 标题速查
 
@@ -160,7 +160,8 @@ pnpm test:tracker
 贡献前如需更细的规则，请按任务类型阅读：
 
 - `docs/agents/environment.md`：环境、脚本和构建说明。
-- `docs/agents/conventions.md`：代码约定、Style Guide、验证门槛和 PR 要求。
+- `docs/agents/code_conventions.md`：代码约定、Style Guide 和验证门槛。
+- `docs/agents/pr_conventions.md`：提交与 PR 要求。
 - `docs/agents/testing.md`：测试策略、补测约定与手工验收清单。
 - `docs/agents/overview.md`：项目结构与保留范围。
 - `docs/agents/card_tracker.md`：记牌器当前实现、设计背景和风险清单。
