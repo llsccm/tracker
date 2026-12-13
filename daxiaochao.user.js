@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         三国杀小抄 Lite
 // @namespace    https://greasyfork.org/scripts/448004
-// @version      0.21.3
+// @version      0.21.4
 // @author       三国杀小抄
 // @description  三国杀记牌器
 // @license      GPL-3.0-or-later
@@ -1587,7 +1587,6 @@
 		} }
 	});
 	var globalState = {
-		isFrameAdd: false,
 		inviteName: "",
 		goods: [],
 		lotteries: [],
@@ -7859,6 +7858,7 @@
 				});
 				return;
 			}
+			this.anonymizeDiscardReturnSource(context);
 			const movedUnknownCards = this.sources.takeSourceCards(unknownCount, context);
 			const takenCount = movedUnknownCards.length;
 			if (takenCount < unknownCount) {
@@ -7918,6 +7918,12 @@
 				knownSourceCardIDs: movedUnknownCards.filter((card) => card.isKnown === true).map((card) => card.id),
 				targetZoneExists: Boolean(targetZone)
 			});
+		}
+		anonymizeDiscardReturnSource(context) {
+			if (getMoveZone(context.from) !== "discard" || getMoveZone(context.to) !== "pile" || context.moveType !== MOVE_TYPE.POPUP_RETURN || context.knownIDs.length > 0 || context.sourceCards?.length) return;
+			const sourceCards = this.room.getPublicZone("discard").cards.filter((card) => card.id > 0);
+			this.room.pileIdentityLedger.registerAmbiguousOutsideGroup(sourceCards.map((card) => card.id));
+			sourceCards.forEach((card) => this.room.anonymizeLocatedIdentity(card, "moveCards:anonymousDiscardReturn", { preservePlacement: true }));
 		}
 	};
 	var RoomMovement = class {
@@ -10465,6 +10471,214 @@
 			room.deleteSkillState(patched.SpellID);
 		}
 	}
+	var SUIT_ORDERS = [
+		[
+			1,
+			2,
+			3,
+			4
+		],
+		[
+			1,
+			2,
+			4,
+			3
+		],
+		[
+			1,
+			3,
+			2,
+			4
+		],
+		[
+			1,
+			3,
+			4,
+			2
+		],
+		[
+			1,
+			4,
+			2,
+			3
+		],
+		[
+			1,
+			4,
+			3,
+			2
+		],
+		[
+			2,
+			1,
+			3,
+			4
+		],
+		[
+			2,
+			1,
+			4,
+			3
+		],
+		[
+			2,
+			3,
+			1,
+			4
+		],
+		[
+			2,
+			3,
+			4,
+			1
+		],
+		[
+			2,
+			4,
+			1,
+			3
+		],
+		[
+			2,
+			4,
+			3,
+			1
+		],
+		[
+			3,
+			1,
+			2,
+			4
+		],
+		[
+			3,
+			1,
+			4,
+			2
+		],
+		[
+			3,
+			2,
+			1,
+			4
+		],
+		[
+			3,
+			2,
+			4,
+			1
+		],
+		[
+			3,
+			4,
+			1,
+			2
+		],
+		[
+			3,
+			4,
+			2,
+			1
+		],
+		[
+			4,
+			1,
+			2,
+			3
+		],
+		[
+			4,
+			1,
+			3,
+			2
+		],
+		[
+			4,
+			2,
+			1,
+			3
+		],
+		[
+			4,
+			2,
+			3,
+			1
+		],
+		[
+			4,
+			3,
+			1,
+			2
+		],
+		[
+			4,
+			3,
+			2,
+			1
+		]
+	];
+	var TYPE_ORDERS = [
+		[
+			1,
+			2,
+			3
+		],
+		[
+			1,
+			3,
+			2
+		],
+		[
+			2,
+			1,
+			3
+		],
+		[
+			2,
+			3,
+			1
+		],
+		[
+			3,
+			1,
+			2
+		],
+		[
+			3,
+			2,
+			1
+		]
+	];
+	var zhenHuanPlugin = defineStoredCardsPlugin({
+		id: "zhenHuan",
+		spellIDs: [7180],
+		prepare: prepareZhenHuanMove,
+		record: recordZhenHuan
+	});
+	function recordZhenHuan(room, msg) {
+		if (!msg.Params?.length) return;
+		const rank = msg.Params[0];
+		const field = rank <= SUIT_ORDERS.length ? "color" : "type";
+		const groups = field === "color" ? SUIT_ORDERS[rank - 1] : TYPE_ORDERS[rank - SUIT_ORDERS.length - 1];
+		room.setSkillState(msg.SpellID, {
+			field,
+			groups
+		});
+	}
+	function prepareZhenHuanMove(patched, room) {
+		if (patched.FromZone !== 2 || patched.ToZone !== 1 || patched.MoveType !== 7 || patched.ToPosition !== 65280) return;
+		const order = room.readSkillState(patched.SpellID);
+		room.deleteSkillState(patched.SpellID);
+		if (!order || patched.CardIDs.some((id) => id > 0)) return;
+		const discardCards = room.getPublicZone("discard").cards;
+		if (discardCards.length !== patched.CardCount) return;
+		const groupedIDs = order.groups.map((group) => discardCards.filter((card) => card.id > 0 && card[order.field] === group).map((card) => card.id));
+		if (groupedIDs.reduce((count, ids) => count + ids.length, 0) !== patched.CardCount) return;
+		const cardIDs = [];
+		const rounds = Math.max(...groupedIDs.map((ids) => ids.length));
+		for (let round = 0; round < rounds; round++) for (const ids of groupedIDs) if (round < ids.length) cardIDs.push(ids[round]);
+		patched.CardIDs = cardIDs.reverse();
+	}
 	var HAND_EXCHANGE_EXCLUDED_SPELL_IDS = new Set([
 		3208,
 		3483,
@@ -10565,6 +10779,7 @@
 		});
 		room.registerSkillPlugin(qingYiLianJuPlugin);
 		room.registerSkillPlugin(qianFuPlugin);
+		room.registerSkillPlugin(zhenHuanPlugin);
 		room.registerSkillPlugin(shengMoPlugin);
 		room.registerSkillPlugin(zeXingPlugin);
 		room.registerSkillPlugin(xiaShuPlugin);
@@ -11310,12 +11525,6 @@
 		window.addEventListener("keydown", handleTrackerVisibilityShortcut, true);
 		shortcutBound = true;
 		applyTrackerVisibility();
-	}
-	function unbindTrackerVisibilityShortcut() {
-		if (!shortcutBound) return;
-		window.removeEventListener("keydown", handleTrackerVisibilityShortcut, true);
-		shortcutBound = false;
-		trackerHidden = false;
 	}
 	function handleTrackerVisibilityShortcut(event) {
 		if (!(event.code === "KeyH" || event.key?.toLowerCase() === "h") || !event.ctrlKey || !event.shiftKey || event.altKey || event.metaKey || event.repeat || event.isComposing || isEditableTarget(event.target)) return;
@@ -12078,6 +12287,9 @@
 		getSeatUIs: () => readSeatUIs(),
 		logger: trackerLogger
 	});
+	function clamp(value, min, max) {
+		return Math.max(min, Math.min(max, value));
+	}
 	function bindPointerDrag(handle, { onStart, onMove, onStop }) {
 		let activePointerId = null;
 		const releasePointer = () => {
@@ -12175,8 +12387,8 @@
 			const clientX = e.clientX ?? startX;
 			const clientY = e.clientY ?? startY;
 			const viewportWidth = getLayoutViewportWidth();
-			translateX = clamp$1(originTranslateX + (clientX - startX), -baseLeft, viewportWidth - containerWidth - baseLeft);
-			translateY = clamp$1(originTranslateY + (clientY - startY), -baseTop, window.innerHeight - 30 - baseTop);
+			translateX = clamp(originTranslateX + (clientX - startX), -baseLeft, viewportWidth - containerWidth - baseLeft);
+			translateY = clamp(originTranslateY + (clientY - startY), -baseTop, window.innerHeight - 30 - baseTop);
 			if (globalConfig.padding) {
 				globalConfig.padding = 0;
 				container.style.height = "500px";
@@ -12262,9 +12474,6 @@
 			x: Number(match[1]) || 0,
 			y: Number(match[2]) || 0
 		};
-	}
-	function clamp$1(value, min, max) {
-		return Math.max(min, Math.min(max, value));
 	}
 	var resizeEvents = new EventTarget();
 	var resizeListeners = new Set();
@@ -13590,6 +13799,7 @@
 	var GameRuntime = class {
 		instance = {};
 		classes = {};
+		needsPlayerNameRefresh = false;
 		__RUNTIME__ = null;
 		flag = null;
 		limit = 300;
@@ -13603,7 +13813,28 @@
 			this.order = [];
 		}
 		init() {
+			wait(() => this.ged, 10, 500, { immediate: true }).then((ged) => {
+				if (!ged) {
+					console.warn("[GameRuntime] 等待场景事件派发器超时");
+					return;
+				}
+				ged.on("EXECUTE_SWITCH_SCENE", this, this.onSwitchScene);
+			}).catch((error) => {
+				console.error("[GameRuntime] 场景事件监听注册失败:", error);
+			});
 			return true;
+		}
+		onSwitchScene() {
+			this.needsPlayerNameRefresh = this.isGameScene;
+			this.refreshPlayerNames();
+		}
+		refreshPlayerNames() {
+			if (!this.needsPlayerNameRefresh || !this.isGameScene) return;
+			if (!Game.isGameStart || !globalConfig.showNameSwitch) return;
+			if (!Game.needShowName && !Game.isHuaiJiu) return;
+			this.needsPlayerNameRefresh = false;
+			if (Game.needShowName) this.showName();
+			if (Game.isHuaiJiu) this.botName();
 		}
 		class(name, anew = false, value = void 0) {
 			if (!anew && this.classes[name]) return this.classes[name];
@@ -13672,57 +13903,10 @@
 			return this.class("SceneManager")?.CurrentScene || this.find("SceneLayer", null);
 		}
 		get gamescene() {
-			return this.class("SceneManager")?.IsGameScene ? this.scene : null;
+			return this.isGameScene ? this.scene : null;
 		}
-		chat(chatmsg = "", channel = false) {
-			if (!channel) {
-				const UI = this.gamescene?.chatViewUI || this.scene?.chatViewUI || this.find(this.gamescene || this.scene, null, "chatViewUI");
-				return UI?.chatInput && (UI.chatInput.text = chatmsg);
-			}
-			if (typeof channel === "string") {
-				chatmsg = channel + ":" + btoa(chatmsg);
-				channel = true;
-			}
-			if (channel === true) channel = this.gamescene?.chatViewUI?.chatInput ? 2 : 7;
-			if (typeof channel !== "number") return;
-			const manager = this.class("ChatManager");
-			if (!manager) return;
-			if (channel == 2 && typeof manager.SendChatMsg == "function") return manager.SendChatMsg(chatmsg);
-			if (channel == 13 && typeof manager.SendCampChatMsg == "function") return manager.SendCampChatMsg(chatmsg);
-			if (typeof manager.SendBaseChatMsg == "function") return manager.SendBaseChatMsg(chatmsg, channel, "", 0);
-		}
-		seatUIs() {
-			this.init(true);
-			if (!this._gamescene) return null;
-			const verbose = this.limit == 290;
-			const seats = (this.gamescene.seatContainer?.seatUIs)?.map((ui) => ui.seat)?.filter((s) => !s.isHide);
-			if (!Game.isGuoZhan && !seats?.filter((s) => s.fixedViewId)?.length) return [];
-			let SeatUIs = seats.map((seat, i, seats) => ({
-				seat,
-				seatID: seat.index,
-				order: seat.fixedViewId - 1,
-				figure: !Game.isGuoZhan ? seat.figure == seats[0].figure : seat.Country == seats[0].Country || -!!seat.Country,
-				ai: seat?.playerInfo?.ClientId < 4e9 ? 0 : seat.playerInfo?.IsNormalRobot ? 2 : 1
-			}));
-			if (verbose === true && SeatUIs.some(({ ai }) => ai) && !Game.isShanHeTu) addTooltip("对战AI小杀！");
-			SeatUIs = SeatUIs.map((ui) => ({
-				...ui,
-				index: this.order.indexOf(ui.seatID)
-			})).sort((a, b) => a.figure - b.figure || b.ai - a.ai || a.index - b.index || a.order - b.order);
-			this.order = SeatUIs.map((e) => e.seatID);
-			const self = this.gamescene.SelfSeatUi;
-			const cardContainer = self.cardContainer;
-			const cardUis = cardContainer?.cardUis;
-			const btnUIs = self.buttonBar?.btns;
-			const skillItems = self.skillItems;
-			const spellSelector = self.spellSelector;
-			if (!verbose) return true;
-			if (!cardUis || !btnUIs || !skillItems || !spellSelector) return false;
-			this.limit--;
-			this.mark = (ids, label, _, uis = cardUis) => ids != false && setTimeout(() => {
-				if (Array.isArray(ids)) uis = ids.map((id) => cardContainer.getCardUiBy(id, false, uis)).filter(Boolean);
-				uis.forEach((ui) => ui?.AddCardTag?.(label));
-			});
+		get isGameScene() {
+			return Boolean(this.class("SceneManager")?.IsGameScene);
 		}
 		ShowWindow(name) {
 			const GameEventDispatcher = this.ged;
@@ -13971,7 +14155,7 @@
 				break;
 			}
 			case 3911: {
-				if (Type !== 28 || SeatID === void 0 || SeatID !== Game.myID) break;
+				if (Type !== 28 || SrcSeatID === void 0 || SrcSeatID !== Game.myID) break;
 				if (!Array.isArray(Params) || Params.length < 5) break;
 				const count = Number(Params[0]) || 0;
 				if (count <= 0) break;
@@ -14506,7 +14690,7 @@
 		const seats = getSeatUIs(room);
 		UI.seatUIs = seats;
 		if (!syncSeatOverlayViewport() || room?.firstID === void 0 || seats.length === 0) return false;
-		getSeatUiPos(seats);
+		getSeatUiPos(seats, room.seatIDs.length);
 		return drawSeatUIs(seats);
 	}
 	function resetSeatOverlay() {
@@ -14525,12 +14709,6 @@
 	function setSeatOverlayVisible(visible) {
 		const seatUI = document.getElementById("seatUI");
 		if (seatUI) seatUI.style.display = visible ? "block" : "none";
-	}
-	function destroySeatOverlay() {
-		clearZoneMirrors();
-		resetDeckEdgeOverlay();
-		UI.seatUIs = [];
-		document.getElementById("seatUI")?.remove();
 	}
 	function getSeatUIs(room) {
 		if (!room?.seatIDs?.length || room.mySeatID === void 0) return [];
@@ -14569,8 +14747,8 @@
 		document.documentElement.style.setProperty("--sgs-center-x", `${UI.centerX}px`);
 		return true;
 	}
-	function getSeatUiPos(list) {
-		const metrics = getSeatLayoutMetrics();
+	function getSeatUiPos(list, totalSeatCount) {
+		const metrics = getSeatLayoutMetrics(totalSeatCount);
 		UI.ScaleWidth = metrics.seatWidth;
 		UI.ScaleHeight = metrics.seatHeight;
 		if (list.length <= 1) return;
@@ -14580,7 +14758,7 @@
 		nextIndex = layoutTopSeats(list, nextIndex, seatCount.top, metrics);
 		layoutLeftSeats(list, nextIndex, seatCount.left, metrics);
 	}
-	function getSeatLayoutMetrics() {
+	function getSeatLayoutMetrics(totalSeatCount) {
 		const scale = UI.scale;
 		return {
 			scale,
@@ -14591,7 +14769,8 @@
 			seatHeight: UI.unscaledHeight * scale,
 			selfSeatHeight: UI.selfSeatUiUnscaledHeight * scale,
 			rightBarWidth: UI.rightBarWidth * scale,
-			topPadding: (UI.paddingTop + 10) * scale
+			topPadding: (UI.paddingTop + 10) * scale,
+			topOffset: (totalSeatCount <= 4 ? SEAT_TOP_OFFSET : 0) * scale
 		};
 	}
 	function getSeatLayoutCount(list) {
@@ -14638,7 +14817,7 @@
 		UI.verticalGap = gap;
 		for (let index = startIndex; index < endIndex; index += 1) {
 			y -= metrics.seatHeight;
-			setSeatPosition(list[index], "Right", x - 5, y + metrics.seatHeight, metrics.dpr);
+			setSeatPosition(list[index], "Right", x - 5, y + metrics.seatHeight, metrics);
 			y -= gap;
 		}
 		return endIndex;
@@ -14654,7 +14833,7 @@
 		UI.horizontalGap = gap;
 		for (let index = startIndex; index < endIndex; index += 1) {
 			x -= metrics.seatWidth;
-			setSeatPosition(list[index], "Top", x, y, metrics.dpr);
+			setSeatPosition(list[index], "Top", x, y, metrics);
 			x -= gap;
 		}
 		return endIndex;
@@ -14666,7 +14845,7 @@
 		const x = UI.paddingLeft * metrics.scale;
 		let y = getSideSeatsStartY(measuredHeight, metrics);
 		for (let index = startIndex; index < endIndex; index += 1) {
-			setSeatPosition(list[index], "Left", x, y + metrics.seatHeight, metrics.dpr);
+			setSeatPosition(list[index], "Left", x, y + metrics.seatHeight, metrics);
 			y += metrics.seatHeight + gap;
 		}
 		return endIndex;
@@ -14683,11 +14862,11 @@
 	function getSideSeatsStartY(measuredHeight, metrics) {
 		return (metrics.height - metrics.selfSeatHeight - measuredHeight - UI.paddingTop * metrics.scale - UI.paddingBottom >> 1) + metrics.topPadding + UI.leftRightTop * metrics.scale;
 	}
-	function setSeatPosition(seatUI, displayLocation, x, y, dpr) {
+	function setSeatPosition(seatUI, displayLocation, x, y, { dpr, topOffset }) {
 		if (!seatUI) return;
 		seatUI.DisplayLocation = displayLocation;
 		seatUI.posX = Math.trunc(x) / dpr;
-		seatUI.posY = Math.trunc(y + SEAT_TOP_OFFSET * UI.scale) / dpr;
+		seatUI.posY = Math.trunc(y + topOffset) / dpr;
 	}
 	function drawSeatUIs(list) {
 		const seatUI = document.getElementById("seatUI");
@@ -14931,6 +15110,7 @@
 		drawShuangXiongTip(msg);
 	}
 	function handleUseSpell(msg) {
+		if (msg.isSend !== 0) return;
 		const { SeatID, SpellID, CardIDs = [] } = msg;
 		tracker.dispatchSkillProtocolEvent({
 			type: "useSpell",
@@ -15000,10 +15180,6 @@
 	function bindPeiXiuHandSuitColorRefresh() {
 		if (unsubscribeRenderedMainHandCardIDs) return;
 		unsubscribeRenderedMainHandCardIDs = subscribeRenderedMainHandCardIDs(refreshPeiXiuHandSuitColors);
-	}
-	function unbindPeiXiuHandSuitColorRefresh() {
-		unsubscribeRenderedMainHandCardIDs?.();
-		unsubscribeRenderedMainHandCardIDs = null;
 	}
 	function handleUpdateRoleDataExNtf(msg) {
 		const { Datas, SeatID, DataID } = msg;
@@ -15341,9 +15517,6 @@
 	var tooltipDelegationBound = false;
 	var activeTooltipTarget = null;
 	var activeTooltipElement = null;
-	function clamp(value, min, max) {
-		return Math.max(min, Math.min(max, value));
-	}
 	function getReusableTooltip(owner = document.body) {
 		if (!activeTooltipElement) {
 			activeTooltipElement = document.createElement("div");
@@ -15432,31 +15605,12 @@
 			}
 		});
 	}
-	function removeInjectedDom(globalState) {
-		unbindPeiXiuHandSuitColorRefresh();
-		unbindTrackerVisibilityShortcut();
-		destroySeatOverlay();
-		document.getElementById("cusBGDiv")?.remove();
-		document.getElementById("tracker-shell")?.remove();
-		destroyPeiXiuMapWindow();
-		destroyPingJianWindow();
-		document.getElementById("peixiu-map-style")?.remove();
-		globalState.isFrameAdd = false;
-	}
-	function waitForLegacyFrameReady(initFrame) {
-		return new Promise((resolve, reject) => {
-			function checkLibraries() {
-				return new Promise((libResolve) => {
-					function checkLibs() {
-						if (typeof JSZipUtils !== "undefined" && typeof CtrUtil !== "undefined" && typeof CtrUtil?.Ctr?.Ofb_Dec !== "undefined" && typeof ChannelUtils !== "undefined" && document.getElementById("bgDiv")) initFrame(true).then(libResolve);
-						else if (typeof PUERTS_JS_RESOURCES !== "undefined") libResolve(true);
-						else setTimeout(checkLibs, 1e3);
-					}
-					checkLibs();
-				});
-			}
-			Promise.all([checkLibraries()]).then(resolve).catch(reject);
-		});
+	async function waitForFrameEnvironment() {
+		while (true) {
+			if (typeof JSZipUtils !== "undefined" && typeof CtrUtil !== "undefined" && typeof CtrUtil?.Ctr?.Ofb_Dec !== "undefined" && typeof ChannelUtils !== "undefined" && document.getElementById("bgDiv")) return "legacy";
+			if (typeof PUERTS_JS_RESOURCES !== "undefined") return "puerts";
+			await sleep(1e3);
+		}
 	}
 	var STYLE_ID = "dxc-shell-style";
 	function ensureStyle() {
@@ -15571,39 +15725,30 @@
 		if (!response.ok) throw new Error(`加载小抄界面失败：${response.status} ${response.statusText}`);
 		return response.text();
 	}
-	var iframe = null;
-	var version = "0.21.3";
+	var version = "0.21.4";
 	var GAME_SIZE_DEBOUNCE_MS = 150;
 	function getTrackedHandNumbers(seatID) {
 		const config = CardConfig.GetInstance();
 		return tracker.getTrackedPlayerHandCardIDs(seatID).map((id) => config.getCardNumber(id)).filter((number) => number > 0);
 	}
-	function Init() {
+	async function Init() {
 		configureViewport(globalConfig);
 		startGameSizeUpdates();
 		console.info("🚀 初始化...");
-		return waitForLegacyFrameReady(initFrame);
+		if (await waitForFrameEnvironment() === "legacy") await initFrame();
+		return true;
 	}
 	function updateViewportCenter() {
 		document.documentElement.style.setProperty("--sgs-center-x", `${window.innerWidth / 2}px`);
 	}
 	var updateTimeout = null;
-	var stopWindowResize = null;
 	var overflowFrame = null;
+	var frameReady = null;
 	function startGameSizeUpdates() {
-		stopGameSizeUpdates();
-		stopWindowResize = subscribeWindowResize(() => {
+		subscribeWindowResize(() => {
 			updateViewportCenter();
 			scheduleSetGameSize();
 		});
-	}
-	function stopGameSizeUpdates() {
-		stopWindowResize?.();
-		stopWindowResize = null;
-		if (updateTimeout !== null) clearTimeout(updateTimeout);
-		updateTimeout = null;
-		if (overflowFrame !== null) cancelAnimationFrame(overflowFrame);
-		overflowFrame = null;
 	}
 	function scheduleSetGameSize() {
 		if (updateTimeout !== null) clearTimeout(updateTimeout);
@@ -15612,29 +15757,23 @@
 			setGameSize();
 		}, GAME_SIZE_DEBOUNCE_MS);
 	}
-	async function initFrame(force = false) {
-		if (!stopWindowResize) return;
-		if (force) {
-			stopGameSizeUpdates();
-			removeInjectedDom(globalState);
+	function initFrame() {
+		frameReady ??= createFrame();
+		return frameReady;
+	}
+	async function createFrame() {
+		try {
+			document.getElementById("bgDiv").firstElementChild.draggable = false;
+			document.querySelector("link[rel=stylesheet]")?.remove();
+		} catch {
+			console.error("移除4399服的CSS失败");
 		}
-		if (!globalState.isFrameAdd) {
-			startGameSizeUpdates();
-			const stopCurrentResize = stopWindowResize;
-			try {
-				document.getElementById("bgDiv").firstElementChild.draggable = false;
-				document.querySelector("link[rel=stylesheet]")?.remove();
-			} catch {
-				console.error("移除4399服的CSS失败");
-			}
-			createSeatOverlay(globalConfig);
-			await addFrame(stopCurrentResize);
-			if (stopWindowResize !== stopCurrentResize) return;
-			setGameSize();
-			bindPeiXiuHandSuitColorRefresh();
-			globalState.isFrameAdd = true;
-			return ConfigManager.GetInstance().loadAndParseConfigs();
-		}
+		createSeatOverlay(globalConfig);
+		await addFrame();
+		setGameSize();
+		bindPeiXiuHandSuitColorRefresh();
+		laya.init();
+		return ConfigManager.GetInstance().loadAndParseConfigs();
 	}
 	function setGameSize() {
 		const bgDiv = document.getElementById("bgDiv");
@@ -15653,27 +15792,18 @@
 		});
 	}
 	setTrackerSeatUIReader(() => updateSeatOverlay(tracker.getTrackerRoom()));
-	async function addFrame(stopCurrentResize = stopWindowResize) {
-		if (!document.getElementById("tracker-shell")) {
-			iframe = createMainShell(version).iframe;
-			if (localStorage.getItem("DXCVersion") != version) {
-				addTooltip(`小抄已经更新到${version}`, "acTooltip", 15e3);
-				localStorage.setItem("DXCVersion", version);
-			}
-			let html;
-			try {
-				html = await loadInterfaceHtml();
-			} catch (error) {
-				console.error("Failed to load iframe content:", error);
-			}
-			if (stopWindowResize !== stopCurrentResize) return;
-			if (html !== void 0) iframe.innerHTML = html;
-			initInjectedInterface({
-				container: iframe,
-				expandJiePanel,
-				bindDelegatedTooltips
-			});
+	async function addFrame() {
+		const iframe = createMainShell(version).iframe;
+		if (localStorage.getItem("DXCVersion") != version) {
+			addTooltip(`小抄已经更新到${version}`, "acTooltip", 15e3);
+			localStorage.setItem("DXCVersion", version);
 		}
+		iframe.innerHTML = await loadInterfaceHtml();
+		initInjectedInterface({
+			container: iframe,
+			expandJiePanel,
+			bindDelegatedTooltips
+		});
 		addDragHint();
 		buttonClick();
 		initDragElement(globalConfig, globalState, requestWindowResize);
@@ -15752,7 +15882,7 @@
 			} else {
 				container.classList.remove("collapsed");
 				toggle.innerText = "-";
-				document.getElementById("title").innerText = "三国杀小抄0.21.3";
+				document.getElementById("title").innerText = "三国杀小抄0.21.4";
 				expandJiePanel({ defer: true });
 			}
 		};
@@ -15879,8 +16009,7 @@
 				case "GsCModifyUserseatNtf": break;
 				case "decodeGsClientUserSeatFlagNtf":
 					handleRecordStartGame(msg);
-					if (globalConfig.showNameSwitch && Game.needShowName) laya.showName();
-					if (globalConfig.showNameSwitch && Game.isHuaiJiu) laya.botName();
+					laya.refreshPlayerNames();
 					break;
 				case "MsgGamePlayerShowStatusNtf":
 					tracker.setTrackerPlayerShowStatuses(msg.SeatData);
@@ -16075,7 +16204,10 @@
 			notifyScriptError(e, `main.${args[0] || "logic"}`);
 		}
 	}
-	main("INIT").then((r) => {
-		if (r) window._SGSMODULE.push(main);
+	main("INIT").then((ready) => {
+		if (ready) window._SGSMODULE.push(main);
+	}).catch((error) => {
+		console.error("[INIT] 初始化失败:", error);
+		notifyScriptError(error, "main.INIT");
 	});
 })();
