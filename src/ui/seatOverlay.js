@@ -43,7 +43,8 @@ export function updateSeatOverlay(room) {
   // 初始化时也同步外层尺寸；座位、场景和 DOM 可以先后就绪。
   if (!syncSeatOverlayViewport() || room?.firstID === undefined || seats.length === 0) return false
 
-  getSeatUiPos(seats)
+  // 按房间总座位数控制偏移，避免玩家隐藏后误启用少人局补偿。
+  getSeatUiPos(seats, room.seatIDs.length)
   return drawSeatUIs(seats)
 }
 
@@ -126,8 +127,8 @@ function syncSeatOverlayViewport() {
   return true
 }
 
-function getSeatUiPos(list) {
-  const metrics = getSeatLayoutMetrics()
+function getSeatUiPos(list, totalSeatCount) {
+  const metrics = getSeatLayoutMetrics(totalSeatCount)
 
   UI.ScaleWidth = metrics.seatWidth
   UI.ScaleHeight = metrics.seatHeight
@@ -142,7 +143,7 @@ function getSeatUiPos(list) {
   layoutLeftSeats(list, nextIndex, seatCount.left, metrics)
 }
 
-function getSeatLayoutMetrics() {
+function getSeatLayoutMetrics(totalSeatCount) {
   const scale = UI.scale
 
   return {
@@ -154,7 +155,8 @@ function getSeatLayoutMetrics() {
     seatHeight: UI.unscaledHeight * scale,
     selfSeatHeight: UI.selfSeatUiUnscaledHeight * scale,
     rightBarWidth: UI.rightBarWidth * scale,
-    topPadding: (UI.paddingTop + 10) * scale
+    topPadding: (UI.paddingTop + 10) * scale,
+    topOffset: (totalSeatCount <= 4 ? SEAT_TOP_OFFSET : 0) * scale
   }
 }
 
@@ -210,7 +212,7 @@ function layoutRightSeats(list, startIndex, count, metrics) {
 
   for (let index = startIndex; index < endIndex; index += 1) {
     y -= metrics.seatHeight
-    setSeatPosition(list[index], 'Right', x - 5, y + metrics.seatHeight, metrics.dpr)
+    setSeatPosition(list[index], 'Right', x - 5, y + metrics.seatHeight, metrics)
     y -= gap
   }
 
@@ -235,7 +237,7 @@ function layoutTopSeats(list, startIndex, count, metrics) {
 
   for (let index = startIndex; index < endIndex; index += 1) {
     x -= metrics.seatWidth
-    setSeatPosition(list[index], 'Top', x, y, metrics.dpr)
+    setSeatPosition(list[index], 'Top', x, y, metrics)
     x -= gap
   }
 
@@ -251,7 +253,7 @@ function layoutLeftSeats(list, startIndex, count, metrics) {
   let y = getSideSeatsStartY(measuredHeight, metrics)
 
   for (let index = startIndex; index < endIndex; index += 1) {
-    setSeatPosition(list[index], 'Left', x, y + metrics.seatHeight, metrics.dpr)
+    setSeatPosition(list[index], 'Left', x, y + metrics.seatHeight, metrics)
     y += metrics.seatHeight + gap
   }
 
@@ -279,13 +281,13 @@ function getSideSeatsStartY(measuredHeight, metrics) {
   )
 }
 
-function setSeatPosition(seatUI, displayLocation, x, y, dpr) {
+function setSeatPosition(seatUI, displayLocation, x, y, { dpr, topOffset }) {
   if (!seatUI) return
 
   seatUI.DisplayLocation = displayLocation
   seatUI.posX = Math.trunc(x) / dpr
-  // 逻辑偏移先按当前布局倍率缩放，再统一换算为 CSS 坐标。
-  seatUI.posY = Math.trunc(y + SEAT_TOP_OFFSET * UI.scale) / dpr
+  // 偏移已按布局倍率缩放，再统一换算为 CSS 坐标。
+  seatUI.posY = Math.trunc(y + topOffset) / dpr
 }
 
 function drawSeatUIs(list) {

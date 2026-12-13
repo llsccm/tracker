@@ -14,7 +14,7 @@ Room 内部状态所有权、行为模块与写入管线见 [`room.md`](room.md)
 graph TD
     A[Greasemonkey 注入] --> D[重写 console.log]
     D --> E[执行 INIT 初始化生命周期]
-    E --> F[等待 Laya 与宿主核心库就绪]
+    E --> F[等待宿主环境就绪]
     F --> G[DOM 初始化与 Iframe 注入]
     G --> H[加载并解析远端配置]
     H --> I[挂载核心逻辑并监听控制台消息]
@@ -26,15 +26,14 @@ graph TD
 - **触发条件**：脚本在 `document-start` 注入后执行，劫持 `console.log`，随后调用 `main('INIT')`。Vite 开发更新通过页面刷新重新初始化。
 - **执行时序与入口**：
   1. [`src/index.js`](../../src/index.js) 的 `main('INIT')` 调用 [`src/dom.js`](../../src/dom.js) 的 `Init()`。
-  2. `Init()` 调用 [`src/ui/lifecycle.js`](../../src/ui/lifecycle.js) 的 `configureViewport()` 配置布局视口，并通过 `startGameSizeUpdates()` 订阅统一窗口尺寸通知。
-  3. `waitForLegacyFrameReady()` 轮询宿主依赖（`JSZipUtils`、`CtrUtil`、`#bgDiv`；微端 `PUERTS_JS_RESOURCES` 则直接通过），界面注入不等待 Laya 场景。
-  4. 就绪后回调 [`src/dom.js`](../../src/dom.js) 的 `initFrame()`：
-     - 强制重建时先停止旧尺寸更新，再清理残留注入 DOM；
-     - 通过 [`src/ui/windowResize.js`](../../src/ui/windowResize.js) 的 `subscribeWindowResize()` 订阅 `window.resize`；中心位置立即更新，`scheduleSetGameSize()` 对连续尺寸变化进行防抖，回调执行时重新读取当前 `laya.scene` 的尺寸与最终页面变换；
+  2. `Init()` 调用 [`src/ui/lifecycle.js`](../../src/ui/lifecycle.js) 的 `configureViewport()` 配置布局视口，并通过 `startGameSizeUpdates()` 一次性订阅统一窗口尺寸通知。订阅持续到页面销毁，中心位置立即更新，`scheduleSetGameSize()` 对连续尺寸变化进行防抖，回调执行时重新读取当前 `laya.scene` 的尺寸与最终页面变换。
+  3. `waitForFrameEnvironment()` 只轮询宿主依赖（`JSZipUtils`、`CtrUtil.Ctr.Ofb_Dec`、`ChannelUtils`、`#bgDiv`），返回 `legacy`；重置版 `PUERTS_JS_RESOURCES` 则返回 `puerts`。界面注入不等待 Laya 场景。
+  4. `Init()` 根据环境调用 [`src/dom.js`](../../src/dom.js) 的 `initFrame()`；重置版直接完成 INIT，保留协议入口调用 `initFrame()` 的行为：
+     - 首次调用创建 `frameReady` Promise，后续调用共享同一结果，页面内只执行一次界面初始化；
      - `createSeatOverlay` + `addFrame()`，经 [`src/utils/htmlResource.js`](../../src/utils/htmlResource.js) 的 `loadInterfaceHtml()` 加载远端 `html/iframe.html`；
      - DOM 注入完成后立即调用 `setGameSize()`：主窗口尺寸由 `dom.js` 调整，座位覆盖层统一交给 [`src/ui/seatOverlay.js`](../../src/ui/seatOverlay.js) 的 `updateSeatOverlay()`，按当前场景的 `width` / `height` 与游戏缩放同步 `UI` 和外层 `#seatUI`；场景尚未就绪时留待座位更新或首轮消息再次同步；
      - [`src/config/ConfigManager.js`](../../src/config/ConfigManager.js) 的 `loadAndParseConfigs()` 解析远端 `Config_w.sgs`。
-  5. `main('INIT')` 的 Promise 成功后，将 `main` 推入 `window._SGSMODULE`。
+  5. `Init()` 完成后明确返回 `true`，入口将 `main` 推入 `window._SGSMODULE`；异步初始化失败由入口记录错误并调用 `notifyScriptError()`。
 
 覆盖层通过 `Laya.Utils.getTransformRelativeToWindow(scene, 0, 0)` 读取场景最终的页面原点与缩放。
 该变换包含场景、舞台和 Canvas 适配，以及游戏对 `window.PclobbyEnlargeNumber` 的实际应用，
@@ -60,10 +59,11 @@ graph TD
   3. [`src/featureFlags.js`](../../src/featureFlags.js) 的 `isRetainedLogicMessage()` 做白名单过滤。
   4. 按 `ClassName` / `className` 分发到 `src/handler/` 等处理器。
 
-### 3. 界面重建
+### 3. 页面刷新与销毁
 
-- `initFrame(true)` 强制重建时，`stopGameSizeUpdates()` 取消主界面的窗口订阅、待执行的尺寸防抖任务与省略号检查动画帧；旧界面的异步初始化不再继续提交尺寸更新。
-- `removeInjectedDom()` 调用 `destroySeatOverlay()` 清理座位覆盖层，再清理 iframe、裴秀地图窗口、评荐窗口与可见性快捷键绑定。拖拽窗口销毁时取消窗口订阅并断开元素观察器，最后一个订阅取消后统一解绑原生 `resize`；山河图城市由 Laya 场景持有，不再注入 DOM 容器。
+- 页面内只初始化一次 UI，刷新页面后旧脚本与其 DOM、窗口监听、定时任务一起销毁，新页面重新执行 INIT。
+- `frameReady` 保留成功或失败的初始化结果，初始化失败后通过刷新页面重新尝试；HTML 加载失败直接拒绝初始化，由启动入口或重置版协议入口记录错误。
+- 主界面窗口订阅持续到页面销毁；拖拽窗口等局部组件仍在自身销毁时取消订阅和断开观察器。页面级 UI 生命周期与下节单局 Room/View 生命周期分别管理。
 
 ---
 
@@ -315,7 +315,7 @@ graph LR
 | 生命周期阶段 | 核心符号                                                   | 源码位置                                                                                                                                                                     | 职责                                  |
 | ------------ | ---------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------- |
 | 应用装载     | `main('INIT')`                                             | [`src/index.js`](../../src/index.js)                                                                                                                                         | 脚本入口与消息订阅                    |
-| 库就绪轮询   | `waitForLegacyFrameReady`                                  | [`src/ui/lifecycle.js`](../../src/ui/lifecycle.js)                                                                                                                           | 等待宿主依赖                          |
+| 库就绪轮询   | `waitForFrameEnvironment`                                  | [`src/ui/lifecycle.js`](../../src/ui/lifecycle.js)                                                                                                                           | 等待宿主依赖并返回环境类型            |
 | DOM 注入     | `initFrame`                                                | [`src/dom.js`](../../src/dom.js)                                                                                                                                             | 注入 UI 骨架与配置加载                |
 | 配置解析     | `loadAndParseConfigs`                                      | [`src/config/ConfigManager.js`](../../src/config/ConfigManager.js)                                                                                                           | 解析 `Config_w.sgs`                   |
 | 单局 Room    | `tracker.initTrackerRoom`                                  | [`trackerController.ts`](../../src/tracker/runtime/trackerController.ts)                                                                                                     | 创建 Room 与移动装饰器                |
@@ -329,5 +329,4 @@ graph LR
 | 视图挂载     | `mount` / `scheduleRender`                                 | [`view/index.ts`](../../src/tracker/view/index.ts)                                                                                                                           | 两段式挂载与脏渲染                    |
 | 可见性       | `applyTrackerVisibility`                                   | [`trackerVisibility.ts`](../../src/ui/trackerVisibility.ts)                                                                                                                  | 快捷键显隐                            |
 | 回合轮次     | `setTurn` / `handleGameTurn` / `enter` / `handleGamePhase` | [`Game.ts`](../../src/tracker/Game.ts) / [`MsgGameTurnNtf.js`](../../src/handler/MsgGameTurnNtf.js) / [`GsCGamephaseNtf.js`](../../src/handler/GsCGamephaseNtf.js) | 局内状态推进与回合/阶段 DOM/Laya 编排 |
-| 界面重建清理 | `removeInjectedDom`                                        | [`src/ui/lifecycle.js`](../../src/ui/lifecycle.js)                                                                                                                           | 移除旧界面 DOM 与绑定                 |
 | Room 销毁    | `destroyTrackerRoom`                                       | `trackerController`                                                                                                                                                          | unmount + destroy                     |

@@ -389,7 +389,8 @@ L3 手工注入验收 浏览器 / 微端真实页面
 
 ## 相关文档
 
-- [`conventions.md`](conventions.md)：何时 lint/build/typecheck，以及 PR 验证写法
+- [`code_conventions.md`](code_conventions.md)：何时 lint/build/typecheck
+- [`pr_conventions.md`](pr_conventions.md)：PR 描述中的验证写法
 - [`card_tracker.md`](card_tracker.md)：记牌器风险清单与领域回归重点
 - [`tracker_api.md`](tracker_api.md)：手牌读取、明牌/牌堆揭示、移动与实体补建速查
 - [`replay.md`](replay.md)：协议回放专用文档（按需）

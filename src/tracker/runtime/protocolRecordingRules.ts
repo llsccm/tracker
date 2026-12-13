@@ -112,6 +112,7 @@ const ROOT_IGNORED_FIELDS = new Set([
 const ROOT_FIELD_EXCEPTIONS = new Map([
   ['MsgNtfUseCardType', new Set(['isSend'])],
   ['PubGsCUseCard', new Set(['isSend'])],
+  ['PubGsCUseSpell', new Set(['isSend'])],
   ['PubGsCMoveCard', new Set(['isSend'])]
 ])
 
@@ -155,7 +156,8 @@ const ROOT_FIELD_ALLOWLISTS: Record<string, ReadonlySet<string>> = {
     'SeatID',
     'SkillOwerSeatID',
     'SpellID',
-    'SrcSeatID'
+    'SrcSeatID',
+    'isSend'
   ]),
   SmsgGameSetCharacter: new Set(['Infos']),
   CGsRoleSpellOptRep: new Set(['Datas', 'SeatID', 'SpellID', 'Type']),
@@ -225,6 +227,8 @@ function shouldRecordUseSpell(
   message: ProtocolObject,
   context: TrackerProtocolRecordingContext
 ): boolean {
+  if (readProtocolField(message, 'isSend') !== 0) return false
+
   const spellID = readNumberField(message, 'SpellID') ?? -1
   if (!TRACKER_USE_SPELL_IDS.has(spellID)) return false
 

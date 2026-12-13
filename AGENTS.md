@@ -15,7 +15,8 @@
 | --- | --- | --- |
 | 项目结构、核心模块划分、废弃能力清单、重构历史 | [`docs/agents/overview.md`](docs/agents/overview.md) | 需要检索某一模块的代码位置、定位核心协议处理器、或确认某一特定模块是否已被废弃。 |
 | 环境配置、构建指令、命令行工具使用、本机环境记忆路由 | [`docs/agents/environment.md`](docs/agents/environment.md) | 需要执行 `pnpm build`、启动开发服务器、执行文件检索、或对 HTML 资源部署流程进行修改。 |
-| 代码约定、Style Guide、Prettier/ESLint/EditorConfig、Vite 别名、模块边界、Commits/PR 约定 | [`docs/agents/conventions.md`](docs/agents/conventions.md) | 修改或新增 JS/HTML/TS 代码、调整全局 Proxy 配置项、执行 Lint、撰写 commit/PR 标题、或准备 PR 提交；详细测试策略见 testing.md。 |
+| 代码约定、Style Guide、Prettier/ESLint/EditorConfig、Vite 别名、模块边界 | [`docs/agents/code_conventions.md`](docs/agents/code_conventions.md) | 修改或新增 JS/HTML/TS 代码、调整全局 Proxy 配置项、执行 Lint；详细测试策略见 testing.md。 |
+| Commit/PR 标题、描述与提交要求 | [`docs/agents/pr_conventions.md`](docs/agents/pr_conventions.md) | 撰写 commit/PR 标题或准备 PR 提交。 |
 | Serena 记忆库、同步状态与引用对齐检查 | [`docs/agents/serena.md`](docs/agents/serena.md) | 需要操作 `serena` 工具链、管理或修改 `mem:*` 格式的记忆文件。 |
 | 测试策略、回归命令、补测约定、手工验收清单 | [`docs/agents/testing.md`](docs/agents/testing.md) | 选择验证命令、补充 Vitest 回归、更新遍历基线、撰写 PR 验证说明，或做浏览器手工验收时。 |
 | 记牌器当前实现、领域边界与二级路由 | [`docs/agents/card_tracker.md`](docs/agents/card_tracker.md) | 定位核心模块、排查协议或收敛异常，或按需继续读取收敛、技能特例与历史验证文档时。 |

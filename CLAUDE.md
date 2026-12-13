@@ -9,7 +9,8 @@
 - 项目结构与模块地图 → [`docs/agents/overview.md`](docs/agents/overview.md)
 - 记牌器内部实现与风险清单 → [`docs/agents/card_tracker.md`](docs/agents/card_tracker.md)
 - 消息分发链路、Room/View 挂载时序 → [`docs/agents/lifecycle.md`](docs/agents/lifecycle.md)
-- 代码约定与 PR 约定 → [`docs/agents/conventions.md`](docs/agents/conventions.md)
+- 代码规范 → [`docs/agents/code_conventions.md`](docs/agents/code_conventions.md)
+- PR 与提交规范 → [`docs/agents/pr_conventions.md`](docs/agents/pr_conventions.md)
 - 命令与验证策略 → [`docs/agents/commands.md`](docs/agents/commands.md)、[`docs/agents/testing.md`](docs/agents/testing.md)
 
 以上内容不在本文件重复；两者冲突时以 `AGENTS.md` 为准。

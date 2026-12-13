@@ -8,6 +8,8 @@ import { setSuitRecord } from '@/utils'
  * @param {object} msg - PubGsCUseSpell
  */
 export function handleUseSpell(msg) {
+  if (msg.isSend !== 0) return
+
   const { SeatID, SpellID, CardIDs = [] } = msg
 
   // 此处是技能消耗的卡牌 不能视为使用

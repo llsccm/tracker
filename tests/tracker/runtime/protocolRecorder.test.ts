@@ -65,13 +65,13 @@ describe('tracker protocol recording rules', () => {
 
     expect(
       shouldRecordTrackerProtocol(
-        { className: 'PubGsCUseSpell', SpellID: 3090, SeatID: 4, EffectIndex: 1 },
+        { className: 'PubGsCUseSpell', SpellID: 3090, SeatID: 4, EffectIndex: 1, isSend: 0 },
         { currentSeatID: 4 }
       )
     ).toBe(true)
     expect(
       shouldRecordTrackerProtocol(
-        { className: 'PubGsCUseSpell', SpellID: 3090, SeatID: 6, EffectIndex: 1 },
+        { className: 'PubGsCUseSpell', SpellID: 3090, SeatID: 6, EffectIndex: 1, isSend: 0 },
         { currentSeatID: 4 }
       )
     ).toBe(false)
@@ -80,7 +80,8 @@ describe('tracker protocol recording rules', () => {
         className: 'PubGsCUseSpell',
         SpellID: 3750,
         EffectIndex: 2,
-        DestSeatIDs: []
+        DestSeatIDs: [],
+        isSend: 0
       })
     ).toBe(true)
     expect(
@@ -88,7 +89,8 @@ describe('tracker protocol recording rules', () => {
         className: 'PubGsCUseSpell',
         SpellID: 3730,
         EffectIndex: 1,
-        DestSeatIDs: [3]
+        DestSeatIDs: [3],
+        isSend: 0
       })
     ).toBe(false)
     expect(
@@ -96,16 +98,20 @@ describe('tracker protocol recording rules', () => {
         className: 'PubGsCUseSpell',
         SpellID: 3750,
         EffectIndex: 2,
-        DestSeatIDs: [6]
+        DestSeatIDs: [6],
+        isSend: 0
       })
     ).toBe(false)
-    expect(shouldRecordTrackerProtocol({ className: 'PubGsCUseSpell', SpellID: 4022 })).toBe(false)
+    expect(
+      shouldRecordTrackerProtocol({ className: 'PubGsCUseSpell', SpellID: 4022, isSend: 0 })
+    ).toBe(false)
     expect(
       shouldRecordTrackerProtocol({
         className: 'PubGsCUseSpell',
         SpellID: 3731,
         EffectIndex: 2,
-        DestSeatIDs: [3]
+        DestSeatIDs: [3],
+        isSend: 0
       })
     ).toBe(true)
 
@@ -547,6 +553,13 @@ describe('tracker protocol projection', () => {
       className: 'PubGsCMoveCard',
       payload: { isSend: 0, CardIDs: [1] }
     })
+
+    expect(
+      projectTrackerProtocol({ className: 'PubGsCUseSpell', isSend: 0, SpellID: 3138, SeatID: 3 })
+    ).toEqual({
+      className: 'PubGsCUseSpell',
+      payload: { isSend: 0, SpellID: 3138, SeatID: 3 }
+    })
   })
 })
 
@@ -625,6 +638,38 @@ describe('tracker protocol recorder', () => {
         payload: { SeatID: 6, useType: 1, isSend: 0, spellID: 1 }
       }
     ])
+  })
+
+  it('只录制接收侧技能通知并在 JSONL 中保留消息方向', async () => {
+    const message = { className: 'PubGsCUseSpell', SpellID: 3138, SeatID: 3 }
+
+    startProtocolRecording()
+    recordTrackerProtocol({ ...message, isSend: 1 })
+    recordTrackerProtocol(message)
+    recordTrackerProtocol({ ...message, isSend: 0 })
+    recordTrackerProtocol({ className: 'MsgGameTurnNtf', TurnCnt: 1 })
+    await stopProtocolRecording()
+
+    const recording = getProtocolRecordingSnapshot()
+    expect(recording).toEqual([
+      {
+        seq: 1,
+        className: 'PubGsCUseSpell',
+        payload: { SpellID: 3138, SeatID: 3, isSend: 0 }
+      },
+      {
+        seq: 2,
+        className: 'MsgGameTurnNtf',
+        payload: { TurnCnt: 1 }
+      }
+    ])
+    const serialized = serializeProtocolRecording(recording)
+    expect(
+      serialized
+        .trim()
+        .split('\n')
+        .map((line) => JSON.parse(line))
+    ).toEqual(recording)
   })
 
   it('达到最大条数后自动停止并通过状态监听器提示', async () => {

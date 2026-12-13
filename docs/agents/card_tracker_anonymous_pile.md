@@ -167,6 +167,8 @@ accountedPileCount
 - 弃牌堆 `MoveType=18` 及移入玩家区的 `MoveType=8/15` 获得未公开身份的牌时，创建等量负 ID
   暗牌占位，保留无法确定去向的来源实体；规则不绑定 SpellID 或来源位置。显式 `CardIDs` 或技能 `sourceCards` 仍精确移动，
   其余未确定部分也创建暗牌，不从弃牌端点补足。
+- 弃牌堆 `MoveType=7` 全暗回牌堆时，先解除整批来源明牌定位并保留匿名身份候选，再移动匿名实体。
+  此规则不绑定 SpellID；显式 `CardIDs`、技能成功补全的身份或明确 `sourceCards` 仍精确移动。
 - 其余 `discard`、`process`、`exchange`、`exile` 等非牌堆公共来源的无 ID 移动仍按端点取实际
   实体，不能套用“只取匿名槽”的牌堆特例。
 

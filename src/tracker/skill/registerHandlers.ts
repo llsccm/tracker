@@ -27,6 +27,7 @@ import { qingYiLianJuPlugin } from './QingYiLianJu'
 import { qianFuPlugin } from './QianFu'
 import { shengMoPlugin } from './ShengMo'
 import { zeXingPlugin } from './ZeXing'
+import { zhenHuanPlugin } from './ZhenHuan'
 
 export type { MoveEventHandler } from '../room/index'
 
@@ -145,6 +146,8 @@ export function registerDefaultMoveEventHandlers(room: Room): void {
   room.registerSkillPlugin(qingYiLianJuPlugin)
   // 迁附
   room.registerSkillPlugin(qianFuPlugin)
+  // 震寰：确认排序后补全弃牌堆暗牌回顶。
+  room.registerSkillPlugin(zhenHuanPlugin)
   // 剩墨
   room.registerSkillPlugin(shengMoPlugin)
   // 择行

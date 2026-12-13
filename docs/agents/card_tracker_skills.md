@@ -15,9 +15,10 @@
   `patchEvent()` 不因来源实体或候选推断而改写它。
 - `event.raw` 与 `options.sourceEvent.raw` 引用同一份原始输入；后者随 `MoveOptions` 进入 Room，保留来源追溯。
 - `Room.decorateMoveEvent()` 接收完整标准事件；领域直调仍使用 `Room.moveCards()`。
+  `src/handler/PubGsCUseSpell.js` 的接收入口只处理 `isSend=0`，发送消息不进入技能分发、计数或阶段调整。
   使用技能、目标通知、选择回复和角色数据通过 `dispatchSkillProtocolEvent()` 输入已迁移插件，
   `SkillProtocolEvent` 的判别联合保持各协议字段语义，不套用移动契约。
-- 默认插件集中注册于 `src/tracker/skill/registerHandlers.ts`；清议/联句、迁附、生墨、择行和
+- 默认插件集中注册于 `src/tracker/skill/registerHandlers.ts`；清议/联句、迁附、震寰、生墨、择行和
   佐练使用归一化前补牌，下书使用成功提交钩子。状态统一在 `tracker` scope；称象 UI 暂存仍在 Handler。
 - 插件顺序、异常处理、defer、成功通知与销毁边界见 [`room.md`](room.md)；相关集成回归为
   `tests/tracker/skills/skillLifecycle.test.ts` 和 `tests/tracker/skills/skillCardPatches.test.ts`。
@@ -52,6 +53,7 @@
 | 诫厉观看与暂存               | `SpellID=3483`                                 | `handleRoleOptTargetNtf`、`tests/tracker/messages/roleOptTargetNtf.test.ts`           |
 | 天候私有观看与展示           | `SpellID=3903`                                 | `src/tracker/skill/TianHou.ts`、`tests/tracker/skills/tianHouExchange.test.ts`      |
 | 兴作牌底与手牌交换           | `SpellID=3776`                                 | `src/tracker/skill/XingZuo.ts`、`tests/tracker/skills/xingZuo.test.ts`              |
+| 震寰弃牌堆暗牌回顶           | `SpellID=7180`、`isSend=0`，随后 `MoveType=7`、`2 -> 1`、牌顶 | `src/tracker/skill/ZhenHuan.ts`、`tests/tracker/skills/zhenHuan.test.ts` |
 
 ## 诡伏相邻获得消息补全（SpellID=3709）
 

@@ -1,4 +1,6 @@
-<p align="center">
+<div align="center">
+
+<p>
   <img src="docs/assets/tracker-logo-512.png" alt="三国杀小抄 Lite Logo" width="128">
 </p>
 
@@ -8,6 +10,8 @@
 
 ![GitHub Release](https://img.shields.io/github/v/release/llsccm/tracker)
 [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/llsccm/tracker)
+
+</div>
 
 一款记牌器
 

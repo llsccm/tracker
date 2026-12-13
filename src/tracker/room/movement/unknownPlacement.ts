@@ -8,6 +8,7 @@ import {
   getPopupSpaceID
 } from '@/tracker/helper/moveEndpoint'
 import { trackerLogger } from '@/utils/logger'
+import { MOVE_TYPE } from '@/tracker/protocol/MoveEventNormalizer'
 import type { Room } from '@/tracker/Room'
 import type { RoomMovementCandidates } from './candidates'
 import type { RoomMovementSources } from './sources'
@@ -106,6 +107,7 @@ export class RoomMovementUnknownPlacement {
       return
     }
 
+    this.anonymizeDiscardReturnSource(context)
     const movedUnknownCards = this.sources.takeSourceCards(unknownCount, context)
 
     const takenCount = movedUnknownCards.length
@@ -181,5 +183,26 @@ export class RoomMovementUnknownPlacement {
         targetZoneExists: Boolean(targetZone)
       })
     }
+  }
+
+  private anonymizeDiscardReturnSource(context: RoomMoveContext): void {
+    if (
+      getMoveZone(context.from) !== 'discard' ||
+      getMoveZone(context.to) !== 'pile' ||
+      context.moveType !== MOVE_TYPE.POPUP_RETURN ||
+      context.knownIDs.length > 0 ||
+      context.sourceCards?.length
+    ) {
+      return
+    }
+
+    const sourceCards = this.room.getPublicZone('discard').cards.filter((card) => card.id > 0)
+    // 全暗返回无法判定哪些身份离开弃牌堆；解除整批来源定位，保留身份候选。
+    this.room.pileIdentityLedger.registerAmbiguousOutsideGroup(sourceCards.map((card) => card.id))
+    sourceCards.forEach((card) =>
+      this.room.anonymizeLocatedIdentity(card, 'moveCards:anonymousDiscardReturn', {
+        preservePlacement: true
+      })
+    )
   }
 }

@@ -253,7 +253,8 @@ export function handleRoleOptTargetNtf(msg) {
 
     // 评鉴
     case 3911: {
-      if (Type !== 28 || SeatID === undefined || SeatID !== Game.myID) break
+      // 每个人都会收到评鉴消息 应该使用技能发动者作为判定条件
+      if (Type !== 28 || SrcSeatID === undefined || SrcSeatID !== Game.myID) break
       // Params: [技能数量, 起始位置, 结束位置, 战功ID, 技能ID, ...]
       if (!Array.isArray(Params) || Params.length < 5) break
 

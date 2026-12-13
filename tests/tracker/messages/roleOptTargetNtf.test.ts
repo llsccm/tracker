@@ -372,6 +372,7 @@ describe('GsCRoleOptTargetNtf', () => {
       SpellID: 3911,
       Type: 28,
       SeatID: 1,
+      SrcSeatID: 1,
       Params: [2, 13, 14, 102, 302, 0, 1, 101, 301, 999, 999, 999, 999, 888]
     })
 
@@ -388,7 +389,8 @@ describe('GsCRoleOptTargetNtf', () => {
     handleRoleOptTargetNtf({
       SpellID: 3911,
       Type: 28,
-      SeatID: 2,
+      SeatID: 1,
+      SrcSeatID: 2,
       Params: [1, 0, 1, 101, 301]
     })
 
@@ -396,6 +398,7 @@ describe('GsCRoleOptTargetNtf', () => {
       SpellID: 3911,
       Type: 29,
       SeatID: 1,
+      SrcSeatID: 1,
       Params: [1, 0, 1, 101, 301]
     })
 

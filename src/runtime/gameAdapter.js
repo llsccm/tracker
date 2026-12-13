@@ -1,6 +1,6 @@
+import { globalConfig } from '@/tracker'
 import { Game } from '@/tracker/Game'
 import { wait } from '@/utils'
-import { addTooltip } from '@/utils/notification'
 
 // 每回合都可以发动
 const ROUND_ZHAN_FA_IDS = new Set([
@@ -149,6 +149,8 @@ export class GameRuntime {
    */
   classes = {}
 
+  needsPlayerNameRefresh = false
+
   /**
    * 斗地主等环境动态加载的外部运行时代码段 (动态属性，由外部写入)
    * @type {string|null}
@@ -206,11 +208,45 @@ export class GameRuntime {
   }
 
   /**
-   * 初始化运行时
+   * 初始化运行时并启动全局场景事件监听
    * @returns {boolean}
    */
   init() {
+    wait(() => this.ged, 10, 500, { immediate: true })
+      .then((ged) => {
+        if (!ged) {
+          console.warn('[GameRuntime] 等待场景事件派发器超时')
+          return
+        }
+
+        ged.on('EXECUTE_SWITCH_SCENE', this, this.onSwitchScene)
+        if (import.meta.env.DEV) console.info('[GameEventDispatcher] 添加监听')
+      })
+      .catch((error) => {
+        console.error('[GameRuntime] 场景事件监听注册失败:', error)
+      })
+
     return true
+  }
+
+  // 发生卡顿时可能很晚才进入场景
+  onSwitchScene() {
+    // 大厅等非游戏场景不保留昵称刷新请求。
+    this.needsPlayerNameRefresh = this.isGameScene
+    this.refreshPlayerNames()
+  }
+
+  refreshPlayerNames() {
+    if (!this.needsPlayerNameRefresh || !this.isGameScene) return
+    if (!Game.isGameStart || !globalConfig.showNameSwitch) return
+    if (!Game.needShowName && !Game.isHuaiJiu) return
+
+    // 先消费请求，避免座位兜底在等待 UI 时重复启动刷新。
+    this.needsPlayerNameRefresh = false
+    if (import.meta.env.DEV) console.info('#### 游戏场景')
+    if (Game.needShowName) this.showName()
+    // 显示怀旧身份的AI玩家
+    if (Game.isHuaiJiu) this.botName()
   }
 
   /**
@@ -360,104 +396,11 @@ export class GameRuntime {
    * @returns {any|null}
    */
   get gamescene() {
-    return this.class('SceneManager')?.IsGameScene ? this.scene : null
+    return this.isGameScene ? this.scene : null
   }
 
-  /**
-   * 聊天输入控制与消息发送
-   *
-   * @param {string} [chatmsg=''] 待发送或输入的聊天消息
-   * @param {boolean|string|number} [channel=false] 聊天频道。
-   *   - false: 仅设置聊天框文本输入，不发送。
-   *   - string: 以 channel 名作为前缀，并将 chatmsg 进行 Base64 编码发送。
-   *   - true: 根据场景自动判断频道代码（2 或 7）。
-   *   - number: 显式指定发送的频道编号（2: 局内聊天, 13: 阵营聊天, 其他: 通用聊天）。
-   * @returns {any}
-   */
-  chat(chatmsg = '', channel = false) {
-    if (!channel) {
-      const UI =
-        this.gamescene?.chatViewUI ||
-        this.scene?.chatViewUI ||
-        this.find(this.gamescene || this.scene, null, 'chatViewUI')
-      return UI?.chatInput && (UI.chatInput.text = chatmsg)
-    }
-
-    if (typeof channel === 'string') {
-      chatmsg = channel + ':' + btoa(chatmsg)
-      channel = true
-    }
-
-    if (channel === true) channel = this.gamescene?.chatViewUI?.chatInput ? 2 : 7
-
-    if (typeof channel !== 'number') return
-    const manager = this.class('ChatManager')
-
-    if (!manager) return
-
-    if (channel == 2 && typeof manager.SendChatMsg == 'function')
-      return manager.SendChatMsg(chatmsg)
-    if (channel == 13 && typeof manager.SendCampChatMsg == 'function')
-      return manager.SendCampChatMsg(chatmsg)
-    if (typeof manager.SendBaseChatMsg == 'function')
-      return manager.SendBaseChatMsg(chatmsg, channel, '', 0)
-  }
-
-  /**
-   * 座位 UI 重新绘制
-   * @returns {any}
-   */
-  seatUIs() {
-    this.init(true)
-    if (!this._gamescene) return null
-
-    const verbose = this.limit == 290
-    const seatUIs = this.gamescene.seatContainer?.seatUIs
-    const seats = seatUIs?.map((ui) => ui.seat)?.filter((s) => !s.isHide)
-
-    // this.patchRightViewFigureList()
-    // this.updateGuoZhanCountrySummary(this.gamescene?.rightView)
-
-    if (!Game.isGuoZhan && !seats?.filter((s) => s.fixedViewId)?.length) return []
-
-    let SeatUIs = seats.map((seat, i, seats) => ({
-      seat,
-      seatID: seat.index,
-      order: seat.fixedViewId - 1,
-      figure: !Game.isGuoZhan
-        ? seat.figure == seats[0].figure
-        : seat.Country == seats[0].Country || -!!seat.Country,
-      ai: seat?.playerInfo?.ClientId < 4e9 ? 0 : seat.playerInfo?.IsNormalRobot ? 2 : 1
-    }))
-
-    if (verbose === true && SeatUIs.some(({ ai }) => ai) && !Game.isShanHeTu) {
-      addTooltip('对战AI小杀！')
-    }
-
-    SeatUIs = SeatUIs.map((ui) => ({ ...ui, index: this.order.indexOf(ui.seatID) })).sort(
-      (a, b) => a.figure - b.figure || b.ai - a.ai || a.index - b.index || a.order - b.order
-    )
-
-    this.order = SeatUIs.map((e) => e.seatID)
-    // console.warn('优先级：', SeatUIs.map(({ seatID, order, figure, ai }) => (['玩家-', '玫瑰金-', '小杀-'][ai]) + (room.name(seatID) || seatID) + '-' + order + (figure ? '-队友' : '')).join('>'));
-    const self = this.gamescene.SelfSeatUi
-    const cardContainer = self.cardContainer
-    const cardUis = cardContainer?.cardUis
-    const btnUIs = self.buttonBar?.btns
-    const skillItems = self.skillItems
-    const spellSelector = self.spellSelector
-    if (!verbose) return true
-    if (!cardUis || !btnUIs || !skillItems || !spellSelector) return false
-    this.limit--
-
-    this.mark = (ids, label, _, uis = cardUis) =>
-      ids != false &&
-      setTimeout(() => {
-        if (Array.isArray(ids))
-          uis = ids.map((id) => cardContainer.getCardUiBy(id, false, uis)).filter(Boolean)
-        // 炁标记源码已经处理好 不需额外处理重复添加label的问题
-        uis.forEach((ui) => ui?.AddCardTag?.(label))
-      })
+  get isGameScene() {
+    return Boolean(this.class('SceneManager')?.IsGameScene)
   }
 
   ShowWindow(name) {

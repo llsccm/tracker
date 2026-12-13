@@ -2,7 +2,6 @@ import { createConfigStore } from './configStore'
 import type { ConfigEffects } from './configStore'
 
 interface GlobalState {
-  isFrameAdd: boolean
   inviteName: string
   goods: unknown[]
   lotteries: unknown[]
@@ -76,7 +75,6 @@ const globalConfig = createConfigStore({
 })
 
 const globalState: GlobalState = {
-  isFrameAdd: false,
   inviteName: '',
   goods: [],
   lotteries: [],
