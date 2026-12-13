@@ -262,6 +262,11 @@ jobs:
             echo "Tag $RELEASE_TAG already exists on this commit; reusing it."
             exit 0
           fi
+          main_head="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)"
+          if [ "$main_head" != "$GITHUB_SHA" ]; then
+            echo "::error::main has moved to $main_head since this run started ($GITHUB_SHA); dispatch again from the latest main."
+            exit 1
+          fi
           tag_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/tags" \
             -f "tag=$RELEASE_TAG" \
             -f "message=$RELEASE_TAG" \
