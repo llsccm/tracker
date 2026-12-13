@@ -3,7 +3,21 @@ name: Release
 on:
   push:
     tags:
-      - 'v*'
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      bump:
+        description: "Version bump from the latest release"
+        type: choice
+        options:
+          - patch
+          - minor
+          - major
+        default: patch
+      version:
+        description: "Exact version instead of bump (e.g. 0.22.0); empty to use bump"
+        type: string
+        default: ""
 
 permissions:
   actions: read
@@ -24,13 +38,105 @@ jobs:
       run:
         shell: bash
     steps:
+      - name: Resolve release version
+        id: resolve
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUMP: ${{ inputs.bump }}
+          VERSION_OVERRIDE: ${{ inputs.version }}
+        run: |
+          # 推 tag 触发时直接用该 tag；手动触发时按 bump 从最新版本推算下一版，
+          # tag 在构建校验通过后、创建 Release 前才打，失败不留 tag。
+          if [ "$GITHUB_EVENT_NAME" != "workflow_dispatch" ]; then
+            echo "tag=$GITHUB_REF_NAME" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if [ "$GITHUB_REF" != "refs/heads/main" ]; then
+            echo "::error::workflow_dispatch releases must run on main (got $GITHUB_REF)."
+            exit 1
+          fi
+
+          version_pattern='(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)'
+          gh api --paginate --slurp \
+            "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/releases.json"
+          gh api --paginate --slurp \
+            "repos/$GITHUB_REPOSITORY/tags?per_page=100" > "$RUNNER_TEMP/tags.json"
+
+          # 重跑恢复：当前提交已有版本 tag 时复用它，不再推算下一版。
+          resume_tag="$(jq -r --arg sha "$GITHUB_SHA" --arg pattern "^v${version_pattern}$" \
+            '[.[][] | select(.commit.sha == $sha and (.name | test($pattern))) | .name] |
+            sort_by(ltrimstr("v") | split(".") | map(tonumber)) | last // empty' \
+            "$RUNNER_TEMP/tags.json")"
+          if [ -n "$resume_tag" ]; then
+            if [ -n "$VERSION_OVERRIDE" ] && [ "v${VERSION_OVERRIDE#v}" != "$resume_tag" ]; then
+              echo "::error::This commit is already tagged $resume_tag; version input $VERSION_OVERRIDE would be ignored. Push a new commit to release a new version."
+              exit 1
+            fi
+            echo "::notice::Reusing existing tag $resume_tag on this commit; bump input ignored."
+            echo "tag=$resume_tag" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+
+          # 只发布 main 当前 HEAD，避免排队期间 main 前进或重跑旧的失败运行，
+          # 把旧提交发布成更高的版本。
+          main_head="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq .object.sha)"
+          if [ "$main_head" != "$GITHUB_SHA" ]; then
+            echo "::error::main has moved to $main_head since this run started ($GITHUB_SHA); dispatch again from the latest main."
+            exit 1
+          fi
+
+          # 基准取已发布 Release 与已有 tag 中的最高版本，避免算出已存在的 tag
+          # （例如只打了 tag、没建 Release 的版本）。
+          latest_version="$(
+            {
+              jq -r --arg pattern "^v?${version_pattern}$" \
+                '.[][] | select(.draft == false and .prerelease == false) | .tag_name |
+                select(test($pattern)) | ltrimstr("v")' "$RUNNER_TEMP/releases.json"
+              jq -r --arg pattern "^v${version_pattern}$" \
+                '.[][] | .name | select(test($pattern)) | ltrimstr("v")' "$RUNNER_TEMP/tags.json"
+            } | sort -V | tail -n 1
+          )"
+          if [ -n "$VERSION_OVERRIDE" ]; then
+            version="${VERSION_OVERRIDE#v}"
+            if [[ ! "$version" =~ ^${version_pattern}$ ]]; then
+              echo "::error::Version must use MAJOR.MINOR.PATCH without a prerelease suffix."
+              exit 1
+            fi
+            if [ -n "$latest_version" ]; then
+              newest_version="$(printf '%s\n' "$latest_version" "$version" | sort -V | tail -n 1)"
+              if [ "$version" = "$latest_version" ] || [ "$newest_version" != "$version" ]; then
+                echo "::error::Version $version must be greater than the latest v$latest_version."
+                exit 1
+              fi
+            fi
+          elif [ -z "$latest_version" ]; then
+            echo "::error::No existing release or version tag to bump from; set the version input."
+            exit 1
+          else
+            IFS=. read -r major minor patch <<< "$latest_version"
+            case "$BUMP" in
+              major) version="$((major + 1)).0.0" ;;
+              minor) version="${major}.$((minor + 1)).0" ;;
+              patch) version="${major}.${minor}.$((patch + 1))" ;;
+              *)
+                echo "::error::Unknown bump: $BUMP"
+                exit 1
+                ;;
+            esac
+          fi
+
+          echo "Latest version: ${latest_version:+v$latest_version}; releasing v$version."
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+          echo "### Release v$version${latest_version:+ (from v$latest_version)}" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Check release eligibility
         id: release-check
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.resolve.outputs.tag }}
         run: |
           version_pattern='(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)'
-          if [[ ! "$GITHUB_REF_NAME" =~ ^v${version_pattern}$ ]]; then
+          if [[ ! "$RELEASE_TAG" =~ ^v${version_pattern}$ ]]; then
             echo "::error::Release tags must use vMAJOR.MINOR.PATCH without a prerelease suffix."
             exit 1
           fi
@@ -38,21 +144,21 @@ jobs:
           # 分页读取所有 Release；API 错误直接失败，不能当成“尚未发布”。
           gh api --paginate --slurp \
             "repos/$GITHUB_REPOSITORY/releases?per_page=100" > "$RUNNER_TEMP/releases.json"
-          existing_release="$(jq --arg tag "$GITHUB_REF_NAME" \
+          existing_release="$(jq --arg tag "$RELEASE_TAG" \
             '[.[][] | select(.tag_name == $tag)][0] // null' "$RUNNER_TEMP/releases.json")"
           if jq -e '.draft == true or .prerelease == true' <<< "$existing_release" > /dev/null; then
-            echo "::error::Release $GITHUB_REF_NAME is a draft or prerelease. Resolve it before rerunning."
+            echo "::error::Release $RELEASE_TAG is a draft or prerelease. Resolve it before rerunning."
             exit 1
           fi
 
-          current_version="${GITHUB_REF_NAME#v}"
+          current_version="${RELEASE_TAG#v}"
           latest_version="$(jq -r --arg pattern "^v?${version_pattern}$" \
             '.[][] | select(.draft == false and .prerelease == false) | .tag_name |
             select(test($pattern)) | ltrimstr("v")' "$RUNNER_TEMP/releases.json" | sort -V | tail -n 1)"
           if [ -n "$latest_version" ]; then
             newest_version="$(printf '%s\n' "$latest_version" "$current_version" | sort -V | tail -n 1)"
             if [ "$newest_version" != "$current_version" ]; then
-              echo "Release $GITHUB_REF_NAME is older than v$latest_version; skipping publish."
+              echo "Release $RELEASE_TAG is older than v$latest_version; skipping publish."
               echo "publish=false" >> "$GITHUB_OUTPUT"
               exit 0
             fi
@@ -76,7 +182,7 @@ jobs:
           path: release-branch
           persist-credentials: true
 
-      - name: Verify CI for the tagged commit
+      - name: Verify CI for the release commit
         if: steps.release-check.outputs.publish == 'true' && steps.release-check.outputs.exists == 'false'
         env:
           GH_TOKEN: ${{ github.token }}
@@ -134,12 +240,47 @@ jobs:
             fi
           done
 
+      - name: Create release tag
+        if: steps.release-check.outputs.publish == 'true' && steps.release-check.outputs.exists == 'false' && github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.resolve.outputs.tag }}
+        run: |
+          # GITHUB_TOKEN 推的 tag 不会触发 workflow，所以在同一次运行内打 tag 并继续发布；
+          # 打附注 tag，与以往手动 git tag -a 的形式一致。
+          if existing_ref="$(gh api "repos/$GITHUB_REPOSITORY/git/ref/tags/$RELEASE_TAG" 2>/dev/null)"; then
+            # 已有 tag 必须指向本次发布的提交，否则产物会挂到错误的 tag 上。
+            target_sha="$(jq -r .object.sha <<< "$existing_ref")"
+            target_type="$(jq -r .object.type <<< "$existing_ref")"
+            if [ "$target_type" = "tag" ]; then
+              target_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/tags/$target_sha" --jq .object.sha)"
+            fi
+            if [ "$target_sha" != "$GITHUB_SHA" ]; then
+              echo "::error::Tag $RELEASE_TAG already exists on $target_sha, not on this commit $GITHUB_SHA."
+              exit 1
+            fi
+            echo "Tag $RELEASE_TAG already exists on this commit; reusing it."
+            exit 0
+          fi
+          tag_sha="$(gh api "repos/$GITHUB_REPOSITORY/git/tags" \
+            -f "tag=$RELEASE_TAG" \
+            -f "message=$RELEASE_TAG" \
+            -f "object=$GITHUB_SHA" \
+            -f "type=commit" \
+            --jq .sha)"
+          gh api "repos/$GITHUB_REPOSITORY/git/refs" \
+            -f "ref=refs/tags/$RELEASE_TAG" \
+            -f "sha=$tag_sha" \
+            --silent
+          echo "Created tag $RELEASE_TAG at $GITHUB_SHA."
+
       - name: Create and publish GitHub Release
         if: steps.release-check.outputs.publish == 'true' && steps.release-check.outputs.exists == 'false'
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.resolve.outputs.tag }}
         run: |
-          gh release create "$GITHUB_REF_NAME" \
+          gh release create "$RELEASE_TAG" \
             --repo "$GITHUB_REPOSITORY" \
             dist/daxiaochao.user.js \
             dist/daxiaochao.meta.js \
@@ -147,7 +288,7 @@ jobs:
             --latest \
             --notes-file .github/release-notes/install.md \
             --generate-notes \
-            --title "$GITHUB_REF_NAME"
+            --title "$RELEASE_TAG"
 
       - name: Build CDN userscript
         if: steps.release-check.outputs.publish == 'true'
@@ -180,6 +321,8 @@ jobs:
       - name: Push userscripts to releases branch
         if: steps.release-check.outputs.publish == 'true'
         working-directory: release-branch
+        env:
+          RELEASE_TAG: ${{ steps.resolve.outputs.tag }}
         run: |
           # Release 已发布后才使用 CDN 渠道产物更新 releases 分支。
           cp ../dist/daxiaochao.user.js ../dist/daxiaochao.meta.js .
@@ -190,5 +333,5 @@ jobs:
             echo "Userscripts are already up to date."
             exit 0
           fi
-          git commit -m "chore(release): publish ${GITHUB_REF_NAME}"
+          git commit -m "chore(release): publish ${RELEASE_TAG}"
           git push origin HEAD:refs/heads/releases
