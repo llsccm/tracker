@@ -4,6 +4,10 @@ import type { Card } from '@/tracker/model/Card'
 import type { ConstraintGroup } from './ConstraintGroup'
 import type { Room } from '../Room'
 import type { SeatID } from '../types'
+import { trackerLogger } from '@/utils/logger'
+
+const MAX_BUDGET_STATES = 10000
+const BUDGET_EXCEEDED = Symbol('handSlotBudgetExceeded')
 
 interface HandSlotBudget {
   cards: Set<Card>
@@ -171,6 +175,10 @@ function countBudgetComponent(budgets: HandSlotBudget[], cards: Set<Card>): numb
   if (constraints.length === 1) {
     return cards.size - constraints[0].cards.size + constraints[0].count
   }
+  // 每个局部组只约束自己的成员，组外身份仍可占槽。该上界保留全部可行分配。
+  const conservativeUpperBound = Math.min(
+    ...constraints.map((budget) => cards.size - budget.cards.size + budget.count)
+  )
 
   // 同时属于相同约束的身份可以按数量一起求解，无需枚举具体 CardID 组合。
   const useIntegerPatterns = constraints.length <= 30
@@ -221,12 +229,15 @@ function countBudgetComponent(budgets: HandSlotBudget[], cards: Set<Card>): numb
       suffixByConstraint[index][constraint] += patterns[index].count
     })
   }
+  let exploredStates = 0
   const solve = (index: number, state: number): number => {
     if (index === patterns.length) return 0
     const memo = memoByIndex[index]
     const key = useIntegerStates ? state : capacities.join(',')
     const cached = memo.get(key)
     if (cached !== undefined) return cached
+    if (exploredStates >= MAX_BUDGET_STATES) throw BUDGET_EXCEEDED
+    exploredStates += 1
     let upper = suffixCounts[index]
     for (let constraint = 0; constraint < capacities.length; constraint += 1) {
       upper = Math.min(
@@ -252,7 +263,20 @@ function countBudgetComponent(budgets: HandSlotBudget[], cards: Set<Card>): numb
     memo.set(key, best)
     return best
   }
-  return solve(0, useIntegerStates ? stateCount - 1 : 0)
+  try {
+    return solve(0, useIntegerStates ? stateCount - 1 : 0)
+  } catch (error) {
+    if (error !== BUDGET_EXCEEDED) throw error
+    if (import.meta.env.DEV && trackerLogger.enabled !== false) {
+      trackerLogger.warn('手牌容量求解超出状态预算，保留保守上界', {
+        exploredStates,
+        constraintCount: constraints.length,
+        cardCount: cards.size,
+        conservativeUpperBound
+      })
+    }
+    return conservativeUpperBound
+  }
 }
 
 interface HiddenHandCoveragePackage {

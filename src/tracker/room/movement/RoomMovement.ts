@@ -128,7 +128,7 @@ export class RoomMovement {
 
       // 完整候选覆盖已经表达了这次 K 张转移；此时不能再确定性挑选暗实体搬到目标。
       // 返回空数组表示候选建模失败，仍允许默认未知移动路径执行保守回退。
-      context.skipUnknownMovement = propagatedCards.length > 0
+      context.skipUnknownMovement = context.skipUnknownMovement || propagatedCards.length > 0
     }
 
     if (

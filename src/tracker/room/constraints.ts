@@ -588,12 +588,7 @@ export class RoomConstraints {
     if (!card || card.suspended) return
 
     this.removeCardsFromConstraintGroups([card])
-    card.clearSeats(`suspendKnownCard:${reason}`)
-    card.setLocationCandidates([], `suspendKnownCard:${reason}:candidates`)
-    card.location = 'suspended'
-    card.subZone = null
-    card.suspended = true
-    this.room.markCounterDirty(card)
+    card.suspend(reason)
     this.room.suspendedKnownCards.add(card)
 
     if (import.meta.env.DEV && trackerLogger.enabled !== false) {
@@ -612,7 +607,7 @@ export class RoomConstraints {
   resumeSuspendedKnownCard(card: Card): void {
     if (!card || (card.suspended !== true && !this.room.suspendedKnownCards.has(card))) return
 
-    card.suspended = false
+    card.resume()
     this.room.suspendedKnownCards.delete(card)
     if (import.meta.env.DEV && trackerLogger.enabled !== false) {
       trackerLogger.info('卡牌身份再次出现，恢复追踪', {

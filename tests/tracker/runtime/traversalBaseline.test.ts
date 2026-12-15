@@ -317,12 +317,12 @@ describe('Room.cards 遍历基线', () => {
       {
         "ambiguousKnownIndex:applyDirty": "calls=1 visited=2",
         "cardCounter:update": "calls=1 visited=2",
-        "handSlotCounts:collectBySeat": "calls=3 visited=6",
+        "handSlotCounts:collectBySeat": "calls=2 visited=4",
         "locationIndex:applyDirty": "calls=1 visited=2",
         "resolveConstraints:constraint1": "calls=2 visited=4",
         "resolveConstraints:constraint3:exclusion": "calls=2 visited=2",
-        "resolveConstraints:playerSnapshotIncremental": "calls=3 visited=2",
-        "total": "visited=20",
+        "resolveConstraints:playerSnapshotIncremental": "calls=2 visited=2",
+        "total": "visited=18",
       }
     `)
   })

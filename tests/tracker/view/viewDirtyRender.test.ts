@@ -138,6 +138,25 @@ describe('视图 dirty 渲染状态', () => {
     expect(nextState.affectedSeatIDs.has(2)).toBe(true)
   })
 
+  it('延后玩家刷新仍消费面板脏状态与事件游标', () => {
+    const { room } = createTestRoom({ cardIDs: [1], seatIDs: [1] })
+    room.cards[0].bindTo([1], 'hand')
+    room.markViewDirty('test-deferred-players')
+
+    finishDirtyRender(room, collectDirtyRenderState(room), { deferPlayerRender: true })
+
+    const deferred = collectDirtyRenderState(room)
+    expect(deferred).toMatchObject({
+      shouldRenderPanels: false,
+      shouldRenderAllPlayers: true,
+      consumedEventCount: 0
+    })
+    expect(deferred.affectedSeatIDs.size).toBe(0)
+
+    finishDirtyRender(room, deferred)
+    expect(collectDirtyRenderState(room).shouldRenderAllPlayers).toBe(false)
+  })
+
   it('dirty event 日志被裁剪时触发全玩家手牌兜底刷新', () => {
     const { room } = createTestRoom({ cardIDs: [1, 2], seatIDs: [1, 2] })
     const firstCard = room.cards[0]

@@ -842,6 +842,39 @@ export class Card extends BaseCard {
   }
 
   /**
+   * 暂停位置追踪，清除物理区域与候选，并通知增量消费者。
+   */
+  suspend(reason: string): boolean {
+    if (this.suspended) return false
+
+    const previousSeats = this.seats
+    const previousOwner = this.owner
+    this.storeLocationCandidates([])
+    this.assignLocationState({
+      location: 'suspended',
+      suspended: true,
+      clearPublicZones: true
+    })
+    this.syncOwnerFromSeats(`suspend:${reason}`, { previousSeats })
+    this.room.notifyCardChanged(this, {
+      type: 'card-suspended',
+      reason,
+      previousOwner,
+      previousSeats: Array.from(previousSeats)
+    })
+    return true
+  }
+
+  /** 恢复追踪资格，具体位置由随后揭示或移动入口写入。 */
+  resume(): boolean {
+    if (!this.suspended) return false
+
+    this.assignLocationState({ location: this.location })
+    this.room.notifyCardChanged(this, { type: 'card-resumed' })
+    return true
+  }
+
+  /**
    * 清洗或重置状态
    */
   reset(): void {

@@ -118,8 +118,9 @@ function flushRender(): void {
 
   if (renderState.shouldRenderPanels) renderQueryPanel(currentRoom, doc)
   syncTrackerVisibility(doc)
-  if (shouldRenderPlayerHands && !playerOrderResolved) return
-  finishDirtyRender(currentRoom, renderState)
+  finishDirtyRender(currentRoom, renderState, {
+    deferPlayerRender: shouldRenderPlayerHands && !playerOrderResolved
+  })
 }
 
 /**

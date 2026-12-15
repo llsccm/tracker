@@ -88,6 +88,9 @@
 - `moveToPublicZone()`：清空玩家区候选、`seats` 与 `spellID`；移入
   `exile` / `outside` 时重置 `isKnown`。
 - `reset()`：恢复初始牌堆状态并清空时间戳与候选。
+- `suspend(reason)` 将牌移入 suspended 状态，清除候选、玩家字段、弹窗空间与公共区关系，
+  并发送 `card-suspended` 脏事件。`resume()` 恢复追踪资格并发送 `card-resumed`，
+  后续揭示或移动入口写入具体位置。RoomConstraints 同步维护 `suspendedKnownCards` 与约束组。
 
 位置写入统一经私有 `assignLocationState()` 设置位置字段、时间戳与计数器脏状态；候选提交、
 owner 同步和变更事件仍由各入口控制顺序。候选协调含玩家候选时将 `location` 设为 `player` 并清理
@@ -131,6 +134,9 @@ card.seats.has(seatID))`，包含匿名暗牌，适合一次性归组而不是�
 - `computeHandSlotAllocation(room)` 同时给出确定明暗占用、候选明牌容量上界、暗实体覆盖和匿名补缺；
   其中 `exactKnownCount` 是确定普通明牌占用的手牌槽位数。
   Player 与收敛器共用该结果。未观测手牌总数、未决名额不足或覆盖无法完整匹配时不执行匿名补位。
+- `Player.syncObservedHandCount()` 默认立即刷新未知额度，可通过 `deferRefresh` 延后。
+  `Room.syncObservedPlayerHandCount()` 只写入观测事实，由收敛器统一消费分配结果。
+  使用 `resolve: false` 批量写入后，调用方需完成一次 `resolveConstraints()` 再读取稳定额度。
 - 重连先使旧手牌总数基线失效，再由 `SeatInfos.HandCardCount`（包括 `0`）恢复。缺少快照时，
   摸牌和出牌只更新 `handCountDelta`；不能从累计摸牌数或本地已知实体数推断整手揭示。
   装备和判定快照使用 `CardId` 恢复身份与区域，判定同时保留 `SpellId`；不直接写入玩家投影数组。

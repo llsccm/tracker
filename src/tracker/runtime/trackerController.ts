@@ -103,7 +103,7 @@ const noopLogger: TrackerLogger = {
  */
 export class TrackerController {
   private readonly controllerView: TrackerView
-  private readonly controllerLogger: TrackerLogger
+  private readonly controllerLogger: Required<TrackerLogger>
   private readonly gameState: GameState
   private readonly getSeatUIs: NonNullable<TrackerControllerOptions['getSeatUIs']>
   private readonly registerMoveEventHandlers: NonNullable<
@@ -116,7 +116,7 @@ export class TrackerController {
     view = noopView,
     gameState = Game,
     getSeatUIs = () => {},
-    logger = noopLogger,
+    logger = {},
     registerMoveEventHandlers = registerDefaultMoveEventHandlers
   }: TrackerControllerOptions = {}) {
     this.controllerView = {
@@ -126,6 +126,7 @@ export class TrackerController {
     this.controllerLogger = {
       ...noopLogger,
       ...logger,
+      error: logger.error?.bind(logger) ?? trackerLogger.error.bind(trackerLogger),
       // 对象展开会求值并固化 getter；保留原日志对象的实时开关。
       get enabled() {
         return logger.enabled ?? true
@@ -200,8 +201,8 @@ export class TrackerController {
       }
       this.registerMoveEventHandlers(room)
     } catch (e) {
-      if (trackerLogger.enabled !== false) {
-        trackerLogger.error('Room 初始化失败', e)
+      if (this.controllerLogger.enabled !== false) {
+        this.controllerLogger.error('Room 初始化失败', e)
       }
       this.controllerView.unmount()
       if (this.trackerRoom) {
@@ -293,8 +294,8 @@ export class TrackerController {
       this.getSeatUIs()
       this.controllerView.scheduleRender()
     } catch (e) {
-      if (trackerLogger.enabled !== false) {
-        trackerLogger.error('先手同步失败', e)
+      if (this.controllerLogger.enabled !== false) {
+        this.controllerLogger.error('先手同步失败', e)
       }
     }
   }
@@ -458,8 +459,8 @@ export class TrackerController {
       readyRoom.notifyCardsRevealed(event.cardIDs)
       this.controllerView.scheduleRender()
     } catch (e) {
-      if (trackerLogger.enabled !== false) {
-        trackerLogger.error(
+      if (this.controllerLogger.enabled !== false) {
+        this.controllerLogger.error(
           '移动同步异常，已跳过本次 tracker 更新',
           e,
           this.summarizeProtocolMove(raw)
@@ -694,8 +695,8 @@ export class TrackerController {
       readyRoom.notifyCardsRevealed(ids)
       this.controllerView.scheduleRender()
     } catch (e) {
-      if (trackerLogger.enabled !== false) {
-        trackerLogger.error('明牌同步失败', e, { target, cardIDs: ids })
+      if (this.controllerLogger.enabled !== false) {
+        this.controllerLogger.error('明牌同步失败', e, { target, cardIDs: ids })
       }
     }
   }
@@ -712,8 +713,8 @@ export class TrackerController {
         this.controllerView.scheduleRender()
       }
     } catch (error) {
-      if (trackerLogger.enabled !== false) {
-        trackerLogger.error('技能协议处理失败', error, event)
+      if (this.controllerLogger.enabled !== false) {
+        this.controllerLogger.error('技能协议处理失败', error, event)
       }
     }
   }
@@ -772,8 +773,8 @@ export class TrackerController {
         position: pos ?? POSITION_TOP,
         // 牌堆观看协议描述的是端点事实，不能只确认牌面而保留原随机位置。
         reposition: zone === 1,
-        // 未携带 pos 的牌堆观看结果按“第一张是牌顶”解释。
-        cardIDsTopFirst: zone === 1 && pos == null,
+        // 默认与显式牌顶的观看结果都按“第一张是牌顶”解释。
+        cardIDsTopFirst: zone === 1 && (pos ?? POSITION_TOP) === POSITION_TOP,
         sourceEvent: {
           type: 'revealCards',
           label: 'protocolZone.reveal',
@@ -822,8 +823,8 @@ export class TrackerController {
         this.controllerLogger.info('Room 销毁')
       }
     } catch (e) {
-      if (trackerLogger.enabled !== false) {
-        trackerLogger.error('Room 销毁失败', e)
+      if (this.controllerLogger.enabled !== false) {
+        this.controllerLogger.error('Room 销毁失败', e)
       }
     }
   }

@@ -291,8 +291,9 @@ accountedPileCount
 
 快照与 `assertPileIdentityConsistency(ledger, ...)` 是 `PileIdentityLedger.ts` 的独立函数，
 Room 最终分区检查使用 `room/diagnostics.ts` 的 `assertPileIdentityLedgerConsistency(room, context)`。
-这些入口不挂在生产类原型上；生产构建未引用时可移除其实现。账本提交时的完整快照回滚与
-内部守恒检查仅在 DEV 分支执行，生产正常提交不复制全部身份集合或序列化诊断结果。
+这些入口不挂在生产类原型上，生产构建未引用时可移除其实现。账本提交前在所有环境复制
+可变身份集合、cohort 与基数，更新抛错时恢复快照且不递增 revision，后续事务可以重试。
+内部全量守恒断言仅在 DEV 分支执行。
 
 | 字段 | 用途 |
 | --- | --- |

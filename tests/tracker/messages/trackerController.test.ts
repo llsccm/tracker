@@ -14,6 +14,72 @@ import { getCard as getCardFixture } from '../helpers/room'
 import { assertPileIdentityLedgerConsistency } from '@/tracker/room/diagnostics'
 
 describe('TrackerController', () => {
+  it.each([undefined, POSITION_TOP, POSITION_BOTTOM])(
+    '牌堆区域揭示在位置 %s 与展示移动保持相同端点顺序',
+    (position) => {
+      const revealedIDs = [1, 2, 3]
+      const { controller, room } = createReadyControllerHarness({ cardIDs: [1, 2, 3, 4, 5] })
+      const comparison = createReadyControllerHarness({ cardIDs: [1, 2, 3, 4, 5] })
+
+      controller.revealTrackerCardsInZone({ zone: 1, id: 255, pos: position }, revealedIDs)
+      comparison.controller.syncTrackerMove(
+        protocolMove({
+          CardIDs: revealedIDs,
+          FromZone: 1,
+          FromID: 255,
+          FromPosition: position ?? POSITION_TOP,
+          ToZone: 1,
+          ToID: 255,
+          ToPosition: position ?? POSITION_TOP,
+          MoveType: 21
+        })
+      )
+
+      const pile = room.getZone('pile').cards
+      expect(pile.map((card) => (card.isKnown ? card.id : 0))).toEqual(
+        comparison.room.getZone('pile').cards.map((card) => (card.isKnown ? card.id : 0))
+      )
+      expect(
+        position === POSITION_BOTTOM
+          ? pile.slice(0, 3).map((card) => card.id)
+          : pile
+              .slice(-3)
+              .reverse()
+              .map((card) => card.id)
+      ).toEqual(position === POSITION_BOTTOM ? [...revealedIDs].reverse() : revealedIDs)
+    }
+  )
+
+  it('控制器异常使用注入 error 并实时读取日志开关', () => {
+    let enabled = true
+    const error = vi.fn()
+    const { controller, room } = createReadyControllerHarness({
+      cardIDs: [1, 2],
+      logger: {
+        get enabled() {
+          return enabled
+        },
+        error
+      }
+    })
+    const failure = new Error('move failed')
+    vi.spyOn(room, 'moveCards').mockImplementation(() => {
+      throw failure
+    })
+
+    controller.syncTrackerMove(protocolMove())
+    expect(error).toHaveBeenCalledWith(
+      '移动同步异常，已跳过本次 tracker 更新',
+      failure,
+      expect.any(Object)
+    )
+
+    error.mockClear()
+    enabled = false
+    controller.syncTrackerMove(protocolMove())
+    expect(error).not.toHaveBeenCalled()
+  })
+
   it('结构化协议揭示保留零号座位、零号标记和普通手牌的空技能号', () => {
     const { controller, room } = createReadyControllerHarness({
       players: [{ SeatID: 0, ClientID: 100 }],

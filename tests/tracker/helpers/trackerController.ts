@@ -5,7 +5,7 @@ import type { RawMoveCardEvent, TrackerControllerOptions, TrackerView } from '@/
 import { trackerLogger } from '@/utils/logger'
 import { createNoopGameState } from './noopRuntime'
 
-/** 控制器错误统一写入模块 logger；测试用 spy 断言并静默输出。 */
+/** 未注入 error 时控制器回退到模块 logger，测试用 spy 断言并静默输出。 */
 export function createErrorSpy() {
   const spy = vi.spyOn(trackerLogger, 'error')
   spy.mockClear()

@@ -178,6 +178,8 @@
 - 技能生命周期已通过 `RoomSkillPlugin` 批量分发；跨协议的通用中断协调器仍未实现，现有技能各自维护序列有效性。
 - 已有 `pnpm test:tracker` 的 Node/Vitest 回归覆盖导入边界、Controller、位置候选、公共候选、位置索引、暗置标记、脏渲染与遍历基线等；仍需补齐更多 `Room.moveCards()` 组合路线与浏览器运行时验证。
 - `CardLocationIndex`、`Room.notifyCardChanged()` 与 `view/dirtyRenderState.ts` 已接入：面板与玩家手牌可按脏集合局部重绘；仍可继续收紧边界场景与高频刷新策略。
+- `finishDirtyRender()` 在延后玩家刷新时仍消费面板脏状态与卡牌事件游标，保留全玩家刷新请求，
+  等顺位就绪后补绘玩家手牌。
 - cohort 分组 UI 已裁决不接入；若未来重新评估，应以独立产品需求启动，不要恢复迁移期
   observer 或双写状态。
 - `tests/contracts/pile-identity/pileGenerationPoolModel.ts` 中的历史基线、世代、批次与真实牌序 oracle

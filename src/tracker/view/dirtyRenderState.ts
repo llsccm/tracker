@@ -61,13 +61,15 @@ export function collectDirtyRenderState(room: Room): DirtyRenderState {
 
 export function finishDirtyRender(
   room: Room,
-  renderState?: Pick<DirtyRenderState, 'latestSeq'>
+  renderState?: Pick<DirtyRenderState, 'latestSeq'>,
+  options: { deferPlayerRender?: boolean } = {}
 ): void {
   dirtyCardCursors.set(room, {
     events: room.dirtyCardEvents,
     seq: renderState?.latestSeq ?? room.dirtyCardSeq
   })
   forceFullPlayerRenderRooms.delete(room)
+  if (options.deferPlayerRender) markFullPlayerRender(room)
   room.viewDirty = false
 }
 

@@ -4,7 +4,7 @@ import { collectTraversalStats } from '@/tracker/traversalStats'
 import { bindTestHand, createTestRoom, getCard } from '../helpers/room'
 import { expectLocationIndexMatchesRebuild } from '../helpers/locationIndex'
 import { expectAmbiguousKnownIndexMatchesRebuild } from '../helpers/ambiguousKnownIndex'
-import { equipmentContainer } from '../helpers/locationCandidates'
+import { equipmentContainer, playerLocation, publicLocation } from '../helpers/locationCandidates'
 import { HIDDEN_MARK_STATE_KEY, type HiddenMarkState } from '@/tracker/room/movement/types'
 
 // 覆盖 plans/cards-incremental-index-and-fast-path-plan.md 阶段 3：
@@ -14,6 +14,55 @@ import { HIDDEN_MARK_STATE_KEY, type HiddenMarkState } from '@/tracker/room/move
 const DECK = Array.from({ length: 20 }, (_, index) => index + 1)
 
 describe('resolveConstraints 接入 locationIndex 增量（阶段 3）', () => {
+  it.each(['mark', 'popup', 'pile', 'candidates'])(
+    '%s 牌暂停与恢复清理位置状态并通知增量索引',
+    (location) => {
+      const { room } = createTestRoom({ cardIDs: DECK, seatIDs: [1] })
+      const card = getCard(room, 1)!
+      if (location === 'mark') card.bindTo([1], 'mark', 700)
+      if (location === 'popup') card.resolveLocationCandidate({ type: 'popup', spaceID: 8 })
+      if (location === 'candidates') {
+        card.setLocationCandidates([playerLocation(1, 'hand'), publicLocation('outside')])
+      }
+      room.resolveConstraints()
+      const previousSeq = room.dirtyCardSeq
+
+      room.constraints.suspendKnownCard(card, 'test-suspend')
+      expect(card).toMatchObject({
+        location: 'suspended',
+        suspended: true,
+        owner: null,
+        subZone: null,
+        spellID: null,
+        popupSpaceID: null
+      })
+      expect(card.locationCandidates).toEqual([])
+      expect(card.isKnown).toBe(true)
+      expect(room.suspendedKnownCards.has(card)).toBe(true)
+      expect(Array.from(room.zones.values()).every((zone) => !zone.cards.includes(card))).toBe(true)
+      expect(
+        room.dirtyCardEvents.some(
+          (event) => event.seq > previousSeq && event.detail?.type === 'card-suspended'
+        )
+      ).toBe(true)
+      room.resolveConstraints()
+      expectLocationIndexMatchesRebuild(room)
+      expectAmbiguousKnownIndexMatchesRebuild(room)
+
+      const suspendedSeq = room.dirtyCardSeq
+      room.constraints.suspendKnownCard(card, 'test-repeat')
+      expect(room.dirtyCardSeq).toBe(suspendedSeq)
+      room.resumeSuspendedKnownCard(card)
+      expect(card.suspended).toBe(false)
+      expect(room.suspendedKnownCards.has(card)).toBe(false)
+      expect(room.dirtyCardEvents.at(-1)?.detail?.type).toBe('card-resumed')
+      card.bindTo([1], 'hand')
+      room.resolveConstraints()
+      expectLocationIndexMatchesRebuild(room)
+      expectAmbiguousKnownIndexMatchesRebuild(room)
+    }
+  )
+
   it('常规摸牌：确定明牌从牌堆进入手牌', () => {
     const { room } = createTestRoom({ cardIDs: DECK, seatIDs: [1, 2, 3] })
 
