@@ -2,6 +2,7 @@ import type { Room } from '../Room'
 import type { RoomSkillPlugin } from '../room/index'
 import type { PatchedMoveCardFields, SpellID } from '../types'
 import type { SkillUseSpellMessage } from './protocolEvents'
+import { USE_SPELL_FIELDS } from './protocolSubscriptions'
 
 interface StoredCardsPluginOptions {
   id: string
@@ -20,6 +21,16 @@ export function defineStoredCardsPlugin({
   return {
     id,
     spellIDs,
+    protocolSubscription: {
+      useSpell: [
+        {
+          ids: spellIDs,
+          fields: USE_SPELL_FIELDS,
+          shouldRecord: (input) =>
+            input.array('CardIDs').some((id) => Number(id) > 0) || input.array('Params').length > 0
+        }
+      ]
+    },
     beforeNormalizeMove: (patched, raw, room) => prepare(patched, room),
     onProtocolEvent(event, room) {
       // 非移动协议广播给全部插件，仍需按技能 ID 过滤。

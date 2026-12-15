@@ -13,8 +13,11 @@ import {
 } from '@/tracker/runtime/protocolRecorder'
 import {
   projectTrackerProtocol,
-  shouldRecordTrackerProtocol
+  shouldRecordTrackerProtocol,
+  SKILL_PROTOCOL_RECORDING_RULES
 } from '@/tracker/runtime/protocolRecordingRules'
+
+import { DEFAULT_SKILL_PLUGINS } from '@/tracker/skill/registerHandlers'
 
 describe('tracker protocol recording rules', () => {
   it('只接受会改变记牌器状态或回放上下文的协议', () => {
@@ -246,6 +249,57 @@ describe('tracker protocol recording rules', () => {
       shouldRecordTrackerProtocol({ className: 'CGsRoleSpellOptRep', Type: 72, Datas: [1] })
     ).toBe(true)
   })
+  it('全部默认插件声明与录制器技能允许集合、字段并集一致', () => {
+    for (const kind of ['useSpell', 'roleOptTarget', 'roleSpellOpt', 'roleDataEx'] as const) {
+      const declared = DEFAULT_SKILL_PLUGINS.flatMap(
+        (plugin) => plugin.protocolSubscription?.[kind] ?? []
+      )
+      expect(SKILL_PROTOCOL_RECORDING_RULES[kind].ids).toEqual(
+        new Set(declared.flatMap((item) => item.ids))
+      )
+      expect(SKILL_PROTOCOL_RECORDING_RULES[kind].fields).toEqual(
+        new Set(declared.flatMap((item) => item.fields))
+      )
+    }
+  })
+  it.each([3434, 3854, 7180])('技能 %s 保留实体补全与排序所需字段', (SpellID) => {
+    const message = {
+      className: 'PubGsCUseSpell',
+      SpellID,
+      isSend: 0,
+      CardIDs: [11],
+      Params: [0],
+      card_count: 1,
+      dest_Count: 1
+    }
+    expect(shouldRecordTrackerProtocol(message)).toBe(true)
+    expect(projectTrackerProtocol(message)?.payload).toMatchObject({
+      Params: [0],
+      card_count: 1,
+      dest_Count: 1
+    })
+  })
+  it('下书选择保留 data_count，择行目标通知与玩家显隐进入录制', () => {
+    const choice = {
+      className: 'CGsRoleSpellOptRep',
+      SpellID: 361,
+      Type: 7,
+      Datas: [1, 2],
+      data_count: 2
+    }
+    expect(shouldRecordTrackerProtocol(choice)).toBe(true)
+    expect(projectTrackerProtocol(choice)?.payload.data_count).toBe(2)
+    expect(
+      shouldRecordTrackerProtocol({ className: 'GsCRoleOptTargetNtf', SpellID: 3854, Params: [1] })
+    ).toBe(true)
+    expect(
+      projectTrackerProtocol({
+        className: 'MsgGamePlayerShowStatusNtf',
+        Count: 1,
+        SeatData: [[0, 1]]
+      })?.payload
+    ).toEqual({ Count: 1, SeatData: [[0, 1]] })
+  })
 })
 
 describe('tracker protocol projection', () => {
@@ -356,7 +410,8 @@ describe('tracker protocol projection', () => {
         SrcSeatID: 6,
         CardIDs: [1],
         EffectIndex: 1,
-        DestSeatIDs: []
+        DestSeatIDs: [],
+        Params: [99]
       }
     })
 

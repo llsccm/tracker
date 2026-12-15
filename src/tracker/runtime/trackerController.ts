@@ -349,7 +349,8 @@ export class TrackerController {
     const patched: PatchedMoveCardFields = { ...input, CardIDs: [...input.CardIDs] }
 
     try {
-      Object.assign(patched, normalizeTrackerMovePosition(patched))
+      const skillRules = readyRoom.getSkillMoveRules(patched.SpellID)
+      Object.assign(patched, normalizeTrackerMovePosition(patched, skillRules.positionRule))
       if (this.controllerLogger.enabled !== false) {
         this.controllerLogger.info(getProtocolMoveSpecialLabel(patched) ?? '移动协议输入', {
           raw: this.summarizeProtocolMove(raw),
@@ -364,7 +365,7 @@ export class TrackerController {
         }
         patched.CardIDs = []
       }
-      const normalizedEvent = normalizeMoveEvent(patched, raw)
+      const normalizedEvent = normalizeMoveEvent(patched, raw, skillRules.sameZoneShowMode)
 
       // 来源区域由协议给出；本地代表子区可能仍为 mark，不能覆盖 hand/mark 完整位置候选。
       if (this.controllerLogger.enabled && getMoveSubZone(normalizedEvent.from) === 'hand') {

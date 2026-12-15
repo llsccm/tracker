@@ -10,7 +10,7 @@ import type {
   NormalizedMoveEvent,
   RawMoveCardEvent
 } from '@/tracker/types'
-import { protocolMove } from '../helpers/trackerController'
+import { protocolMove, createReadyControllerHarness } from '../helpers/trackerController'
 import { describe, expect, expectTypeOf, it } from 'vitest'
 import { POSITION_RANDOM, POSITION_TOP } from '@/tracker/candidate/cardPositions'
 import {
@@ -18,6 +18,14 @@ import {
   normalizeMoveEvent,
   validateMoveEvent
 } from '@/tracker/protocol/MoveEventNormalizer'
+
+function normalizeWithSkillRules(
+  patched: NormalizedMoveCardFields,
+  raw: Readonly<RawMoveCardEvent> = patched
+) {
+  const { room } = createReadyControllerHarness({ cardIDs: [1] })
+  return normalizeMoveEvent(patched, raw, room.getSkillMoveRules(patched.SpellID).sameZoneShowMode)
+}
 
 describe('MoveEventNormalizer 当前行为', () => {
   it('九条实际移动消息均满足完整契约，保留顺序、数量和数值哨兵', () => {
@@ -150,14 +158,14 @@ describe('MoveEventNormalizer 当前行为', () => {
       }
     ]
     for (const raw of messages) {
-      const event = normalizeMoveEvent(raw)
+      const event = normalizeWithSkillRules(raw)
       expect(event.protocol).toEqual(raw)
       expect(event.cardIDs).toEqual(raw.CardIDs)
       expect(event.cardIDs).toBe(raw.CardIDs)
       expect(event.cardCount).toBe(raw.CardCount)
       expect(validateMoveEvent(raw)).toEqual([])
     }
-    const hiddenGain = normalizeMoveEvent(messages[3])
+    const hiddenGain = normalizeWithSkillRules(messages[3])
     expect(hiddenGain.cardIDs).toEqual([])
     expect(hiddenGain.cardCount).toBe(2)
     expect(getMoveSeat(hiddenGain.to)).toBe(0)
@@ -170,7 +178,7 @@ describe('MoveEventNormalizer 当前行为', () => {
   })
 
   it('归一化标准 PubGsCMoveCard 消息', () => {
-    const event = normalizeMoveEvent(
+    const event = normalizeWithSkillRules(
       protocolMove({
         CardIDs: [1, 2],
         CardCount: 2,
@@ -196,7 +204,7 @@ describe('MoveEventNormalizer 当前行为', () => {
   })
 
   it('保留普通小整数 ToPosition 交给协议位置层解析', () => {
-    const event = normalizeMoveEvent(
+    const event = normalizeWithSkillRules(
       protocolMove({
         CardIDs: [39],
         CardCount: 1,
@@ -215,7 +223,7 @@ describe('MoveEventNormalizer 当前行为', () => {
   })
 
   it('公共区到公共区不填充手牌子区', () => {
-    const event = normalizeMoveEvent(
+    const event = normalizeWithSkillRules(
       protocolMove({
         CardCount: 5,
         CardIDs: [],
@@ -240,7 +248,7 @@ describe('MoveEventNormalizer 当前行为', () => {
   })
 
   it('天候牌堆同区单牌展示基础归一为 noop，留给技能装饰器建立范围候选', () => {
-    const event = normalizeMoveEvent(
+    const event = normalizeWithSkillRules(
       protocolMove({
         CardCount: 1,
         CardIDs: [18],
@@ -267,7 +275,7 @@ describe('MoveEventNormalizer 当前行为', () => {
       ToID: 2,
       MoveType: 1
     })
-    const event = normalizeMoveEvent(raw)
+    const event = normalizeWithSkillRules(raw)
 
     expect(event.cardIDs).toEqual([])
     expect(event.cardCount).toBe(3)
@@ -329,7 +337,7 @@ describe('MoveEventNormalizer 当前行为', () => {
     Object.freeze(raw)
     Object.freeze(raw.CardIDs)
 
-    const event = normalizeMoveEvent(raw)
+    const event = normalizeWithSkillRules(raw)
 
     expect(event).toMatchObject({
       cardIDs: [96],
@@ -380,7 +388,7 @@ describe('MoveEventNormalizer 当前行为', () => {
       MoveType,
       SpellID
     })
-    const event = normalizeMoveEvent(raw)
+    const event = normalizeWithSkillRules(raw)
     expect(event.type).toBe(type)
     expect(event.moveType).toBe(MoveType)
     expect(event.protocol).toMatchObject({ FromZone, ToZone, MoveType, SpellID })
@@ -389,20 +397,22 @@ describe('MoveEventNormalizer 当前行为', () => {
 
   it('标准事件直接引用协议，保留单张数组、匿名数组和无技能语义', () => {
     expect(
-      normalizeMoveEvent(protocolMove({ CardIDs: [0], CardCount: 1, SpellID: 0 })).protocol
+      normalizeWithSkillRules(protocolMove({ CardIDs: [0], CardCount: 1, SpellID: 0 })).protocol
     ).toMatchObject({
       CardIDs: [0],
       CardCount: 1,
       SpellID: 0
     })
     expect(
-      normalizeMoveEvent(protocolMove({ CardIDs: [96], CardCount: 1 })).protocol
+      normalizeWithSkillRules(protocolMove({ CardIDs: [96], CardCount: 1 })).protocol
     ).toMatchObject({
       CardIDs: [96],
       CardCount: 1,
       SpellID: 0
     })
-    expect(normalizeMoveEvent(protocolMove({ CardIDs: [], CardCount: 2 })).protocol).toMatchObject({
+    expect(
+      normalizeWithSkillRules(protocolMove({ CardIDs: [], CardCount: 2 })).protocol
+    ).toMatchObject({
       CardIDs: [],
       CardCount: 2
     })
@@ -421,7 +431,7 @@ describe('MoveEventNormalizer 当前行为', () => {
         SpellID: 0
       })
     )
-    const fields = normalizeMoveEvent(raw).protocol
+    const fields = normalizeWithSkillRules(raw).protocol
     expect(fields).toEqual(raw)
     expect(fields).toBe(raw)
     expect(fields.CardIDs).toBe(raw.CardIDs)
@@ -429,7 +439,7 @@ describe('MoveEventNormalizer 当前行为', () => {
   })
 
   it('预操作类型 0 保持为数值，不作为缺省处理', () => {
-    const event = normalizeMoveEvent(protocolMove({ MoveType: 0 }))
+    const event = normalizeWithSkillRules(protocolMove({ MoveType: 0 }))
     expect(event.moveType).toBe(0)
     expect(event.options.moveType).toBe(0)
     expect(event.options.sourceEvent.moveType).toBe(0)
@@ -437,7 +447,7 @@ describe('MoveEventNormalizer 当前行为', () => {
 
   it('端点、位置或标记参数不同的同区消息不误判为展示', () => {
     expect(
-      normalizeMoveEvent(
+      normalizeWithSkillRules(
         protocolMove({
           CardIDs: [96],
           FromZone: 5,
@@ -449,7 +459,7 @@ describe('MoveEventNormalizer 当前行为', () => {
       ).type
     ).toBe('moveKnown')
     expect(
-      normalizeMoveEvent(
+      normalizeWithSkillRules(
         protocolMove({
           CardIDs: [96],
           FromZone: 1,
@@ -463,7 +473,7 @@ describe('MoveEventNormalizer 当前行为', () => {
       ).type
     ).toBe('moveKnown')
     expect(
-      normalizeMoveEvent(
+      normalizeWithSkillRules(
         protocolMove({
           CardIDs: [96],
           FromZone: 4,
@@ -476,5 +486,17 @@ describe('MoveEventNormalizer 当前行为', () => {
         })
       ).type
     ).toBe('moveToMark')
+  })
+  it('同区展示分类只读取注入能力，不依赖具体技能 ID', () => {
+    const raw = protocolMove({
+      SpellID: 9901,
+      FromZone: 1,
+      ToZone: 1,
+      FromID: 255,
+      ToID: 255,
+      MoveType: 21
+    })
+    expect(normalizeMoveEvent(raw).type).toBe('showCards')
+    expect(normalizeMoveEvent(raw, raw, () => 'ignore').type).toBe('noop')
   })
 })

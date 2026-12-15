@@ -2,7 +2,6 @@ import { trackerLogger } from '@/utils/logger'
 import { getMoveSeat, getMoveSubZone, playerMoveTarget } from '@/tracker/helper/moveEndpoint'
 import { summarizeMoveContext } from '@/tracker/helper/moveSummary'
 import { MOVE_TYPE } from '@/tracker/protocol/MoveEventNormalizer'
-import { PILE_GAIN_SELECTIONS } from '@/tracker/protocol/protocolRules'
 import type { Room } from '@/tracker/Room'
 import type { CardID, RoomMoveRequest } from '@/tracker/types'
 import type { RoomMoveContext } from './types'
@@ -60,10 +59,8 @@ export function createMoveContext(
   const pileSelection =
     opt.pileSelection ??
     (isPileGain
-      ? (PILE_GAIN_SELECTIONS.get(triggerSpellID ?? sourceEvent?.spellID ?? 0)?.(
-          room,
-          targetHandSeat
-        ) ?? 'bottomSearch')
+      ? (room.getPileGainSelection(triggerSpellID ?? sourceEvent?.spellID ?? 0, targetHandSeat) ??
+        'bottomSearch')
       : undefined)
   const knownIDs = cardIDs.filter((id) => id > 0)
   const sourcePlayer = from.type === 'player' ? room.getPlayer(from.seatID) : null
@@ -83,6 +80,7 @@ export function createMoveContext(
     requireAnonymizeSuccess,
     sourceCards,
     pileSelection,
+    consumeAnonymousTopRange: opt.consumeAnonymousTopRange,
     publicCandidateSource,
     forceRandomHandTransferCandidates,
     postMovePublicCandidates,

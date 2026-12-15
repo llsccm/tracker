@@ -34,6 +34,7 @@ export interface RoomMoveContext extends MoveRoute {
   requireAnonymizeSuccess: boolean
   sourceCards?: Card[]
   pileSelection?: PileSelection
+  consumeAnonymousTopRange?: boolean
   publicCandidateSource?: PublicCandidateSource
   forceRandomHandTransferCandidates: boolean
   postMovePublicCandidates?: PostMovePublicCandidate[]

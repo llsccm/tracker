@@ -94,12 +94,12 @@ export interface MoveExecutionOptions {
   pileIdentityEvent?: Pick<NormalizedMoveEvent, 'type' | 'cardCount' | 'protocol'>
   sourceCards?: Card[]
   pileSelection?: PileSelection
+  consumeAnonymousTopRange?: boolean
   publicCandidateSource?: PublicCandidateSource
   forceRandomHandTransferCandidates?: boolean
   publicCandidateReveal?: PublicCandidateReveal
   postMovePublicCandidates?: PostMovePublicCandidate[]
-  duoQiRandomHandGroupSequence?: number
-  duoQiRandomHandCandidateIDs?: readonly CardID[]
+  pluginMeta?: Readonly<Record<string, unknown>>
   sourceEvent?: MoveSourceEvent
 }
 

@@ -91,6 +91,7 @@ export class RoomIdentity {
       fromPosition: getMovePosition(context.from),
       toPosition: getMovePosition(context.to),
       moveType: context.moveType,
+      consumeAnonymousTopRange: context.consumeAnonymousTopRange,
       spellID: event?.protocol.SpellID ?? context.triggerSpellID
     })
   }

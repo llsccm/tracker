@@ -1,4 +1,5 @@
 import { trackerLogger } from '@/utils/logger'
+import type { SameZoneShowRule } from './skillRules'
 import {
   getProtocolMarkSpellID,
   getProtocolPlayerSubZone,
@@ -219,41 +220,26 @@ export function isPileSingleCardShow(
   )
 }
 
-// 天候
-function isTianhouAmbiguousPileShow(event: RawMoveCardEvent): boolean {
-  return event.SpellID === 3903 && isPileSingleCardShow(event)
-}
-
-/**
- * 过滤已知的同区域展示噪声。
- * 这些协议消息不会改变牌所在位置，若继续下发会导致 Room 重复处理同一张牌。
- */
-function shouldIgnoreSameZoneShow(event: RawMoveCardEvent): boolean {
-  // 知天
-  return (
-    (event.SpellID === 7011 && event.MoveType === MOVE_TYPE.GENERAL_MOVE) ||
-    (event.SpellID === 3744 && event.MoveType === MOVE_TYPE.SHOW)
-  )
-}
-
 /**
  * 根据协议 Zone、MoveType 与牌可见性推断 Room 可消费的标准移动类型。
  * 分支顺序体现优先级：特殊公共区移动优先，其次同区域展示，最后按目标区域归类。
  */
-function inferEventType(event: RawMoveCardEvent, cardIDs: readonly CardID[]): RawMoveEventType {
+function inferEventType(
+  event: RawMoveCardEvent,
+  cardIDs: readonly CardID[],
+  sameZoneShowRule?: SameZoneShowRule
+): RawMoveEventType {
   const { FromZone: fromZone, ToZone: toZone, MoveType: moveType } = event
   const known = cardIDs.some((id) => id > 0)
 
   // 弃牌堆洗回牌堆会重置公共牌堆状态，必须优先从普通回牌堆事件中识别出来。
   if (fromZone === 2 && toZone === 9) return 'shuffleDiscardIntoPile'
 
-  // 天候只公开牌顶三张中的一张，基础归一不按端点展示处理；
-  // SpellID 装饰器会结合本轮交换批次将其转换为公共区范围候选。
-  if (isTianhouAmbiguousPileShow(event)) return 'noop'
+  if (sameZoneShowRule?.(event) === 'plugin') return 'noop'
 
   // 同区域消息只有在携带可见牌且不属于噪声场景时，才作为展示事件下发。
   if (isSameZoneShowEvent(event)) {
-    if (shouldIgnoreSameZoneShow(event) || !known) return 'noop'
+    if (sameZoneShowRule?.(event) === 'ignore' || !known) return 'noop'
     return 'showCards'
   }
 
@@ -341,7 +327,8 @@ export function normalizeMoveEndpoints(move: RawMoveCardEvent): MoveRoute {
 /** 直接映射最终只读 patched，不再复制协议对象或身份数组。 */
 export function normalizeMoveEvent(
   patched: NormalizedMoveCardFields,
-  raw: Readonly<RawMoveCardEvent> = patched
+  raw: Readonly<RawMoveCardEvent> = patched,
+  sameZoneShowRule?: SameZoneShowRule
 ): NormalizedMoveEvent {
   const cardIDs = patched.CardIDs
   // 协议异常只记录并降级处理，避免记牌器阻断宿主消息链。
@@ -350,7 +337,7 @@ export function normalizeMoveEvent(
   }
   // 暗牌移动的 CardIDs 可以为空，移动张数以协议 CardCount 为准。
   const cardCount = patched.CardCount
-  const type = inferEventType(patched, cardIDs)
+  const type = inferEventType(patched, cardIDs, sameZoneShowRule)
 
   return {
     type,

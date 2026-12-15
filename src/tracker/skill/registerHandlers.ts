@@ -1,4 +1,16 @@
 import type { Room } from '../Room'
+import type { RoomSkillPlugin } from '../room/moveEvents'
+import { POSITION_BOTTOM, POSITION_RANDOM, POSITION_TOP } from '../candidate/cardPositions'
+import { GUI_FU_ROLE_DATA_ID } from '../protocol/protocolRules'
+import { isPileSingleCardShow } from '../protocol/MoveEventNormalizer'
+import {
+  protocolSubscriptionPlugins,
+  roleOptSubscription,
+  hasTarget,
+  USE_SPELL_FIELDS,
+  ROLE_SPELL_FIELDS,
+  ROLE_DATA_FIELDS
+} from './protocolSubscriptions'
 import { decorateChengLieMove } from './ChengLie'
 import decorateFenChao from './FenChao'
 import decorateGuanXu from './GuanXu'
@@ -32,15 +44,6 @@ import { zhenHuanPlugin } from './ZhenHuan'
 
 export type { MoveEventHandler } from '../room/index'
 
-const HAND_EXCHANGE_EXCLUDED_SPELL_IDS: ReadonlySet<number> = new Set([
-  3208, // 骋烈
-  3483, // 诫厉
-  3903, // 天候
-  3776, // 兴作
-  987, // 观虚
-  988 // 观虚
-])
-
 export function decorateGenericMove(event: MoveEventDraft, room: Room): MoveEventDraft {
   const move = event.protocol
   const spellID = move.SpellID
@@ -54,17 +57,26 @@ export function decorateGenericMove(event: MoveEventDraft, room: Room): MoveEven
   return decorateHandExchange(event, room)
 }
 
-export function registerDefaultMoveEventHandlers(room: Room): void {
-  // 诡伏
-  room.registerSkillPlugin(guiFuPlugin)
-  room.registerSkillPlugin(quanBianPlugin)
-
-  // 手牌交换
-  room.registerSkillPlugin({ id: 'genericMove', decorateMove: decorateGenericMove })
-
-  // 夺炁 初始牌身份标记
-  room.registerSkillPlugin({ id: 'duoQiEntitySafety', decorateMove: decorateDuoQiEntitySafety })
-  room.registerSkillPlugin({
+export const DEFAULT_SKILL_PLUGINS: readonly RoomSkillPlugin[] = Object.freeze<RoomSkillPlugin[]>([
+  {
+    ...guiFuPlugin,
+    protocolSubscription: { roleDataEx: [{ ids: [GUI_FU_ROLE_DATA_ID], fields: ROLE_DATA_FIELDS }] }
+  },
+  quanBianPlugin,
+  { id: 'genericMove', decorateMove: decorateGenericMove },
+  { id: 'duoQiEntitySafety', decorateMove: decorateDuoQiEntitySafety },
+  {
+    protocolSubscription: {
+      useSpell: [
+        {
+          ids: [3731],
+          fields: USE_SPELL_FIELDS,
+          shouldRecord: (input) =>
+            input.number('EffectIndex') === 2 && input.array('DestSeatIDs').length > 0
+        }
+      ],
+      roleDataEx: [{ ids: [8], fields: ROLE_DATA_FIELDS }]
+    },
     id: 'duoQi',
     decorateMove: decorateDuoQiKnownMove,
     afterMoveCommitted(event, currentRoom) {
@@ -97,63 +109,194 @@ export function registerDefaultMoveEventHandlers(room: Room): void {
       }
     },
     onDeckInitialized: (currentRoom) => currentRoom.deleteSkillState('duoQi')
-  })
-
-  // 黄承彦【观虚】：按 FromID/ToID 保留牌堆侧与手牌侧交换桶。
-  room.registerSkillPlugin({ id: 'guanXu', spellIDs: [987, 988], decorateMove: decorateGuanXu })
-
-  // 周群【天候】：其他视角的匿名换牌批次及最终单牌范围揭示。
-  room.registerSkillPlugin({ id: 'tianHou', spellIDs: [3903], decorateMove: decorateTianHou })
-
-  //【兴作】：牌底与手牌整批交换，保留牌底已有的明牌。
-  room.registerSkillPlugin({ id: 'xingZuo', spellIDs: [3776], decorateMove: decorateXingZuo })
-
-  //【思泣】：协议不公开返回牌 ID，按弃牌堆顺序筛选红牌实体作为明确来源。
-  room.registerSkillPlugin({ id: 'siQi', spellIDs: [3543], decorateMove: decorateSiQi })
-
-  //【焚巢】：从弃牌堆暗取时，优先最早入堆的杀、决斗、南蛮、万箭和火攻。
-  room.registerSkillPlugin({ id: 'fenChao', spellIDs: [3752], decorateMove: decorateFenChao })
-
-  // 魔吕布【夺炁】： 3730/3731 获取修正。
-  room.registerSkillPlugin({
+  },
+  {
+    excludesGenericHandExchange: true,
+    protocolSubscription: {
+      roleOptTarget: [
+        roleOptSubscription(
+          [987, 988],
+          (input) =>
+            input.number('targetSeatID') !== undefined &&
+            input.number('Param') === 1 &&
+            input.array('Params').length > 2
+        )
+      ]
+    },
+    id: 'guanXu',
+    spellIDs: [987, 988],
+    decorateMove: decorateGuanXu
+  },
+  {
+    excludesGenericHandExchange: true,
+    sameZoneShowMode: (event) => (isPileSingleCardShow(event) ? 'plugin' : undefined),
+    protocolSubscription: {
+      roleOptTarget: [
+        roleOptSubscription(
+          [3903],
+          (input) =>
+            input.number('targetSeatID') === 255 &&
+            input.number('Param') === 0 &&
+            ((input.number('Type') === 28 && input.array('Params').length > 2) ||
+              (input.number('Type') === 29 && input.array('Params').length === 4))
+        )
+      ]
+    },
+    id: 'tianHou',
+    spellIDs: [3903],
+    decorateMove: decorateTianHou
+  },
+  {
+    excludesGenericHandExchange: true,
+    id: 'xingZuo',
+    spellIDs: [3776],
+    decorateMove: decorateXingZuo
+  },
+  { id: 'siQi', spellIDs: [3543], decorateMove: decorateSiQi },
+  { id: 'fenChao', spellIDs: [3752], decorateMove: decorateFenChao },
+  {
     id: 'duoQiMove',
     spellIDs: [3730, 3731],
     decorateMove: decorateDuoQiMove
-  })
-
-  // 马承【骋烈】
-  room.registerSkillPlugin({ id: 'chengLie', spellIDs: [3208], decorateMove: decorateChengLieMove })
-
-  // 族钟繇【诫厉】：目标视角定位换出槽位，其它视角按观看信息选择精确移动或弱候选。
-  room.registerSkillPlugin(jieLiPlugin)
-
-  // 徐氏【问卦】：相邻的主动交牌/回堆消息只筛选候选来源，不追踪单个实体。
-  room.registerSkillPlugin({
+  },
+  {
+    excludesGenericHandExchange: true,
+    positionRule: (event) =>
+      event.FromZone === 1 && event.FromPosition === POSITION_RANDOM
+        ? { FromPosition: POSITION_TOP }
+        : undefined,
+    id: 'chengLie',
+    spellIDs: [3208],
+    decorateMove: decorateChengLieMove
+  },
+  {
+    ...jieLiPlugin,
+    excludesGenericHandExchange: true,
+    protocolSubscription: {
+      roleOptTarget: [
+        roleOptSubscription(
+          [3483],
+          (input) =>
+            input.number('targetSeatID') !== undefined &&
+            input.number('Param') === 1 &&
+            input.array('Params').length > 0
+        )
+      ],
+      roleSpellOpt: [
+        {
+          ids: [3483],
+          fields: ROLE_SPELL_FIELDS,
+          shouldRecord: (input) =>
+            input.number('Type') === 53 &&
+            (input.mySeatID === undefined || Number(input.array('Datas')[1]) === input.mySeatID)
+        }
+      ]
+    }
+  },
+  {
     id: 'wenGua',
     spellIDs: [780],
     decorateMove: decorateWenGuaCandidateSource
-  })
-
-  // 蔡瑁【佐练】：仅在弃牌堆随机取牌时，优先最后入堆的火杀，其次雷杀。
-  room.registerSkillPlugin({
+  },
+  {
     id: 'zuoLian',
     spellIDs: [3488],
     beforeNormalizeMove: (patched, raw, currentRoom) => prepareZuoLianMove(patched, currentRoom),
     decorateMove: decorateZuoLian,
     onDeckInitialized: (currentRoom) => currentRoom.deleteSkillState(3488)
-  })
-  // 宴戏
-  room.registerSkillPlugin(yanXiPlugin)
-  // 清议连句
-  room.registerSkillPlugin(qingYiLianJuPlugin)
-  // 迁附
-  room.registerSkillPlugin(qianFuPlugin)
-  // 震寰：确认排序后补全弃牌堆暗牌回顶。
-  room.registerSkillPlugin(zhenHuanPlugin)
-  // 剩墨
-  room.registerSkillPlugin(shengMoPlugin)
-  // 择行
-  room.registerSkillPlugin(zeXingPlugin)
-  // 下书
-  room.registerSkillPlugin(xiaShuPlugin)
+  },
+  {
+    ...yanXiPlugin,
+    protocolSubscription: { roleDataEx: [{ ids: [7017], fields: ROLE_DATA_FIELDS }] }
+  },
+  qingYiLianJuPlugin,
+  qianFuPlugin,
+  zhenHuanPlugin,
+  shengMoPlugin,
+  {
+    ...zeXingPlugin,
+    protocolSubscription: {
+      ...zeXingPlugin.protocolSubscription,
+      roleOptTarget: [roleOptSubscription([3854])]
+    }
+  },
+  {
+    ...xiaShuPlugin,
+    protocolSubscription: {
+      roleOptTarget: [
+        roleOptSubscription(
+          [361],
+          (input) =>
+            hasTarget(input) && input.number('Param') === 0 && input.array('Params').length > 0
+        )
+      ],
+      roleSpellOpt: [
+        {
+          ids: [361],
+          fields: ROLE_SPELL_FIELDS,
+          shouldRecord: (input) => input.number('Type') === 7 && input.number('data_count') === 2
+        }
+      ]
+    }
+  },
+  { id: 'jiYuSelection', spellIDs: [7178], pileSelectionRule: () => 'random' },
+  {
+    id: 'biZhuanPosition',
+    spellIDs: [795],
+    positionRule: (event) =>
+      event.FromZone === 1 &&
+      event.FromPosition === POSITION_RANDOM &&
+      event.ToZone === 4 &&
+      event.MoveType === 8 &&
+      event.CardCount === 1
+        ? { FromPosition: POSITION_TOP }
+        : undefined
+  },
+  {
+    id: 'jiJiePosition',
+    spellIDs: [3101],
+    positionRule: (event) =>
+      event.FromZone === 1 &&
+      event.FromPosition === POSITION_RANDOM &&
+      event.ToZone === 5 &&
+      event.CardCount === 1
+        ? { FromPosition: POSITION_BOTTOM }
+        : undefined
+  },
+  {
+    id: 'hunTianYiPosition',
+    spellIDs: [3694],
+    positionRule: (event) =>
+      event.FromZone === 0 &&
+      event.ToZone === 1 &&
+      event.ToPosition === POSITION_TOP + 1 &&
+      event.MoveType === 19
+        ? { ToPosition: POSITION_RANDOM }
+        : undefined
+  },
+  {
+    id: 'zhiTianProtocols',
+    spellIDs: [3744],
+    sameZoneShowMode: (event) => (event.MoveType === 21 ? 'ignore' : undefined),
+    protocolSubscription: {
+      roleSpellOpt: [
+        {
+          ids: [3744],
+          fields: ROLE_SPELL_FIELDS,
+          shouldRecord: (input) => input.number('Type') !== 73
+        }
+      ]
+    }
+  },
+  ...protocolSubscriptionPlugins
+])
+
+const HAND_EXCHANGE_EXCLUDED_SPELL_IDS: ReadonlySet<number> = new Set(
+  DEFAULT_SKILL_PLUGINS.filter((plugin) => plugin.excludesGenericHandExchange).flatMap((plugin) =>
+    (plugin.spellIDs ?? []).filter((id): id is number => typeof id === 'number')
+  )
+)
+
+export function registerDefaultMoveEventHandlers(room: Room): void {
+  DEFAULT_SKILL_PLUGINS.forEach((plugin) => room.registerSkillPlugin(plugin))
 }

@@ -1,8 +1,9 @@
-import { POSITION_TOP } from '../candidate/cardPositions'
+import { POSITION_RANDOM, POSITION_TOP } from '../candidate/cardPositions'
 import { MOVE_TYPE } from '../protocol/MoveEventNormalizer'
 import type { Room } from '../Room'
 import type { RoomSkillPlugin } from '../room/moveEvents'
 import type { RawMoveCardEvent, SeatID } from '../types'
+import { patchEvent } from './moveEventUtils'
 
 export const QUAN_BIAN_SPELL_ID = 7011
 
@@ -35,7 +36,29 @@ export function getQuanBianSelection(room: Room, seatID: SeatID): { topCount: nu
 
 export const quanBianPlugin: RoomSkillPlugin = {
   id: 'quanBian',
-  decorateMove({ protocol: move }, room) {
+  sameZoneShowMode: (move) =>
+    move.SpellID === QUAN_BIAN_SPELL_ID && move.MoveType === MOVE_TYPE.GENERAL_MOVE
+      ? 'ignore'
+      : undefined,
+  pileSelectionRule: (room, seatID, spellID) =>
+    spellID === QUAN_BIAN_SPELL_ID ? getQuanBianSelection(room, seatID) : undefined,
+  decorateMove(event, room) {
+    const move = event.protocol
+    if (
+      move.SpellID === QUAN_BIAN_SPELL_ID &&
+      move.MoveType === MOVE_TYPE.GAIN &&
+      event.from.type === 'public' &&
+      event.from.zone === 'pile' &&
+      event.to.type === 'player' &&
+      event.to.subZone === 'hand'
+    ) {
+      return patchEvent(event, {
+        options: {
+          pileSelection: getQuanBianSelection(room, event.to.seatID),
+          consumeAnonymousTopRange: move.FromPosition !== POSITION_RANDOM
+        }
+      })
+    }
     if (!isQuanBianView(move)) return
     // 旁观者的同区展示会归为 noop，张数在这里仍然可见。
     room.setSkillState<QuanBianView>(QUAN_BIAN_SPELL_ID, {

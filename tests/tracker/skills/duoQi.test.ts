@@ -698,8 +698,7 @@ describe('夺炁初始牌身份', () => {
       )
     )
     expect(knownMove.options).toMatchObject({
-      duoQiRandomHandCandidateIDs: [5],
-      duoQiRandomHandGroupSequence: 11
+      pluginMeta: { duoQi: { candidateIDs: [5], sequence: 11 } }
     })
 
     recordDuoQiRoleDataTarget(gameState, {

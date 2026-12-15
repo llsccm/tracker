@@ -520,7 +520,7 @@ function decorateRandomHandGain(event: MoveEventDraft, state: DuoQiState): MoveE
   return patchEvent(event, {
     options: {
       forceRandomHandTransferCandidates: true,
-      duoQiRandomHandGroupSequence: group.sequence
+      pluginMeta: { ...event.options.pluginMeta, duoQi: { sequence: group.sequence } }
     }
   })
 }
@@ -552,8 +552,7 @@ export function decorateDuoQiKnownMove(event: MoveEventDraft, room: Room): MoveE
 
   return patchEvent(event, {
     options: {
-      duoQiRandomHandCandidateIDs: candidateIDs,
-      duoQiRandomHandGroupSequence: group.sequence
+      pluginMeta: { ...event.options.pluginMeta, duoQi: { candidateIDs, sequence: group.sequence } }
     }
   })
 }
@@ -652,11 +651,14 @@ function finishRandomHandGroupsAfterGainAll(
 function commitRandomHandCandidates(state: DuoQiState | undefined, event: MoveEventDraft): void {
   if (!state || state.pendingRandomHandGroups.length === 0) return
 
-  const sequence = event.options.duoQiRandomHandGroupSequence
+  const metadata = event.options.pluginMeta?.duoQi as
+    | { sequence: number; candidateIDs?: readonly CardID[] }
+    | undefined
+  const sequence = metadata?.sequence
   const group = state.pendingRandomHandGroups.find((candidate) => candidate.sequence === sequence)
   if (!group) return
 
-  const candidateIDs = event.options?.duoQiRandomHandCandidateIDs
+  const candidateIDs = metadata?.candidateIDs
   if (!Array.isArray(candidateIDs)) return
 
   getPositiveIDs(candidateIDs).forEach((cardID) => {
