@@ -71,6 +71,9 @@ graph TD
 
 浏览器侧默认控制器由 [`src/tracker/runtime/bridge.ts`](../../src/tracker/runtime/bridge.ts) 创建，经 [`src/tracker/runtime/browser.ts`](../../src/tracker/runtime/browser.ts) 导出 `tracker`（`TrackerController`）。
 
+Controller 的注入 `logger.error` 保留原对象绑定；未注入时，每次调用读取当前的
+`trackerLogger.error`，使控制器创建后安装的回放诊断替身仍能捕获失败。日志开关也在调用时读取。
+
 ```mermaid
 sequenceDiagram
     participant Engine as 宿主协议

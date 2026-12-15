@@ -81,6 +81,23 @@ describe('TrackerController', () => {
     expect(error).not.toHaveBeenCalled()
   })
 
+  it('未注入 error 时调用构造后替换的默认日志方法', () => {
+    const { controller, room } = createReadyControllerHarness({ cardIDs: [1, 2] })
+    const error = createErrorSpy()
+    const failure = new Error('move failed')
+    vi.spyOn(room, 'moveCards').mockImplementation(() => {
+      throw failure
+    })
+
+    controller.syncTrackerMove(protocolMove())
+
+    expect(error).toHaveBeenCalledWith(
+      '移动同步异常，已跳过本次 tracker 更新',
+      failure,
+      expect.any(Object)
+    )
+  })
+
   it('结构化协议揭示保留零号座位、零号标记和普通手牌的空技能号', () => {
     const { controller, room } = createReadyControllerHarness({
       players: [{ SeatID: 0, ClientID: 100 }],

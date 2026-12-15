@@ -298,7 +298,7 @@ export class RoomIdentity {
     if (!card || (card.suspended !== true && !this._suspendedKnownCards.has(card))) return
 
     card.resume()
-    this._suspendedKnownCards.delete(card)
+    if (this._suspendedKnownCards.delete(card)) this.room.markViewDirty('identity-resumed')
     if (import.meta.env.DEV && trackerLogger.enabled !== false) {
       trackerLogger.info('卡牌身份再次出现，恢复追踪', {
         id: card.id,

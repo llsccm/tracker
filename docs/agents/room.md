@@ -199,8 +199,8 @@ Room 仍持有权威状态、收敛轮数与脏事件；触碰座位集合由 `R
 不公开诊断字段，也不在约束模块复制状态。
 
 `syncObservedPlayerHandCount()` 延后 Player 的独立额度计算，由随后一次收敛统一刷新。
-`RoomConstraints.suspendKnownCard()` 与 `resumeSuspendedKnownCard()` 委托 Card 状态迁移，
-负责约束组与暂停集合的维护，Card 负责位置字段清理和脏通知。
+`RoomIdentity.suspendKnownCard()` 与 `resumeSuspendedKnownCard()` 委托 Card 状态迁移，
+通过 RoomConstraints 清理约束组，并维护私有暂停集合；恢复后标记视图脏，Card 负责位置字段清理和脏通知。
 
 `resolveConstraints()` 的概念顺序是：
 

@@ -65,6 +65,10 @@ PowerShell、编码和文件路径写法按 [`commands.md`](commands.md) 与 Ser
 `pnpm build`。普通 `pnpm build`、`pnpm build:prod` 和 `pnpm build:cdn` 默认裁剪录制实现并隐藏
 录制控件。DEV 录制仍在消息白名单过滤前捕获原始协议，保留回放所需字段与顺序。
 
+技能录制 ID、字段和条件统一由默认插件的 `protocolSubscription` 派生；外围 handler 的
+元数据声明位于 `skill/protocolSubscriptions.ts`。新增协议输入时同时更新对应声明和回放处理器，
+声明仅决定是否录制及保留字段，不改变真实对局的协议分发。
+
 每行是一个对象，至少包含：
 
 ```json
@@ -85,6 +89,10 @@ PowerShell、编码和文件路径写法按 [`commands.md`](commands.md) 与 Ser
 5. 需要领域断言时，在 `protocolReplay.test.ts` 或相邻测试中导入
    `tests/replay/tracker/helpers/protocolReplay`，对最终 `Room` 或报告快照断言；不要把回放 helper
    混入普通 `tests/tracker/` 夹具。
+
+位置描述由 `src/tracker/helper/cardDescription.ts` 的 `getCardLocationDescription(card, room)`
+统一生成，watch、Room 快照和断言失败信息都显式传入当前 Room，不再调用 Card 实例方法。
+该接口迁移必须同步检查回放 helper，普通 tracker 类型检查不覆盖此目录。
 
 约束快照、watch provenance 与变化签名只记录 `expectedSlotsByLocation`，不保留已退役的
 `expectedSlotsBySeat` 运行时字段。连续转移后，因果闭包内仍存活组的位置名额应与最终快照一致。

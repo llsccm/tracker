@@ -52,8 +52,7 @@ export function collectDirtyRenderState(room: Room): DirtyRenderState {
   const queryCardsChanged =
     querySet !== null && [...changes.cards].some((card) => querySet.has(card.id))
   const shouldRenderQueryPanel =
-    room.viewDirty ||
-    overflowed ||
+    shouldRenderPublicZones ||
     queryCardsChanged ||
     (cursor ? queryRevision !== cursor.queryRevision : hasCardChanges)
   const shouldRenderAllPlayers = forcedFullRender || overflowed

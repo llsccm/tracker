@@ -143,8 +143,9 @@ export class AmbiguousKnownIndex {
   /** 单牌更新：先删除旧身份条目，再按当前状态判定索引成员。 */
   applyCardChange(card: Card, groups: ConstraintGroup[] = []): void {
     const previousID = this.indexedCardIDs.get(card) ?? card.id
-    const previous = this.items.get(previousID)
-    this.items.delete(previousID)
+    const indexedItem = this.items.get(previousID)
+    const previous = indexedItem?.card === card ? indexedItem : undefined
+    if (previous) this.items.delete(previousID)
     this.indexedCardIDs.delete(card)
 
     const item = this.buildItem(card, this.getRelatedGroups(card, groups))

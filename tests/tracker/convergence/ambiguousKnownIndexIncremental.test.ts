@@ -2,7 +2,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { isAmbiguousKnownCard } from '@/tracker/projection/AmbiguousKnownIndex'
 import { collectTraversalStats } from '@/tracker/traversalStats'
 import { createLocationCandidateKey } from '@/tracker/candidate/locationCandidate'
-import { createTestRoom, getCard } from '../helpers/room'
+import { createTestRoom, getCard, takeAnonymousCard } from '../helpers/room'
 import { expectAmbiguousKnownIndexMatchesRebuild } from '../helpers/ambiguousKnownIndex'
 import {
   equipmentContainer,
@@ -18,6 +18,26 @@ function rebuildAmbiguousIndex(room) {
 }
 
 describe('AmbiguousKnownIndex 增量维护（Step 6）', () => {
+  it('身份接管事件先消费时，旧实体事件保留新实体的索引条目', () => {
+    const { room } = createTestRoom({ cardIDs: [1, 2, 3], seatIDs: [1, 2] })
+    const previous = getCard(room, 1)
+    room.clearCardsFromPublicZones([previous])
+    previous.bindCandidates([1, 2], 'hand', null, { known: true })
+    rebuildAmbiguousIndex(room)
+    expect(room.ambiguousKnownIndex.get(1)?.card).toBe(previous)
+
+    const replacement = takeAnonymousCard(room)
+    replacement.bindCandidates([1, 2], 'hand')
+    expect(room.anonymizeLocatedIdentity(previous, 'test:identity-takeover')).toBe(1)
+    expect(room.materialize(1, replacement)).toBe(replacement)
+    replacement.bindCandidates([1, 2], 'hand', null, { known: true })
+
+    room.ambiguousKnownIndex.applyDirtyCardEvents()
+
+    expect(room.ambiguousKnownIndex.get(1)?.card).toBe(replacement)
+    expectAmbiguousKnownIndexMatchesRebuild(room)
+  })
+
   it.each([
     { name: '确定手牌', candidates: [], expected: false },
     {
