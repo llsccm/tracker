@@ -301,11 +301,12 @@ Room 继续负责相应的 `PileIdentityLedger` 事务和阶段顺序。
 新增内部辅助方法时，先判断它是在维护 Room 的权威状态，还是某个行为阶段的实现细节。后者优先放入
 对应行为模块，再由 Room 暴露必要的薄入口。
 
-新实体统一通过 `Room.registerCardEntity()` 追加到 `cards`，同时为 `PlayerSnapshot` 和
-`CardLocationIndex` 登记创建顺序；该原语不移动牌、不发脏事件，也不写身份分区。
+新实体统一通过 `Room.registerCardEntity()` 追加到 `cards`，由 Room 单独登记创建顺序，
+`PlayerSnapshot` 与 `CardLocationIndex` 通过 `getCardOrder()` 共享只读顺序；该原语不移动牌、不发脏事件，也不写身份分区。
 初始化牌堆、外部实体创建及历史 detached suspended 实体均使用此入口，避免首次入手时扫描全牌池找顺序。
 公共范围揭示使用 `revealPublicCandidates()` / `ensureDetachedKnownIdentity()`，通过
-`registerDetachedKnownCard()` 登记于独立集合及派生顺序，不追加物理实体。后续有精确匿名来源时，
+`registerDetachedKnownCard()` 登记于独立集合及同一顺序表，不追加物理实体。
+`trackedCards` 无范围载体时直接返回 `cards`，有载体时复用缓存数组；注册、回收与重建时失效。后续有精确匿名来源时，
 `materialize()` 在原匿名槽上物化并回收载体、迁移约束引用；匿名手牌对账会保留范围身份需要的物理槽，
 范围落定后再接管。没有合法匿名端点的纯揭示保留范围候选，不能新增实体或覆盖另一正 ID。
 
