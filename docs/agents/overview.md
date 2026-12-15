@@ -52,14 +52,14 @@
       GameState 统一临时状态仓库与清单见 [`skill_state.md`](skill_state.md)。
     - `model/Card.ts` / `model/BaseCard.ts` / `model/Player.ts` / `model/Zone.ts`：牌/玩家/公共区模型；字段与不变量见 [`card_player_model.md`](card_player_model.md)。
     - `constraint/`：`ConstraintGroup.ts`、`constraintSlots.ts`、`handSlotCounts.ts`、`handSlotUsage.ts`，集中维护约束模型与手牌槽位计算；Room 求解编排仍在 `room/constraints.ts`。
-    - `projection/`：`AmbiguousKnownIndex.ts`、`CardLocationIndex.ts`、`CardCounter.ts`、`playerSnapshot.ts`，集中维护派生索引、计数查询与玩家快照。
+    - `projection/`：`DirtyCardLog.ts`、`MainHandProjection.ts`、`AmbiguousKnownIndex.ts`、`CardLocationIndex.ts`、`CardCounter.ts`、`playerSnapshot.ts`，维护统一事件游标、主视角手牌、派生索引与计数查询。
     - `protocol/`：`MoveEventNormalizer.ts`、`protocolZones.ts`、`protocolRules.ts`、`skillRules.ts`，负责移动归一化、协议区映射、通用修正与技能声明契约。
     - `room/constraints.ts` / `room/publicZones.ts` / `room/movement/RoomMovement.ts` + `room/movement/*`：Room 行为拆分。
     - `candidate/*`：完整位置、子区、公共区、牌序位置、装备容器与标记身份等候选基础规则；暗置移动判定在 `room/movement/hiddenMarkMove.ts`。
     - `runtime/`（`bridge.ts` / `browser.ts` / `trackerController.ts`）：可注入控制器与浏览器桥接；协议录制由 `protocolRecorder.ts` / `protocolRecordingRules.ts` 负责。
     - `skill/`：Room 内技能装饰（如骋烈、诫厉）及 `registerHandlers.ts` 中的默认插件注册；`protocolSubscriptions.ts` 声明外围协议录制元数据，`storedCardsPlugin.ts` 复用暂存牌生命周期。
     - `helper/`：移动摘要、卡牌 ID 与座位标签辅助。
-    - `view/`：`index.ts`、`dirtyRenderState.ts`、`PlayerHandView.ts`、`QueryPanelView.ts`、`StatisticsView.ts`、`cardButton.ts`、`publicFieldCandidates.ts`、`pileOrder.ts`。
+    - `view/`：`index.ts`、`dirtyRenderState.ts`、`renderItems.ts`、`displayConfig.ts`、`PlayerHandView.ts`、`QueryPanelView.ts`、`StatisticsView.ts`、`cardButton.ts`、`pileOrder.ts`。
   - `tests/tracker/`：Vitest 记牌器回归（导入边界、Controller、候选、索引、暗置标记、匿名实体、随机转移、脏渲染、遍历基线等）。
   - `tests/contracts/pile-identity/`：不接生产状态的牌堆身份纯模型、oracle 与长期语义契约。
   - `src/config/`：远端配置解析：

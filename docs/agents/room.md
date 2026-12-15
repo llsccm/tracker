@@ -83,8 +83,8 @@ Controller 每次创建 Room 后、注册座位前调用 `Game.beginPlayback()`�
 构造、`initDeck()` 与 `destroy()` 通过私有 `resetMutableRoomState()` 统一清理牌实体集合、
 身份分区、约束、脏事件、游标及派生索引。公共区清理和销毁时的实体重置必须先完成，再调用该方法，
 避免清理回调重新留下旧牌事件。`initDeck()` 保留座位、追踪模式、技能注册和重连暂存，随后重建牌堆、
-计数器及玩家投影；`destroy()` 另行解绑对局、清理玩家和技能注册。视图以事件缓冲引用识别牌堆重建，
-序号归零时重新消费，避免沿用旧牌堆的游标和候选缓存。
+计数器及玩家投影；`destroy()` 另行解绑对局、清理玩家和技能注册。消费者通过 `DirtyCardLog` 的世代与序号识别重建，
+即使新旧序号相同，也会回退全量同步，避免沿用旧牌堆的游标。
 
 ## 第三层：Room 持有什么
 
@@ -108,8 +108,9 @@ Controller 每次创建 Room 后、注册座位前调用 `Game.beginPlayback()`�
 | 位置投影     | `locationIndex`                                                  | `resolveConstraints()` 消费卡牌脏事件和公共区脏集合，断档时全量重建                        |
 | 模糊明牌反查 | `ambiguousKnownIndex`                                            | 按脏事件增量更新；约束组结构变化只刷新存量条目的分组描述，游标断档时全量重建                |
 | 计数查询     | `counter`                                                        | `initDeck()` 后创建，收敛尾部按脏牌增量更新                                                |
-| 玩家区快照   | `PlayerSnapshot` 内部数组、成员集合、游标与创建顺序              | `getPlayerCardsSnapshot(room)` 提供只读查询；按 `dirtyCardEvents` 增量刷新，断档时回退全量 |
-| View 脏状态  | `viewDirty`、`dirtyCards`、`dirtyCardEvents`、`dirtyPublicZones` | 由卡牌/Zone 变更入口记录，供索引和视图各自按游标消费                                       |
+| 玩家区快照   | `PlayerSnapshot` 内部数组、成员集合、座位子集与游标              | `getPlayerCardsSnapshot(room)` 提供只读查询；按 `dirtyCardEvents` 增量刷新，断档时回退全量 |
+| View 脏状态 | `viewDirty`、`publicViewRevision`、`dirtyCardLog`、`dirtyPublicZones` | 日志倒序定位未消费后缀，再按事件顺序处理；公共区渲染版本独立于索引脏集合，统计、公共区与查询分别决定刷新 |
+| 主视角手牌 | `mainHand`（`MainHandProjection`） | 稳定尾部读取确定手牌索引；Controller 转发订阅，UI 不依赖渲染缓存 |
 
 派生数组、索引桶和快照都不是写入事实。不要直接修改 `locationIndex`、
 `Player.knownHandCards`、`Player.candidateHandCards` 或其它视图分组。
