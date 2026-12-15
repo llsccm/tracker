@@ -1,6 +1,6 @@
 import { CardConfig } from '@/config'
 import { POSITION_RANDOM, POSITION_TOP } from '../candidate/cardPositions'
-import type { RawMoveCardEvent } from '../types'
+import type { RawMoveCardEvent } from '../types/protocol'
 import type { SkillPositionRule } from './skillRules'
 
 export const GUI_FU_ROLE_DATA_ID = 3709

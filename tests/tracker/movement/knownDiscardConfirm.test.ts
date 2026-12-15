@@ -147,8 +147,7 @@ describe('known 路径落弃明牌确认', () => {
         room.resolveConstraints()
       }
 
-      room.deckIdentities.add(missingID)
-      room.unlocatedIdentities.add(missingID)
+      room.identity.discoverIdentity(missingID)
       room.moveCards(playedIDs, {
         from: { type: 'player', seatID, subZone: 'hand' },
         to: { type: 'public', zone: 'process', position: POSITION_TOP },

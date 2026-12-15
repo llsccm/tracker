@@ -9,7 +9,7 @@ import {
 } from '@/tracker/helper/moveEndpoint'
 import { trackerLogger } from '@/utils/logger'
 import { MOVE_TYPE } from '@/tracker/protocol/MoveEventNormalizer'
-import type { Room } from '@/tracker/Room'
+import type { RoomContext } from '../contracts'
 import type { RoomMovementCandidates } from './candidates'
 import type { RoomMovementSources } from './sources'
 import { registerPopupSpaceCards } from './popupSpaces'
@@ -19,7 +19,7 @@ import type { RoomMoveContext } from './types'
 /** Unknown-identity movement stage; source taking and target-specific gap rules stay distinct. */
 export class RoomMovementUnknownPlacement {
   constructor(
-    private readonly room: Room,
+    private readonly room: RoomContext,
     private readonly sources: RoomMovementSources,
     private readonly candidates: RoomMovementCandidates
   ) {}
@@ -147,8 +147,6 @@ export class RoomMovementUnknownPlacement {
     })
     this.room.removeCardsFromConstraintGroups(movedUnknownCards)
 
-    const targetZone = this.room.zones.get(toZone)
-
     if (toZone === 'popup') {
       movedUnknownCards.forEach((card) =>
         card.resolveLocationCandidate({ type: 'popup', spaceID: getPopupSpaceID(context.to) })
@@ -157,6 +155,7 @@ export class RoomMovementUnknownPlacement {
       return
     }
 
+    const targetZone = this.room.zones.get(toZone)
     if (targetZone) {
       targetZone.add(movedUnknownCards, position)
     } else {
@@ -203,7 +202,7 @@ export class RoomMovementUnknownPlacement {
 
     const sourceCards = this.room.getPublicZone('discard').cards.filter((card) => card.id > 0)
     // 全暗返回无法判定哪些身份离开弃牌堆；解除整批来源定位，保留身份候选。
-    this.room.pileIdentityLedger.registerAmbiguousOutsideGroup(sourceCards.map((card) => card.id))
+    this.room.identity.registerAmbiguousOutsideGroup(sourceCards.map((card) => card.id))
     sourceCards.forEach((card) =>
       this.room.anonymizeLocatedIdentity(card, 'moveCards:anonymousDiscardReturn', {
         preservePlacement: true

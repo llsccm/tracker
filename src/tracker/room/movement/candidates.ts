@@ -1,3 +1,5 @@
+import type { MoveZone } from '../../helper/moveEndpoint'
+import { isPublicZoneName } from '../../types/primitives'
 import { trackerLogger } from '@/utils/logger'
 import { getPopupSpaceCards } from './popupSpaces'
 import {
@@ -5,16 +7,11 @@ import {
   fromPublicCandidate
 } from '@/tracker/candidate/locationCandidate'
 import { createPublicCandidate, normalizePublicPosition } from '@/tracker/candidate/publicCandidate'
-import type { Card } from '@/tracker/model'
+import type { Card } from '../../model/Card'
 import { getConstraintSlotState } from '@/tracker/constraint/constraintSlots'
-import type {
-  PlayerLocationCandidate,
-  PublicLocationCandidate,
-  PublicZoneName,
-  SeatID,
-  SpellID
-} from '@/tracker/types'
-import type { Room } from '@/tracker/Room'
+import type { PlayerLocationCandidate, PublicLocationCandidate } from '@/tracker/types/endpoints'
+import type { SeatID, SpellID } from '@/tracker/types/primitives'
+import type { RoomContext } from '../contracts'
 import { getKnownHandCardsBySeat, getPlayerHandCardsBySeat } from './sourceQueries'
 import {
   PAIDUI_POSITIONS,
@@ -31,7 +28,7 @@ import {
  * 普通来源取牌由来源组件负责，整体收敛仍由 Room 在移动阶段结束后执行。
  */
 export class RoomMovementCandidates {
-  constructor(private readonly room: Room) {}
+  constructor(private readonly room: RoomContext) {}
 
   /**
    * 判断玩家间随机手牌转移是否值得做完整实体候选传播。
@@ -305,7 +302,10 @@ export class RoomMovementCandidates {
     sourceEvent
   }: StoredToHandCandidatesOptions): boolean {
     if (!(count > 0) || toSeat === null) return false
-    const markCandidate =
+    const markCandidate:
+      | (PlayerLocationCandidate & { spellID: SpellID })
+      | { type: 'popup'; spaceID: number }
+      | null =
       fromPopupSpaceID !== undefined
         ? { type: 'popup' as const, spaceID: fromPopupSpaceID }
         : fromSeat !== null && fromSpellID !== null
@@ -421,7 +421,7 @@ export class RoomMovementCandidates {
   shouldMarkRandomHandToPublicCandidates(
     sourceSeat: SeatID | null,
     targetSeat: SeatID | null,
-    toZone: PublicZoneName,
+    toZone: MoveZone,
     unknownCount: number
   ): boolean {
     return sourceSeat !== null && targetSeat === null && toZone === 'pile' && unknownCount > 0
@@ -460,6 +460,7 @@ export class RoomMovementCandidates {
     }
     if (sourceCandidateCards.length === 0) return []
 
+    if (!isPublicZoneName(toZone)) return []
     const candidate = createPublicCandidate(toZone, position, unknownCount)
     sourceCandidateCards.forEach((card) => card.addPublicCandidate(candidate))
 
@@ -491,6 +492,7 @@ export class RoomMovementCandidates {
   }: UnknownPileReturnOptions): void {
     if (toZone !== 'pile' || !(count > 0)) return
 
+    if (!isPublicZoneName(toZone)) return
     const candidate = createPublicCandidate(toZone, position, count)
     this.room.ambiguousKnownIndex
       .getPublicCandidateCards()
@@ -659,7 +661,7 @@ export class RoomMovementCandidates {
 }
 
 /** 收集某标记空间内仍可能位于该空间、可展示身份且未交给账本管理的牌。 */
-function getVisibleMarkSpaceCards(room: Room, seatID: SeatID, spellID: SpellID): Card[] {
+function getVisibleMarkSpaceCards(room: RoomContext, seatID: SeatID, spellID: SpellID): Card[] {
   const markCandidate = {
     type: 'player' as const,
     seatID,

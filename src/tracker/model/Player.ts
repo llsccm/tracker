@@ -3,8 +3,8 @@ import {
   type HandSlotAllocation
 } from '@/tracker/constraint/handSlotUsage'
 import type { Card } from './Card'
-import type { Room } from '@/tracker/Room'
-import type { SeatID } from '@/tracker/types'
+import type { PlayerHost } from '../room/constraintContext'
+import type { SeatID } from '@/tracker/types/primitives'
 
 /**
  * 玩家类
@@ -13,7 +13,7 @@ import type { SeatID } from '@/tracker/types'
 export class Player {
   /** 房间中的座位 */
   declare seatID: SeatID
-  declare room: Room
+  declare room: PlayerHost
   /** 牌局中的顺位 一号位开始 */
   declare fixedViewId: number | undefined
   /** 协议通知的座位显隐，隐藏时仍保留玩家与牌区状态。 */
@@ -38,7 +38,7 @@ export class Player {
    * @param seatID - 座位号 (玩家物理座位号，取值在 0-7 之间)
    * @param room - 所属 Room 实例引用，用于动态反查
    */
-  constructor(seatID: SeatID, room: Room) {
+  constructor(seatID: SeatID, room: PlayerHost) {
     this.seatID = seatID
     this.room = room
 

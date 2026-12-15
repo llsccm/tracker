@@ -1,5 +1,6 @@
-import type { Room } from '../Room'
-import type { CardID, PatchedMoveCardFields } from '../types'
+import type { SkillRoomContext } from '../room/contracts'
+import type { CardID } from '../types/primitives'
+import type { PatchedMoveCardFields } from '../types/protocol'
 import { POSITION_TOP } from '../candidate/cardPositions'
 import type { SkillUseSpellMessage } from './protocolEvents'
 import { defineStoredCardsPlugin } from './storedCardsPlugin'
@@ -53,7 +54,7 @@ export const zhenHuanPlugin = defineStoredCardsPlugin({
   record: recordZhenHuan
 })
 
-function recordZhenHuan(room: Room, msg: SkillUseSpellMessage): void {
+function recordZhenHuan(room: SkillRoomContext, msg: SkillUseSpellMessage): void {
   if (!msg.Params?.length) return
 
   const rank = msg.Params[0]
@@ -64,7 +65,7 @@ function recordZhenHuan(room: Room, msg: SkillUseSpellMessage): void {
   room.setSkillState<ZhenHuanOrder>(msg.SpellID, { field, groups })
 }
 
-function prepareZhenHuanMove(patched: PatchedMoveCardFields, room: Room): void {
+function prepareZhenHuanMove(patched: PatchedMoveCardFields, room: SkillRoomContext): void {
   if (
     patched.FromZone !== 2 ||
     patched.ToZone !== 1 ||

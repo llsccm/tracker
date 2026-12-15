@@ -4,8 +4,9 @@ import {
   normalizeLocationCandidate,
   type LocationCandidateInput
 } from '@/tracker/candidate/locationCandidate'
-import type { Card } from '@/tracker/model'
-import type { CardID, SeatID, SpellID, SubZoneCandidate } from '@/tracker/types'
+import type { Card } from '../../model/Card'
+import type { CardID, SeatID, SpellID } from '@/tracker/types/primitives'
+import type { SubZoneCandidate } from '@/tracker/types/endpoints'
 import type { RoomMoveContext } from './types'
 
 export interface EquipmentMarkSeatChange {
@@ -14,11 +15,8 @@ export interface EquipmentMarkSeatChange {
   /** 只有同一标记空间跨座位移动时才有值；普通暗置只提供目标座位观测。 */
   transferFromSeat: SeatID | null
 }
-
-export interface ObservedEquipmentMarkSnapshot {
-  markSpellID: SpellID
-  observedSeat: SeatID
-}
+import type { ObservedEquipmentMarkSnapshot } from './types'
+export type { ObservedEquipmentMarkSnapshot } from './types'
 
 /** 装备容器规则只读输入，不访问 HiddenMarkState，也不维护实体、账本或约束。 */
 export function resolveEquipmentContainerLocationCandidates(

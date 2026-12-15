@@ -1,5 +1,6 @@
 import { getMoveZone, getMoveSubZone, getMoveTargetSeats } from '@/tracker/helper/moveEndpoint'
-import type { CardID, MoveRoute, SeatID } from '@/tracker/types'
+import type { CardID, SeatID } from '@/tracker/types/primitives'
+import type { MoveRoute } from '@/tracker/types/endpoints'
 
 export interface HiddenMarkMoveContext extends MoveRoute {
   knownIDs: readonly CardID[]

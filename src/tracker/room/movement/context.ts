@@ -2,8 +2,9 @@ import { trackerLogger } from '@/utils/logger'
 import { getMoveSeat, getMoveSubZone, playerMoveTarget } from '@/tracker/helper/moveEndpoint'
 import { summarizeMoveContext } from '@/tracker/helper/moveSummary'
 import { MOVE_TYPE } from '@/tracker/protocol/MoveEventNormalizer'
-import type { Room } from '@/tracker/Room'
-import type { CardID, RoomMoveRequest } from '@/tracker/types'
+import type { RoomContext } from '../contracts'
+import type { CardID } from '@/tracker/types/primitives'
+import type { RoomMoveRequest } from '@/tracker/types/contracts'
 import type { RoomMoveContext } from './types'
 
 /** 单座位入手已经由实体绑定；技能指定的分组或名额仍由约束组维护。 */
@@ -20,7 +21,7 @@ export function isUnconstrainedPileToHand(context: RoomMoveContext): boolean {
 
 /** Capture protocol inputs and pre-move Room facts without retaining state between moves. */
 export function createMoveContext(
-  room: Room,
+  room: RoomContext,
   cardIDs: readonly CardID[],
   opt: RoomMoveRequest
 ): RoomMoveContext {

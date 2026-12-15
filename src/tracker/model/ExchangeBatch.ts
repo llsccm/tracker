@@ -1,7 +1,7 @@
 import type { Card } from './Card'
 import type { Zone } from './Zone'
 import { insertCardsAtProtocolPosition, POSITION_TOP } from '../candidate/cardPositions'
-import type { PublicPosition } from '../types'
+import type { PublicPosition } from '../types/primitives'
 
 /** 交换区命名视图：实体成员与候选引用分开，不增加物理槽位。 */
 export class ExchangeBatch {

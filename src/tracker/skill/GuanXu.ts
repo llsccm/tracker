@@ -9,7 +9,7 @@ import type { Card } from '@/tracker/model/Card'
 import { POSITION_TOP, POSITION_RANDOM } from '../candidate/cardPositions'
 import { createPublicCandidate } from '../candidate/publicCandidate'
 import { MOVE_TYPE } from '../protocol/MoveEventNormalizer'
-import type { Room } from '../Room'
+import type { SkillRoomContext } from '../room/contracts'
 import { getPositiveIDs } from '../helper/cardIDs'
 import { getCount, type MoveEventDraft, patchEvent } from './moveEventUtils'
 import { defineSkillState, deleteSpellState } from './skillState'
@@ -48,11 +48,11 @@ type KnownMoveSelection = {
 
 const guanXuState = defineSkillState<GuanXuRoomState>(GUAN_XU_STATE_KEY)
 
-function getBatch(room: Room, spellID: number): GuanXuBatch | undefined {
+function getBatch(room: SkillRoomContext, spellID: number): GuanXuBatch | undefined {
   return guanXuState.read(room)?.bySpell[String(spellID)]
 }
 
-function clearBatch(room: Room, spellID: number): void {
+function clearBatch(room: SkillRoomContext, spellID: number): void {
   const state = guanXuState.read(room)
   if (!state) return
 
@@ -63,11 +63,11 @@ function clearBatch(room: Room, spellID: number): void {
   deleteSpellState(room, GUAN_XU_STATE_KEY, spellID)
 }
 
-function clearBatchIfEmpty(room: Room, spellID: number, batch: GuanXuBatch): void {
+function clearBatchIfEmpty(room: SkillRoomContext, spellID: number, batch: GuanXuBatch): void {
   if (Object.keys(batch.buckets).length === 0) clearBatch(room, spellID)
 }
 
-function getHandCards(room: Room, seatID: number): Card[] {
+function getHandCards(room: SkillRoomContext, seatID: number): Card[] {
   return room
     .refreshPlayerSnapshot()
     .filter((card) => card.subZone === 'hand' && card.seats.has(seatID))
@@ -75,7 +75,7 @@ function getHandCards(room: Room, seatID: number): Card[] {
 
 function selectCardsForKnownMove(
   event: MoveEventDraft,
-  room: Room,
+  room: SkillRoomContext,
   candidates: Card[]
 ): KnownMoveSelection {
   const count = getCount(event)
@@ -98,7 +98,11 @@ function selectCardsForKnownMove(
   }
 }
 
-function stagePileToExchange(event: MoveEventDraft, room: Room, spellID: number): MoveEventDraft {
+function stagePileToExchange(
+  event: MoveEventDraft,
+  room: SkillRoomContext,
+  spellID: number
+): MoveEventDraft {
   const move = event.protocol
   const count = getCount(event)
   const pileBucketID = move.ToID
@@ -141,7 +145,11 @@ function stagePileToExchange(event: MoveEventDraft, room: Room, spellID: number)
   })
 }
 
-function stageHandToExchange(event: MoveEventDraft, room: Room, spellID: number): MoveEventDraft {
+function stageHandToExchange(
+  event: MoveEventDraft,
+  room: SkillRoomContext,
+  spellID: number
+): MoveEventDraft {
   const move = event.protocol
   const batch = getBatch(room, spellID)
   const fromSeat = move.FromID
@@ -175,7 +183,7 @@ function stageHandToExchange(event: MoveEventDraft, room: Room, spellID: number)
 
 function transferExchangeBucket(
   event: MoveEventDraft,
-  room: Room,
+  room: SkillRoomContext,
   spellID: number
 ): MoveEventDraft {
   const move = event.protocol
@@ -228,7 +236,11 @@ function transferExchangeBucket(
   })
 }
 
-function returnBucketToPile(event: MoveEventDraft, room: Room, spellID: number): MoveEventDraft {
+function returnBucketToPile(
+  event: MoveEventDraft,
+  room: SkillRoomContext,
+  spellID: number
+): MoveEventDraft {
   const move = event.protocol
   const batch = getBatch(room, spellID)
   const bucketKey = String(move.FromID)
@@ -272,7 +284,11 @@ function returnBucketToPile(event: MoveEventDraft, room: Room, spellID: number):
   })
 }
 
-function returnBucketToHand(event: MoveEventDraft, room: Room, spellID: number): MoveEventDraft {
+function returnBucketToHand(
+  event: MoveEventDraft,
+  room: SkillRoomContext,
+  spellID: number
+): MoveEventDraft {
   const move = event.protocol
   const batch = getBatch(room, spellID)
   const bucketKey = String(move.FromID)
@@ -305,7 +321,10 @@ export function isGuanXuSpellID(spellID: number): boolean {
   return GUAN_XU_SPELL_IDS.has(spellID)
 }
 
-export default function decorateGuanXu(event: MoveEventDraft, room: Room): MoveEventDraft {
+export default function decorateGuanXu(
+  event: MoveEventDraft,
+  room: SkillRoomContext
+): MoveEventDraft {
   const move = event.protocol
   const spellID = move.SpellID
   if (!isGuanXuSpellID(spellID)) return event

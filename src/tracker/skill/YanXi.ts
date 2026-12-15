@@ -1,6 +1,6 @@
 import { MOVE_TYPE } from '../protocol/MoveEventNormalizer'
 import type { RoomSkillPlugin } from '../room/moveEvents'
-import type { SeatID } from '../types'
+import type { SeatID } from '../types/primitives'
 import { patchEvent, type MoveEventDraft } from './moveEventUtils'
 
 export const YAN_XI_SPELL_ID = 7017

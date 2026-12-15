@@ -1,3 +1,4 @@
+import type { PublicZoneName } from '@/tracker/types/primitives'
 import { describe, expect, it } from 'vitest'
 import {
   POSITION_BOTTOM,
@@ -25,13 +26,13 @@ describe('getPublicEndpointCards 位置归一化', () => {
     const pileBefore = [...room.getZone('pile').cards]
     const [card] = room.createExternalCards([99])
 
-    expect(room.getPublicEndpointCards('player', 1, POSITION_TOP)).toEqual([])
-    expect(room.getPublicEndpointCards('player', 1, POSITION_BOTTOM)).toEqual([])
-    room.placePublicRevealCards([card], 'player', { reposition: true })
+    expect(room.getPublicEndpointCards('player' as PublicZoneName, 1, POSITION_TOP)).toEqual([])
+    expect(room.getPublicEndpointCards('player' as PublicZoneName, 1, POSITION_BOTTOM)).toEqual([])
+    room.placePublicRevealCards([card], 'player' as PublicZoneName, { reposition: true })
 
     expect(card.isKnown).toBe(true)
     expect(card.location).toBe('outside')
-    expect(room.zones.has('player')).toBe(false)
+    expect(room.zones.has('player' as PublicZoneName)).toBe(false)
     expect(room.getZone('pile').cards).toEqual(pileBefore)
   })
 
@@ -147,7 +148,7 @@ describe('getPublicEndpointCards 位置归一化', () => {
     const pile = room.zones.get('pile')!
     const suspendedIdentity = room.materialize(41, pile.cards[0])!
     pile.removeCard(suspendedIdentity)
-    room.constraints.suspendKnownCard(suspendedIdentity, 'test:phase5-public-reveal')
+    room.identity.suspendKnownCard(suspendedIdentity, 'test:phase5-public-reveal')
     const anonymousTarget = pile.cards.at(-1)!
     room.anonymizeLocatedIdentity(anonymousTarget, 'test:phase5-suspended-target', {
       preservePlacement: true

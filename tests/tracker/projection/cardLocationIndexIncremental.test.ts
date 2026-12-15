@@ -1,3 +1,4 @@
+import { syncPlayerViewGroups } from '@/tracker/projection/playerViewSync'
 import { describe, expect, it } from 'vitest'
 import { collectTraversalStats } from '@/tracker/traversalStats'
 import { createTestRoom, getCard } from '../helpers/room'
@@ -182,12 +183,12 @@ describe('syncViewGroups 按 seat 增量（C1）', () => {
     room.locationIndex.rebuild(room)
 
     // 只同步 seat1
-    room.constraints.syncViewGroups([1])
+    syncPlayerViewGroups(room, [1])
     expect(room.getPlayer(1).knownHandCards).toEqual([hand1])
     expect(room.getPlayer(2).knownHandCards).toEqual([]) // 未同步
 
     // 全量同步后 seat2 就位，与只同步 seat2 的结果一致
-    room.constraints.syncViewGroups()
+    syncPlayerViewGroups(room)
     expect(room.getPlayer(2).knownHandCards).toEqual([hand2])
   })
 })

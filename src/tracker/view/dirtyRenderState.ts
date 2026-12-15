@@ -1,7 +1,7 @@
-import type { Card } from '@/tracker/model'
+import type { Card } from '../model/Card'
 import type { Room } from '../Room'
 import type { DirtyCardCursor } from '../projection/DirtyCardLog'
-import type { SeatID } from '../types'
+import type { SeatID } from '../types/primitives'
 
 interface DirtyRenderState {
   shouldRenderStatistics: boolean

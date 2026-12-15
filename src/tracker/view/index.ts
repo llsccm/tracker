@@ -15,7 +15,7 @@ import {
   finishDirtyRender,
   markFullPlayerRender
 } from './dirtyRenderState'
-import type { Player } from '@/tracker/model'
+import type { Player } from '../model/Player'
 import type { Room } from '../Room'
 import type { CardInstanceStatus, QueryDimension } from '../projection/CardCounter'
 
@@ -116,7 +116,7 @@ function flushRender(): void {
   const playerOrderResolved = hasResolvedPlayerOrder(currentRoom)
   const players = getPlayersForRender(currentRoom, renderState)
   for (const player of players) {
-    renderPlayerHand(doc, player)
+    renderPlayerHand(doc, player, currentRoom)
   }
 
   if (renderState.shouldRenderQueryPanel) renderQueryPanel(currentRoom, doc)

@@ -1,8 +1,9 @@
 import { POSITION_RANDOM, POSITION_TOP } from '../candidate/cardPositions'
 import { MOVE_TYPE } from '../protocol/MoveEventNormalizer'
-import type { Room } from '../Room'
+import type { SkillRoomContext } from '../room/contracts'
 import type { RoomSkillPlugin } from '../room/moveEvents'
-import type { RawMoveCardEvent, SeatID } from '../types'
+import type { RawMoveCardEvent } from '../types/protocol'
+import type { SeatID } from '../types/primitives'
 import { patchEvent } from './moveEventUtils'
 
 export const QUAN_BIAN_SPELL_ID = 7011
@@ -25,7 +26,7 @@ function isQuanBianView(move: Readonly<RawMoveCardEvent>): boolean {
   )
 }
 
-export function getQuanBianSelection(room: Room, seatID: SeatID): { topCount: number } {
+export function getQuanBianSelection(room: SkillRoomContext, seatID: SeatID): { topCount: number } {
   const view = room.readSkillState<QuanBianView>(QUAN_BIAN_SPELL_ID)
   if (view && (view.seatID === undefined || view.seatID === seatID)) {
     return { topCount: view.topCount }

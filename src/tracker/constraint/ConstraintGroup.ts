@@ -5,8 +5,10 @@ import {
 } from '../candidate/locationCandidate'
 import type { LocationCandidateInput } from '../candidate/locationCandidate'
 import { getConstraintSlotState } from './constraintSlots'
-import type { Card } from '@/tracker/model'
-import type { LocationCandidate, MoveSourceEvent, SeatID } from '../types'
+import type { Card } from '../model/Card'
+import type { LocationCandidate } from '../types/endpoints'
+import type { MoveSourceEvent } from '../types/protocol'
+import type { SeatID } from '../types/primitives'
 
 export interface SlotCountRange {
   readonly min: number
@@ -21,7 +23,7 @@ type CountMapInput<Key extends string | number | object> =
 
 export interface ConstraintGroupOptions {
   id?: string | number
-  cards?: Card[]
+  cards?: readonly Card[]
   /** 分组涉及的座位快照，仅用于建立/描述分组，不限制牌的当前候选全集。 */
   candidateSeats?: SeatID[]
   expectedSlotsByLocation?: CountMapInput<string | LocationCandidateInput>

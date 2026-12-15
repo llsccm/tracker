@@ -36,7 +36,7 @@ function recycleIdsToDiscard(room: Room, ids: number[]) {
     pile.removeCard(card)
     discard.add(card)
   })
-  room.pileIdentityLedger.applyMove({
+  room.identity.commitMove({
     eventType: 'moveKnown',
     fromZone: 1,
     toZone: 2,
@@ -52,7 +52,7 @@ function recycleIdsToDiscard(room: Room, ids: number[]) {
 /** 同步本用例直接准备的明暗手牌，暗槽只提交数量，不绑定其历史正 ID。 */
 function recordHandSetup(room: Room, knownIDs: number[], count: number) {
   const pileCountAfter = getPile(room).cards.length
-  room.pileIdentityLedger.applyMove({
+  room.identity.commitMove({
     eventType: 'moveKnown',
     fromZone: 1,
     toZone: 5,

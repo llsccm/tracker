@@ -27,7 +27,7 @@ describe('resolveConstraints 接入 locationIndex 增量（阶段 3）', () => {
       room.resolveConstraints()
       const previousSeq = room.dirtyCardSeq
 
-      room.constraints.suspendKnownCard(card, 'test-suspend')
+      room.identity.suspendKnownCard(card, 'test-suspend')
       expect(card).toMatchObject({
         location: 'suspended',
         suspended: true,
@@ -50,7 +50,7 @@ describe('resolveConstraints 接入 locationIndex 增量（阶段 3）', () => {
       expectAmbiguousKnownIndexMatchesRebuild(room)
 
       const suspendedSeq = room.dirtyCardSeq
-      room.constraints.suspendKnownCard(card, 'test-repeat')
+      room.identity.suspendKnownCard(card, 'test-repeat')
       expect(room.dirtyCardSeq).toBe(suspendedSeq)
       room.resumeSuspendedKnownCard(card)
       expect(card.suspended).toBe(false)

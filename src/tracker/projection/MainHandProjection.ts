@@ -1,12 +1,12 @@
-import type { Room } from '../Room'
-import type { CardID } from '../types'
+import type { ProjectionRoomView } from '../room/contracts'
+import type { CardID } from '../types/primitives'
 
 /** 主视角确定手牌的领域快照；订阅不依赖 DOM、顺位或视图是否挂载。 */
 export class MainHandProjection {
   private cardIDs: readonly CardID[] | null = null
   private readonly listeners = new Set<() => void>()
 
-  constructor(private readonly room: Room) {}
+  constructor(private readonly room: ProjectionRoomView) {}
 
   get snapshot(): readonly CardID[] | null {
     return this.cardIDs

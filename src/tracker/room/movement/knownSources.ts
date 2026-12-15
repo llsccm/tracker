@@ -7,10 +7,10 @@ import {
   getMoveTargetSeats
 } from '@/tracker/helper/moveEndpoint'
 import { trackerLogger } from '@/utils/logger'
-import type { Card } from '@/tracker/model'
+import type { Card } from '../../model/Card'
 import { normalizePublicPosition } from '@/tracker/candidate/publicCandidate'
-import type { Room } from '@/tracker/Room'
-import type { CardID, PublicPosition, PublicZoneName, SeatID } from '@/tracker/types'
+import type { RoomContext } from '../contracts'
+import type { CardID, PublicPosition, PublicZoneName, SeatID } from '@/tracker/types/primitives'
 import type { RoomMovementSources } from './sources'
 import { getUnknownPlayerSourceCards, getUnknownStoredSourceCards } from './sourceQueries'
 import type { KnownCardCreationReason, RoomMoveContext } from './types'
@@ -25,7 +25,7 @@ interface KnownMoveResolution {
 /** 已知牌的三路来源解析与整批确认；只复用 Room 身份原语和来源查询，不保存跨移动状态。 */
 export class RoomMovementKnownSources {
   constructor(
-    private readonly room: Room,
+    private readonly room: RoomContext,
     private readonly sources: RoomMovementSources
   ) {}
 
@@ -65,7 +65,7 @@ export class RoomMovementKnownSources {
     const confirmedFromUnknownIDs: CardID[] = []
     context.knownCards.forEach((card) => {
       // 来源没有合法匿名槽时沿用 known 缺口补建语义；范围载体只在此刻成为物理实体。
-      if (this.room.detachedKnownCards.delete(card)) {
+      if (this.room.detachedKnownCards.has(card)) {
         this.room.registerCardEntity(card)
         if (trackerLogger.enabled !== false) {
           trackerLogger.warn('已知移动缺少匿名来源槽，范围身份转为物理实体', { cardID: card.id })

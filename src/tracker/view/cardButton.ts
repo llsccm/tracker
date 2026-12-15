@@ -14,7 +14,7 @@ const CARD_BUTTON_CLASS = 'shoupai'
 const RED_CARD_CLASS = 'red-card'
 const UNKNOWN_CARD_CLASS = 'unknown-card'
 
-export function getCardRenderKey(card: Card, ambiguous = false): string {
+export function getCardRenderKey(card: Card, room: Room, ambiguous = false): string {
   return JSON.stringify([
     card.id,
     card.isKnown,
@@ -22,7 +22,7 @@ export function getCardRenderKey(card: Card, ambiguous = false): string {
     card.spellID,
     card.color,
     getCardFaceHtml(card),
-    getCardLocationDescription(card, card.room),
+    getCardLocationDescription(card, room),
     ambiguous
   ])
 }
@@ -44,12 +44,13 @@ export function getQueryRenderKey(
 
 /**
  * 为重构版 Card 实例生成手牌/公共区用的 shoupai 按钮
- * tooltip 走 getCardLocationDescription(card, card.room)，不依赖旧版 cardManager.findKZ
+ * tooltip 走 getCardLocationDescription(card, room)，不依赖旧版 cardManager.findKZ
  * @param doc - 目标 document（iframe.contentDocument）
  */
 export function createCardButton(
   doc: Document,
   card: Card,
+  room: Room,
   options: CardButtonOptions = {}
 ): HTMLButtonElement {
   const button = doc.createElement('button')
@@ -57,7 +58,7 @@ export function createCardButton(
   button.id = 'card' + card.id
   button.classList.toggle(RED_CARD_CLASS, card.color > 0 && card.color <= 2)
   button.innerHTML = getCardFaceHtml(card)
-  button.title = getCardLocationDescription(card, card.room)
+  button.title = getCardLocationDescription(card, room)
 
   if (options.ambiguous) {
     button.classList.add('candidate-card')

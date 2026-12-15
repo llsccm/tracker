@@ -24,7 +24,7 @@ function createRoomWithTrackedState() {
   })
   const candidate = fromPublicCandidate(createPublicCandidate('pile', POSITION_TOP, 2))!
   room.revealPublicCandidates([2], candidate)
-  room.constraints.suspendKnownCard(room.cardIndex.get(3)!, 'test:old-deck')
+  room.identity.suspendKnownCard(room.cardIndex.get(3)!, 'test:old-deck')
   room.resolveConstraints()
 
   expect(room.constraintGroups.size).toBeGreaterThan(0)

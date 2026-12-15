@@ -264,7 +264,7 @@ describe('身份账本守恒', () => {
     const pile = room.zones.get('pile')!
     const card = room.materialize(1, pile.cards.find((card) => card.isAnonymous)!)!
     card.isKnown = false
-    const anonymizeSpy = vi.spyOn(room, 'anonymizeLocatedIdentity').mockReturnValue(null)
+    const anonymizeSpy = vi.spyOn(room.identity, 'anonymizeLocatedIdentity').mockReturnValue(null)
     const warnSpy = vi.spyOn(trackerLogger, 'warn').mockImplementation(() => {})
 
     try {
@@ -350,7 +350,8 @@ describe('身份账本守恒', () => {
     // 这是修复前的旧行为：直接移出，既不解绑 cardIndex 也不退回 unlocatedIdentities。
     // 该断言锁定“漏出可被观测到”，避免守恒探针本身退化成静默通过。
     pile.removeCard(placeholder)
-    room.cardIndex.delete(1)
+    const mutableCardIndex = room.cardIndex as Map<number, typeof placeholder>
+    mutableCardIndex.delete(1)
     placeholder.moveToPublicZone('outside')
 
     const partition = enumerateIdentityPartition(room)

@@ -1,10 +1,11 @@
 import { getMoveZone, getPopupSpaceID, getMoveMarkSpellID } from '@/tracker/helper/moveEndpoint'
 import { getPlayerLocationCandidates } from '@/tracker/candidate/locationCandidate'
-import type { Card } from '@/tracker/model'
-import type { Room } from '@/tracker/Room'
+import type { Card } from '../../model/Card'
+import type { RoomContext } from '../contracts'
 import { getPopupSpaceCards } from './popupSpaces'
 import type { RoomMoveContext } from './types'
-import type { PlayerLocationCandidate, SeatID, SpellID, SubZone } from '@/tracker/types'
+import type { PlayerLocationCandidate } from '@/tracker/types/endpoints'
+import type { SeatID, SpellID, SubZone } from '@/tracker/types/primitives'
 
 // 只读取当前 Room / Card，不保存快照或推断状态；供来源、候选和暗置标记组件共用。
 
@@ -22,7 +23,7 @@ export function getCardPlayerLocationCandidates(card: Card): PlayerLocationCandi
  * spellID 仅限定标记空间；null 表示不限定，0 仍按具体 ID 匹配。
  */
 export function getUnknownPlayerSourceCards(
-  room: Room,
+  room: RoomContext,
   seatID: SeatID,
   subZone: SubZone = 'hand',
   spellID: SpellID | null = null,
@@ -71,7 +72,7 @@ export function isExactUnknownPlayerSourceCard(card: Card, seatID: SeatID | null
 
 /** 明确的弹窗端点只查对应空间，玩家端点只查座位子区。 */
 export function getUnknownStoredSourceCards(
-  room: Room,
+  room: RoomContext,
   context: RoomMoveContext,
   excludedCards: Iterable<Card> = []
 ): Card[] {
@@ -96,7 +97,7 @@ export function getUnknownStoredSourceCards(
  * 不摘区、不搬牌、不收敛；非正张数返回空数组。
  */
 export function takeUnknownCardsFromPlayer(
-  room: Room,
+  room: RoomContext,
   seatID: SeatID,
   count: number,
   subZone: SubZone = 'hand',
@@ -109,7 +110,7 @@ export function takeUnknownCardsFromPlayer(
 /**
  * 收集某座位当前仍在手牌区的实体牌，包含明牌、暗牌和候选明牌。
  */
-export function getPlayerHandCardsBySeat(room: Room, seatID: SeatID): Card[] {
+export function getPlayerHandCardsBySeat(room: RoomContext, seatID: SeatID): Card[] {
   return room
     .refreshPlayerSnapshot()
     .filter((card) => card.subZone === 'hand' && card.seats.has(seatID))
@@ -118,6 +119,6 @@ export function getPlayerHandCardsBySeat(room: Room, seatID: SeatID): Card[] {
 /**
  * 收集某座位当前手牌中的已知实体，用于随机获得/回牌堆时传播明牌候选。
  */
-export function getKnownHandCardsBySeat(room: Room, seatID: SeatID): Card[] {
+export function getKnownHandCardsBySeat(room: RoomContext, seatID: SeatID): Card[] {
   return getPlayerHandCardsBySeat(room, seatID).filter((card) => card.isKnown === true)
 }

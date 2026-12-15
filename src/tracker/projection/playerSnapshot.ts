@@ -1,7 +1,7 @@
 import type { Card } from '../model/Card'
-import type { Room } from '../Room'
+import type { ProjectionRoomView } from '../room/contracts'
 import type { DirtyCardCursor } from './DirtyCardLog'
-import type { SeatID } from '../types'
+import type { SeatID } from '../types/primitives'
 import { recordTraversal } from '../traversalStats'
 
 /** 玩家区派生快照的唯一缓存；顺序始终与 Room.cards 一致。 */
@@ -12,7 +12,7 @@ export class PlayerSnapshot {
   private readonly projectedSeats = new Map<Card, ReadonlySet<SeatID>>()
   private cursor: DirtyCardCursor | null = null
 
-  constructor(private readonly room: Room) {}
+  constructor(private readonly room: ProjectionRoomView) {}
 
   reset(): void {
     this.cards = []
@@ -99,6 +99,6 @@ export class PlayerSnapshot {
 }
 
 /** 玩家区快照的兼容只读入口；缓存仅由 PlayerSnapshot 维护。 */
-export function getPlayerCardsSnapshot(room: Room): readonly Card[] {
+export function getPlayerCardsSnapshot(room: ProjectionRoomView): readonly Card[] {
   return room.playerSnapshot.cards
 }

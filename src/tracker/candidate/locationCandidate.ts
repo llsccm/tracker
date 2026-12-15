@@ -1,38 +1,18 @@
+import { isPublicZoneName, isSubZone } from '../types/primitives'
 import { normalizeCandidateSpellID, normalizeSubZoneCandidate } from './subZoneCandidate'
 import type { SubZoneCandidateInput } from './subZoneCandidate'
+import type { PublicPosition, PublicZoneName, SeatID } from '../types/primitives'
 import type {
-  CardID,
   ContainerLocationCandidate,
   LocationCandidate,
   OutsideLocationCandidate,
   PlayerLocationCandidate,
   PublicCandidate,
   PublicLocationCandidate,
-  PublicPosition,
-  PublicZoneName,
-  SeatID,
-  SpellID,
-  SubZone,
   SubZoneCandidate
-} from '../types'
-
-export interface LocationCandidateInput {
-  spaceID?: number | null
-  type?: LocationCandidate['type'] | string
-  seatID?: SeatID
-  subZone?: SubZone | null
-  spellID?: SpellID | null
-  zone?: PublicZoneName | null
-  position?: PublicPosition | null
-  /** 公共候选的范围张数；null 或省略表示未知范围，不表示零张。 */
-  count?: number | null
-  label?: string | null
-  cardID?: CardID
-  containerCardID?: CardID | string
-  containerType?: string | null
-  /** 交换区逻辑候选的批次令牌；仅 type=outside 且 zone=exchange 时使用。 */
-  batchID?: string | null
-}
+} from '../types/endpoints'
+import type { LocationCandidateInput } from '../types/endpoints'
+export type { LocationCandidateInput } from '../types/endpoints'
 
 // 只缓存不可变对象；可变的协议输入仍按当前字段生成 key。
 const frozenLocationCandidateKeys = new WeakMap<LocationCandidateInput, string>()
@@ -84,8 +64,7 @@ export function normalizeLocationCandidate(
   }
 
   if (type === 'public') {
-    const zone =
-      candidate.zone === null || candidate.zone === undefined ? '' : String(candidate.zone)
+    const zone = candidate.zone
     if (!zone) return null
 
     const count = Number(candidate.count)
@@ -102,7 +81,7 @@ export function normalizeLocationCandidate(
     // 装备容器候选描述“牌在某个装备附属空间内”，不直接绑定当前承载座位。
     const cardID = Number(candidate.cardID ?? candidate.containerCardID)
     const containerType = candidate.containerType ?? 'equipment'
-    if (!Number.isFinite(cardID) || cardID <= 0 || !containerType) return null
+    if (!Number.isFinite(cardID) || cardID <= 0 || containerType !== 'equipment') return null
 
     return {
       type: 'container',
@@ -191,6 +170,7 @@ export function parseLocationCandidateKey(key: string): LocationCandidate | null
   if (type === 'popup') return normalizeLocationCandidate({ type, spaceID: Number(parts[1]) })
 
   if (type === 'player') {
+    if (!isSubZone(parts[2])) return null
     return normalizeLocationCandidate({
       type,
       seatID: Number(parts[1]),
@@ -200,10 +180,17 @@ export function parseLocationCandidateKey(key: string): LocationCandidate | null
   }
 
   if (type === 'public') {
+    if (!isPublicZoneName(parts[1])) return null
+    const position =
+      parts[2] === 'any'
+        ? null
+        : parts[2] === 'top' || parts[2] === 'bottom' || parts[2] === 'random'
+          ? parts[2]
+          : Number(parts[2])
     return normalizeLocationCandidate({
       type,
       zone: parts[1],
-      position: parts[2] === 'any' ? null : parts[2],
+      position,
       count: parts[3] === 'any' ? null : Number(parts[3])
     })
   }
@@ -219,6 +206,7 @@ export function parseLocationCandidateKey(key: string): LocationCandidate | null
   }
 
   if (type === 'outside') {
+    if (!isPublicZoneName(parts[1])) return null
     return normalizeLocationCandidate({
       type,
       zone: parts[1],

@@ -2,8 +2,8 @@ import type { Card } from '@/tracker/model/Card'
 import { POSITION_BOTTOM } from '../candidate/cardPositions'
 import { createPublicCandidate } from '../candidate/publicCandidate'
 import { MOVE_TYPE } from '../protocol/MoveEventNormalizer'
-import type { Room } from '../Room'
-import type { SeatID } from '../types'
+import type { SkillRoomContext } from '../room/contracts'
+import type { SeatID } from '../types/primitives'
 import { getPositiveIDs } from '../helper/cardIDs'
 import { getCount, hasPositiveID, type MoveEventDraft, patchEvent } from './moveEventUtils'
 import { defineSkillState } from './skillState'
@@ -31,7 +31,10 @@ const xingZuoState = defineSkillState<XingZuoBatch>(XING_ZUO_SPELL_ID, (room, ba
 })
 
 /** 兴作：牌底整批与目标全部手牌置换，原手牌整批回牌底。 */
-export default function decorateXingZuo(event: MoveEventDraft, room: Room): MoveEventDraft {
+export default function decorateXingZuo(
+  event: MoveEventDraft,
+  room: SkillRoomContext
+): MoveEventDraft {
   const move = event.protocol
   if (move.SpellID !== XING_ZUO_SPELL_ID || move.MoveType !== MOVE_TYPE.EXCHANGE) {
     return event
@@ -114,7 +117,11 @@ export default function decorateXingZuo(event: MoveEventDraft, room: Room): Move
   return event
 }
 
-function patchBatchCards(event: MoveEventDraft, room: Room, cards: Card[]): MoveEventDraft {
+function patchBatchCards(
+  event: MoveEventDraft,
+  room: SkillRoomContext,
+  cards: Card[]
+): MoveEventDraft {
   const protocolIDs = getPositiveIDs(event.cardIDs)
   // 显式 ID 必须在本批匿名槽上物化，不能误用同处 exchange 的另一批手牌。
   const plan = planExchangeKnownCards(room, protocolIDs, cards)

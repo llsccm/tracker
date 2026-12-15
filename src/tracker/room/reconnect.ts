@@ -1,19 +1,18 @@
 import type { Card } from '@/tracker/model/Card'
-import type { Room } from '@/tracker/Room'
+import type { RoomContext } from './contracts'
+import type { CardID, SeatID } from '@/tracker/types/primitives'
 import type {
-  CardID,
   ReconnectGameHandSnapshot,
   ReconnectGameSnapshot,
-  ReconnectSeatInfo,
-  SeatID
-} from '@/tracker/types'
+  ReconnectSeatInfo
+} from '@/tracker/types/protocol'
 
 /** 重连残局的绝对快照；不补造移动协议，也不把牌堆数量校准当作洗牌。 */
 export class RoomReconnect {
   private pendingSnapshot: ReconnectGameSnapshot | null = null
   private readonly pendingHandSnapshots = new Map<SeatID, ReconnectGameHandSnapshot>()
 
-  constructor(private readonly room: Room) {}
+  constructor(private readonly room: RoomContext) {}
 
   restore(snapshot: ReconnectGameSnapshot): void {
     if (!this.room.isDeckReady) {
@@ -83,7 +82,7 @@ export class RoomReconnect {
     const knownHandCards = this.room.getPlayer(seatID)?.knownHandCards ?? []
     for (const card of knownHandCards) {
       if (knownIDs.has(card.id)) continue
-      this.room.constraints.suspendKnownCard(card, 'reconnect:staleHand')
+      this.room.identity.suspendKnownCard(card, 'reconnect:staleHand')
     }
   }
 
@@ -105,7 +104,7 @@ export class RoomReconnect {
         !card.hasLocationCandidates()
       if (!staleZone && !staleHand) continue
       if (card.id > 0 && card.isKnown) {
-        this.room.constraints.suspendKnownCard(card, 'reconnect:stalePlayerZone')
+        this.room.identity.suspendKnownCard(card, 'reconnect:stalePlayerZone')
         continue
       }
       this.room.removeCardsFromConstraintGroups([card])
@@ -113,8 +112,7 @@ export class RoomReconnect {
         card,
         'reconnect:stalePlayerZone'
       )
-      if (releasedID !== null)
-        this.room.pileIdentityLedger.registerAmbiguousOutsideGroup([releasedID])
+      if (releasedID !== null) this.room.identity.registerAmbiguousOutsideGroup([releasedID])
     }
   }
 

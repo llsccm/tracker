@@ -1,5 +1,6 @@
 import { SkillsConfig } from '@/config'
-import type { Card, Player } from '@/tracker/model'
+import type { Card } from '../model/Card'
+import type { Player } from '../model/Player'
 import { getPanelContentInner } from '@/ui/frameContent'
 import { checkEllipsisOverflow, invalidateEllipsisOverflow } from '@/ui/overflowEllipsis'
 import { formatPlayerSeatLabel, getDisplayIdLabel } from '../helper/seatLabel'
@@ -96,7 +97,7 @@ export function updatePlayerSeatLabel(
  * 渲染单个玩家的武将手牌明牌区：确定明牌 + 模糊明牌(候选席位角标) + 标记牌(按技能分组)
  * 容器 .order-body.No<order+1>，按 syncViewGroups 稳定顺序增量同步
  */
-export function renderPlayerHand(doc: Document, player: Player): void {
+export function renderPlayerHand(doc: Document, player: Player, room: Room): void {
   const displayID = Number(player.fixedViewId)
   if (!Number.isFinite(displayID)) return
 
@@ -107,11 +108,11 @@ export function renderPlayerHand(doc: Document, player: Player): void {
   const items: RenderItem[] = []
 
   for (const card of player.knownHandCards) {
-    items.push(createHandCardItem(doc, card, 'known'))
+    items.push(createHandCardItem(doc, card, room, 'known'))
   }
 
   for (const card of player.candidateHandCards) {
-    items.push(createHandCardItem(doc, card, 'candidate', true))
+    items.push(createHandCardItem(doc, card, room, 'candidate', true))
   }
 
   const markSpell: Partial<Record<number, string>> = SkillsConfig.GetInstance().markSpell
@@ -127,11 +128,12 @@ export function renderPlayerHand(doc: Document, player: Player): void {
         cards.map((card) =>
           getCardRenderKey(
             card,
+            room,
             card.locationCandidates.some((candidate) => candidate.type === 'player')
           )
         )
       ]),
-      create: () => createMarkedCardNode(doc, spellID, cards, label)
+      create: () => createMarkedCardNode(doc, spellID, cards, label, room)
     })
   })
 
@@ -142,21 +144,23 @@ export function renderPlayerHand(doc: Document, player: Player): void {
 function createHandCardItem(
   doc: Document,
   card: Card,
+  room: Room,
   kind: HandCardKind,
   ambiguous = false
 ): RenderItem {
   return {
     key: 'hand:' + kind + ':' + card.id,
-    signature: getCardRenderKey(card, ambiguous),
-    create: () => createCardButton(doc, card, { ambiguous })
+    signature: getCardRenderKey(card, room, ambiguous),
+    create: () => createCardButton(doc, card, room, { ambiguous })
   }
 }
 
 function createMarkedCardNode(
   doc: Document,
   spellID: number,
-  cards: Card[],
-  configuredLabel: string | undefined
+  cards: readonly Card[],
+  configuredLabel: string | undefined,
+  room: Room
 ): HTMLElement {
   const markedCard = doc.createElement('div')
   markedCard.className = 'markedCard'
@@ -168,7 +172,7 @@ function createMarkedCardNode(
   markedCard.appendChild(mark)
 
   cards.forEach((card) => {
-    const button = createCardButton(doc, card, {
+    const button = createCardButton(doc, card, room, {
       ambiguous: card.locationCandidates.some((candidate) => candidate.type === 'player')
     })
     markedCard.appendChild(button)
@@ -188,7 +192,7 @@ function getPlayerHandPanel(doc: Document): HTMLElement | null {
 export function renderPublicZones(room: Room, doc: Document): void {
   const publicByZone = room.locationIndex.publicByZone
   const pileCards = publicByZone.get('pile') ?? room.getZone('pile').cards
-  renderCardList(doc, 'paiduiCards', getPileDisplayCards(pileCards), {
+  renderCardList(doc, room, 'paiduiCards', getPileDisplayCards(pileCards), {
     unknownCountKnown: room.isPileCountKnown
   })
 
@@ -196,10 +200,10 @@ export function renderPublicZones(room: Room, doc: Document): void {
   const discardCards = (publicByZone.get('discard') ?? room.getZone('discard').cards).filter(
     (card) => card.turn === timestamp.turn && card.round === timestamp.round
   )
-  renderCardList(doc, 'qipaiCards', discardCards)
+  renderCardList(doc, room, 'qipaiCards', discardCards)
 
   const fieldCards = room.ambiguousKnownIndex.getPublicFieldCandidateCards()
-  renderCardList(doc, 'knownCards', fieldCards, { ambiguous: true })
+  renderCardList(doc, room, 'knownCards', fieldCards, { ambiguous: true })
 }
 
 /**
@@ -207,6 +211,7 @@ export function renderPublicZones(room: Room, doc: Document): void {
  */
 function renderCardList(
   doc: Document,
+  room: Room,
   containerId: string,
   cards: Card[],
   options: CardListOptions = { ambiguous: false }
@@ -220,8 +225,8 @@ function renderCardList(
     if (card.isKnown) {
       items.push({
         key: 'card:' + card.id,
-        signature: getCardRenderKey(card, options.ambiguous),
-        create: () => createCardButton(doc, card, { ambiguous: options.ambiguous })
+        signature: getCardRenderKey(card, room, options.ambiguous),
+        create: () => createCardButton(doc, card, room, { ambiguous: options.ambiguous })
       })
       i++
     } else {

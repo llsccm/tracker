@@ -1,14 +1,15 @@
-import type { Room } from '../Room'
+import type { SkillRoomContext } from '../room/contracts'
 import type { RoomSkillPlugin } from '../room/index'
-import type { PatchedMoveCardFields, SpellID } from '../types'
+import type { PatchedMoveCardFields } from '../types/protocol'
+import type { SpellID } from '../types/primitives'
 import type { SkillUseSpellMessage } from './protocolEvents'
 import { USE_SPELL_FIELDS } from './protocolSubscriptions'
 
 interface StoredCardsPluginOptions {
   id: string
   spellIDs: readonly SpellID[]
-  prepare: (patched: PatchedMoveCardFields, room: Room) => void
-  record: (room: Room, msg: SkillUseSpellMessage) => void
+  prepare: (patched: PatchedMoveCardFields, room: SkillRoomContext) => void
+  record: (room: SkillRoomContext, msg: SkillUseSpellMessage) => void
 }
 
 /** 这些技能共享“技能公开牌列表 -> 下一条暗移动补全”的两段契约。 */
@@ -41,7 +42,7 @@ export function defineStoredCardsPlugin({
   }
 }
 
-export function recordSharedCardIDs(room: Room, msg: SkillUseSpellMessage): void {
+export function recordSharedCardIDs(room: SkillRoomContext, msg: SkillUseSpellMessage): void {
   if (room.mySeatID === undefined || msg.SeatID === room.mySeatID) return
   if (msg.dest_Count === 1 && msg.DestSeatIDs?.[0] === room.mySeatID) return
   if (msg.CardIDs && msg.CardIDs.length === msg.card_count) {

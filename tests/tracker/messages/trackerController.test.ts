@@ -1,3 +1,4 @@
+import type { PublicZoneName } from '@/tracker/types/primitives'
 import { getPileIdentitySnapshot } from '@/tracker/PileIdentityLedger'
 import { describe, expect, it, vi } from 'vitest'
 import { POSITION_BOTTOM, POSITION_RANDOM, POSITION_TOP } from '@/tracker/candidate/cardPositions'
@@ -252,7 +253,7 @@ describe('TrackerController', () => {
       expect(errorSpy).not.toHaveBeenCalled()
       expect(room.cardIndex.get(99)).toMatchObject({ location: 'outside', isKnown: true })
       expect(room.getZone('pile').cards).toEqual(pileBefore)
-      expect(room.zones.has('player')).toBe(false)
+      expect(room.zones.has('player' as PublicZoneName)).toBe(false)
       expect(assertPileIdentityLedgerConsistency(room, 'unregistered-public-show')).toEqual([])
     } finally {
       errorSpy.mockRestore()

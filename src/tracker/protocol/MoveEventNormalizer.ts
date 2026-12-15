@@ -7,15 +7,14 @@ import {
   isKnownProtocolZone,
   isProtocolPlayerZone
 } from './protocolZones'
+import type { CardID } from '../types/primitives'
+import type { MoveRoute, MoveEndpoint } from '../types/endpoints'
 import type {
-  CardID,
-  MoveRoute,
-  MoveEndpoint,
   NormalizedMoveCardFields,
-  NormalizedMoveEvent,
   RawMoveCardEvent,
   RawMoveEventType
-} from '../types'
+} from '../types/protocol'
+import type { NormalizedMoveEvent } from '../types/contracts'
 
 // moveType
 //   二元组表示：（已观测到的具体场景标签, MOVE_TYPE_LABELS 归一展示标签）。

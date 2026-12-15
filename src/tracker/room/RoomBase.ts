@@ -1,6 +1,6 @@
 import { hasGameState, type GameState, type GameStateKey } from '../Game'
-import type { Player } from '@/tracker/model'
-import type { SeatID } from '../types'
+import type { Player } from '../model/Player'
+import type { SeatID } from '../types/primitives'
 import { trackerLogger } from '@/utils/logger'
 
 /**

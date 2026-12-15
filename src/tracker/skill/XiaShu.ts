@@ -1,6 +1,7 @@
-import type { Room } from '../Room'
+import type { SkillRoomContext } from '../room/contracts'
 import type { RoomSkillPlugin } from '../room/moveEvents'
-import type { CardID, NormalizedMoveEvent, SeatID } from '../types'
+import type { CardID, SeatID } from '../types/primitives'
+import type { NormalizedMoveEvent } from '../types/contracts'
 import type { SkillChoiceMessage, SkillTargetNotice } from './protocolEvents'
 
 interface XiaShuState {
@@ -12,7 +13,7 @@ interface XiaShuState {
 
 const XIA_SHU_SPELL_ID = 361
 
-export function handleXiaShuTargetNotice(room: Room, msg: SkillTargetNotice): boolean {
+export function handleXiaShuTargetNotice(room: SkillRoomContext, msg: SkillTargetNotice): boolean {
   const shownCardIDs = msg.Params.filter((id) => id > 0)
   const targetSeatID = msg.targetSeatID
   if (!shownCardIDs.length || targetSeatID == null || targetSeatID === 255) return false
@@ -20,7 +21,7 @@ export function handleXiaShuTargetNotice(room: Room, msg: SkillTargetNotice): bo
   return true
 }
 
-export function handleXiaShuChoice(room: Room, msg: SkillChoiceMessage): boolean {
+export function handleXiaShuChoice(room: SkillRoomContext, msg: SkillChoiceMessage): boolean {
   const choice = msg.Datas[0]
   if (choice !== 1 && choice !== 2) return false
   const state = room.readSkillState<XiaShuState>(XIA_SHU_SPELL_ID)
@@ -30,7 +31,7 @@ export function handleXiaShuChoice(room: Room, msg: SkillChoiceMessage): boolean
   return true
 }
 
-export function settleXiaShuAfterMove(event: NormalizedMoveEvent, room: Room): void {
+export function settleXiaShuAfterMove(event: NormalizedMoveEvent, room: SkillRoomContext): void {
   const state = room.readSkillState<XiaShuState>(XIA_SHU_SPELL_ID)
   if (!state || (state.choice !== 1 && state.choice !== 2)) return
   const { from, to } = event

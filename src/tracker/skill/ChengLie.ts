@@ -1,8 +1,8 @@
-import type { MoveSourceEvent, NormalizedMoveCardFields } from '../types'
+import type { MoveSourceEvent, NormalizedMoveCardFields } from '../types/protocol'
 import { POSITION_BOTTOM, POSITION_TOP } from '../candidate/cardPositions'
 import { MOVE_TYPE } from '../protocol/MoveEventNormalizer'
-import type { Room } from '../Room'
-import type { Card } from '@/tracker/model'
+import type { SkillRoomContext } from '../room/contracts'
+import type { Card } from '../model/Card'
 import { getPositiveIDs } from '../helper/cardIDs'
 import { trackerLogger } from '@/utils/logger'
 import {
@@ -29,7 +29,10 @@ const chengLieState = defineSkillState<ChengLieState>(3208)
 const chengLieDiscardQueue = defineSkillState<number[]>(CHENG_LIE_DISCARD_QUEUE)
 
 /** 骋烈暗标记不绑定身份；按约定在标记弃置时逐张近似回收展示牌。 */
-export function decorateChengLieMove(event: MoveEventDraft, room: Room): MoveEventDraft {
+export function decorateChengLieMove(
+  event: MoveEventDraft,
+  room: SkillRoomContext
+): MoveEventDraft {
   const move = event.protocol
   if (event.type === 'noop' || move.SpellID !== 3208) return event
 
@@ -79,7 +82,7 @@ export function decorateChengLieMove(event: MoveEventDraft, room: Room): MoveEve
         room.removeCardsFromConstraintGroups([card])
         card.moveToPublicZone('outside')
       } else {
-        room.constraints.suspendKnownCard(card, 'chengLie:hiddenExchange')
+        room.identity.suspendKnownCard(card, 'chengLie:hiddenExchange')
       }
     })
     return event
@@ -104,7 +107,7 @@ export function decorateChengLieMove(event: MoveEventDraft, room: Room): MoveEve
 }
 
 // 马承【骋烈】：记录亮出集合，并在标记牌最终明置进弃牌堆时做前后集合差分。
-export function decorateChengLie(event: MoveEventDraft, room: Room): MoveEventDraft {
+export function decorateChengLie(event: MoveEventDraft, room: SkillRoomContext): MoveEventDraft {
   const move = event.protocol
   const cardIDs = event.cardIDs
   const ids = getPositiveIDs(cardIDs)
@@ -164,7 +167,7 @@ export function decorateChengLie(event: MoveEventDraft, room: Room): MoveEventDr
 
 function observeChengLieFinalDiscard(
   event: MoveEventDraft,
-  room: Room,
+  room: SkillRoomContext,
   ids: number[],
   meta: Record<string, unknown> = {}
 ): void {
@@ -185,7 +188,10 @@ function observeChengLieFinalDiscard(
   }
 }
 
-export function observePendingChengLieFinalDiscard(event: MoveEventDraft, room: Room): void {
+export function observePendingChengLieFinalDiscard(
+  event: MoveEventDraft,
+  room: SkillRoomContext
+): void {
   const state = getPendingChengLieState(room)
   if (!state) return
 
@@ -201,7 +207,11 @@ export function observePendingChengLieFinalDiscard(event: MoveEventDraft, room: 
   })
 }
 
-function settleChengLieInference(event: MoveEventDraft, room: Room, state: ChengLieState): void {
+function settleChengLieInference(
+  event: MoveEventDraft,
+  room: SkillRoomContext,
+  state: ChengLieState
+): void {
   const revealedSet = new Set(state.revealedIDs)
   const discardSet = new Set(state.finalDiscardIDs)
   const takenToHandIDs = state.revealedIDs.filter((id) => !discardSet.has(id))
@@ -283,14 +293,14 @@ function getChengLieDiscardHint(move: NormalizedMoveCardFields): boolean {
   return [move.SpellID, move.FromZoneParam, move.ToZoneParam].some((value) => value === 3208)
 }
 
-function getPendingChengLieState(room: Room): ChengLieState | null {
+function getPendingChengLieState(room: SkillRoomContext): ChengLieState | null {
   const state = chengLieState.read(room)
   return state && state.revealedIDs.length > 0 ? state : null
 }
 
 function recordChengLieReveal(
   event: MoveEventDraft,
-  room: Room,
+  room: SkillRoomContext,
   move: NormalizedMoveCardFields,
   ids: number[]
 ): void {
@@ -322,7 +332,7 @@ function recordChengLieReveal(
   }
 }
 
-function getAmbiguousKnownHandCards(room: Room): Card[] {
+function getAmbiguousKnownHandCards(room: SkillRoomContext): Card[] {
   const appearedCards = room.counter?.cardsByStatus?.[CARD_INSTANCE_STATUS.APPEARED]
   const sourceCards = appearedCards ? Array.from(appearedCards) : room.cards
   return sourceCards.filter(
@@ -334,7 +344,7 @@ function getAmbiguousKnownHandCards(room: Room): Card[] {
   )
 }
 
-function getChengLieState(room: Room): ChengLieState {
+function getChengLieState(room: SkillRoomContext): ChengLieState {
   const state = chengLieState.ensure(room, () => ({
     revealedIDs: [],
     finalDiscardIDs: [],

@@ -10,15 +10,16 @@
  * 不提供它在三张中的具体序号。
  */
 import { trackerLogger } from '@/utils/logger'
-import type { Card } from '@/tracker/model'
+import type { Card } from '../model/Card'
 import type { SlotCountRange } from '../constraint/ConstraintGroup'
 import { POSITION_RANDOM, POSITION_TOP } from '../candidate/cardPositions'
 import { createLocationCandidateKey } from '../candidate/locationCandidate'
 import { createPublicCandidate } from '../candidate/publicCandidate'
 import { isPileSingleCardShow, MOVE_TYPE } from '../protocol/MoveEventNormalizer'
-import type { Room } from '../Room'
+import type { SkillRoomContext } from '../room/contracts'
 import { recordTraversal } from '../traversalStats'
-import type { PlayerLocationCandidate, SeatID } from '../types'
+import type { PlayerLocationCandidate } from '../types/endpoints'
+import type { SeatID } from '../types/primitives'
 import { getCount, hasPositiveID, type MoveEventDraft, patchEvent } from './moveEventUtils'
 import { defineSkillState } from './skillState'
 import { clearExchangeBatches, splitExchangeCards } from './exchangeCards'
@@ -56,7 +57,7 @@ const tianHouState = defineSkillState<TianHouRoomState>(TIAN_HOU_STATE_KEY, (roo
   }
 })
 
-function clearBatch(room: Room, cleanupTemporaryCandidates = false): void {
+function clearBatch(room: SkillRoomContext, cleanupTemporaryCandidates = false): void {
   const state = tianHouState.read(room)
   const batch = state?.batch
   tianHouState.clear(room)
@@ -68,11 +69,11 @@ function clearBatch(room: Room, cleanupTemporaryCandidates = false): void {
   }
 }
 
-function isOtherView(room: Room, actorSeat: SeatID): boolean {
+function isOtherView(room: SkillRoomContext, actorSeat: SeatID): boolean {
   return room.mySeatID === undefined || room.mySeatID !== actorSeat
 }
 
-function getActorHandCards(room: Room, actorSeat: SeatID): Card[] {
+function getActorHandCards(room: SkillRoomContext, actorSeat: SeatID): Card[] {
   const playerCards = room.refreshPlayerSnapshot()
   if (import.meta.env.DEV) {
     recordTraversal('tianHou:playerHand', playerCards.length)
@@ -89,7 +90,7 @@ function getActorHandCards(room: Room, actorSeat: SeatID): Card[] {
 }
 
 function createKnownOutConstraint(
-  room: Room,
+  room: SkillRoomContext,
   batch: TianHouBatch,
   cards: Card[],
   knownOut: SlotCountRange,
@@ -136,7 +137,11 @@ function createKnownOutConstraint(
   return groupID
 }
 
-function decoratePileStage(event: MoveEventDraft, room: Room, actorSeat: SeatID): MoveEventDraft {
+function decoratePileStage(
+  event: MoveEventDraft,
+  room: SkillRoomContext,
+  actorSeat: SeatID
+): MoveEventDraft {
   const count = getCount(event)
   if (!(count > 0) || count > TIAN_HOU_VIEW_COUNT || !isOtherView(room, actorSeat)) return event
 
@@ -167,7 +172,11 @@ function decoratePileStage(event: MoveEventDraft, room: Room, actorSeat: SeatID)
   })
 }
 
-function decorateHandStage(event: MoveEventDraft, room: Room, actorSeat: SeatID): MoveEventDraft {
+function decorateHandStage(
+  event: MoveEventDraft,
+  room: SkillRoomContext,
+  actorSeat: SeatID
+): MoveEventDraft {
   const state = tianHouState.read(room)
   const batch = state?.batch
   const count = getCount(event)
@@ -224,7 +233,7 @@ function decorateHandStage(event: MoveEventDraft, room: Room, actorSeat: SeatID)
 
 function decorateExchangeReorder(
   event: MoveEventDraft,
-  room: Room,
+  room: SkillRoomContext,
   actorSeat: SeatID
 ): MoveEventDraft {
   const batch = tianHouState.read(room)?.batch
@@ -243,7 +252,7 @@ function decorateExchangeReorder(
 
 function decorateReturnToHand(
   event: MoveEventDraft,
-  room: Room,
+  room: SkillRoomContext,
   actorSeat: SeatID
 ): MoveEventDraft {
   const batch = tianHouState.read(room)?.batch
@@ -276,7 +285,7 @@ function decorateReturnToHand(
 
 function decorateReturnToPile(
   event: MoveEventDraft,
-  room: Room,
+  room: SkillRoomContext,
   actorSeat: SeatID
 ): MoveEventDraft {
   const batch = tianHouState.read(room)?.batch
@@ -319,13 +328,13 @@ function decorateReturnToPile(
   })
 }
 
-function isKnownExactPileTopThree(room: Room, cardID: number): boolean {
+function isKnownExactPileTopThree(room: SkillRoomContext, cardID: number): boolean {
   const card = room.cardIndex.get(cardID)
   if (!card || card.isKnown !== true || card.hasLocationCandidates()) return false
   return room.getPublicEndpointCards('pile', TIAN_HOU_VIEW_COUNT, POSITION_TOP).includes(card)
 }
 
-function decorateFinalReveal(event: MoveEventDraft, room: Room): MoveEventDraft {
+function decorateFinalReveal(event: MoveEventDraft, room: SkillRoomContext): MoveEventDraft {
   const cardID = event.cardIDs[0]
   if (!(cardID > 0)) return event
 
@@ -352,7 +361,10 @@ function decorateFinalReveal(event: MoveEventDraft, room: Room): MoveEventDraft 
   })
 }
 
-export default function decorateTianHou(event: MoveEventDraft, room: Room): MoveEventDraft {
+export default function decorateTianHou(
+  event: MoveEventDraft,
+  room: SkillRoomContext
+): MoveEventDraft {
   const move = event.protocol
   if (move.SpellID !== TIAN_HOU_SPELL_ID) return event
   if (isPileSingleCardShow(move)) return decorateFinalReveal(event, room)

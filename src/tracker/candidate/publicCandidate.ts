@@ -1,5 +1,6 @@
 import { POSITION_BOTTOM, POSITION_TOP } from './cardPositions'
-import type { PublicCandidate, PublicPosition, PublicZoneName } from '../types'
+import type { PublicCandidate } from '../types/endpoints'
+import type { PublicPosition, PublicZoneName } from '../types/primitives'
 
 export type PublicCandidatePosition = 'top' | 'bottom' | 'random'
 
