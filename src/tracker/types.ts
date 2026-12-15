@@ -270,6 +270,7 @@ export interface NormalizedMoveEvent extends MoveRoute {
 export interface TrackerView {
   mount(room: Room): void
   scheduleRender(): void
+  updateSeatLabel?(room: Room, seatID: SeatID): void
   unmount(): void
 }
 

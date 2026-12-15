@@ -39,14 +39,12 @@ describe('AmbiguousKnownIndex 增量维护（Step 6）', () => {
     card.bindCandidates([1], 'hand', null, { known: true })
     card.setLocationCandidates(candidates)
     const seats = vi.spyOn(card, 'seats', 'get')
-    const subZoneCandidates = vi.spyOn(card, 'subZoneCandidates', 'get')
     const publicCandidates = vi.spyOn(card, 'publicCandidates', 'get')
 
     expect(isAmbiguousKnownCard(card)).toBe(expected)
     card.isKnown = false
     expect(isAmbiguousKnownCard(card)).toBe(false)
     expect(seats).not.toHaveBeenCalled()
-    expect(subZoneCandidates).not.toHaveBeenCalled()
     expect(publicCandidates).not.toHaveBeenCalled()
   })
 
@@ -59,7 +57,7 @@ describe('AmbiguousKnownIndex 增量维护（Step 6）', () => {
     expect(room.ambiguousKnownIndex.get(1)).not.toBeNull()
 
     const { stats } = collectTraversalStats(() => {
-      card.deleteSeat(2, 'test:resolve-to-seat1')
+      card.setSeats([1], 'test:resolve-to-seat1')
       room.ambiguousKnownIndex.applyDirtyCardEvents(Array.from(room.constraintGroups.values()))
     })
 
@@ -131,13 +129,13 @@ describe('AmbiguousKnownIndex 增量维护（Step 6）', () => {
   it('dirty 游标断档：回退全量 rebuild 并返回 false', () => {
     const { room } = createTestRoom({ cardIDs: [1, 2, 3], seatIDs: [1, 2] })
     rebuildAmbiguousIndex(room)
-    const consumed = room.ambiguousKnownIndex.lastConsumedSeq
     const first = getCard(room, 1)
     const second = getCard(room, 2)
     room.clearCardsFromPublicZones([first, second])
     first.bindCandidates([1, 2], 'hand', null, { known: true })
     second.bindCandidates([1, 2], 'hand', null, { known: true })
-    room.dirtyCardEvents = room.dirtyCardEvents.filter((event) => event.seq > consumed + 1)
+    for (let index = 0; index < 501; index++)
+      room.notifyCardChanged(room.cards[0], { type: 'test-overflow' })
     expect(room.dirtyCardEvents.length).toBeGreaterThan(0)
 
     const { result: applied, stats } = collectTraversalStats(() =>
@@ -256,7 +254,7 @@ describe('AmbiguousKnownIndex 增量维护（Step 6）', () => {
     })
     room.resolveConstraints()
 
-    resolvedCard.deleteSeat(2, 'test:resolved')
+    resolvedCard.setSeats([1], 'test:resolved')
     addedCard.setSeats([1, 2], 'test:added')
     room.removeCardsFromConstraintGroups([resolvedCard])
     room.createConstraintGroup({
@@ -290,7 +288,6 @@ describe('AmbiguousKnownIndex 增量维护（Step 6）', () => {
       sourceEvent: { label: '旧来源' }
     })
     room.resolveConstraints()
-    const consumedSeq = room.ambiguousKnownIndex.lastConsumedSeq
 
     second.setSeats([1, 2], 'test:gap')
     room.createConstraintGroup({
@@ -298,7 +295,8 @@ describe('AmbiguousKnownIndex 增量维护（Step 6）', () => {
       cards: [second],
       sourceEvent: { label: '新来源' }
     })
-    room.dirtyCardEvents = room.dirtyCardEvents.filter((event) => event.seq > consumedSeq + 1)
+    for (let index = 0; index < 501; index++)
+      room.notifyCardChanged(room.cards[0], { type: 'test-overflow' })
     expect(room.dirtyCardEvents.length).toBeGreaterThan(0)
     const { stats } = collectTraversalStats(() => room.resolveConstraints())
 

@@ -1,9 +1,13 @@
 import type { Card } from '@/tracker/model'
-import type { DirtyCardEvent, Room } from '../Room'
+import type { Room } from '../Room'
+import type { DirtyCardCursor } from '../projection/DirtyCardLog'
 import type { SeatID } from '../types'
 
 interface DirtyRenderState {
-  shouldRenderPanels: boolean
+  shouldRenderStatistics: boolean
+  shouldRenderPublicZones: boolean
+  shouldRenderQueryPanel: boolean
+  cursor: RenderCursor
   shouldRenderAllPlayers: boolean
   affectedSeatIDs: Set<SeatID>
   consumedEventCount: number
@@ -11,7 +15,12 @@ interface DirtyRenderState {
   latestSeq: number
 }
 
-const dirtyCardCursors = new WeakMap<Room, { events: DirtyCardEvent[]; seq: number }>()
+interface RenderCursor extends DirtyCardCursor {
+  publicRevision: number
+  queryRevision: number
+}
+
+const dirtyCardCursors = new WeakMap<Room, RenderCursor>()
 const forceFullPlayerRenderRooms = new WeakSet<Room>()
 
 export function markFullPlayerRender(room: Room): void {
@@ -20,24 +29,13 @@ export function markFullPlayerRender(room: Room): void {
 
 export function collectDirtyRenderState(room: Room): DirtyRenderState {
   const cursor = dirtyCardCursors.get(room)
-  const lastSeq = cursor?.seq ?? 0
-  const bufferChanged = cursor !== undefined && cursor.events !== room.dirtyCardEvents
-  const latestSeq = room.dirtyCardSeq
+  const changes = room.dirtyCardLog.consume(cursor ?? { ...room.dirtyCardLog.cursor, seq: 0 })
+  const events = changes.events.filter((event) => !event.statusOnly)
+  const overflowed = changes.overflowed
+  const latestSeq = changes.cursor.seq
   const forcedFullRender = forceFullPlayerRenderRooms.has(room)
-
-  let events: DirtyCardEvent[] = []
-  let overflowed = bufferChanged
-
-  if (!bufferChanged && latestSeq > lastSeq) {
-    const firstEventSeq = room.dirtyCardEvents[0]?.seq
-    const hasLostEvents = room.dirtyCardEvents.length === 0 || firstEventSeq > lastSeq + 1
-
-    if (hasLostEvents) {
-      overflowed = true
-    } else {
-      events = room.dirtyCardEvents.filter((event) => event.seq > lastSeq)
-    }
-  }
+  room.counter?.update()
+  const queryRevision = room.counter?.revision ?? 0
 
   const affectedSeatIDs = new Set<SeatID>()
   events.forEach((event) => {
@@ -45,12 +43,26 @@ export function collectDirtyRenderState(room: Room): DirtyRenderState {
     collectAffectedSeatsFromCard(event.card, affectedSeatIDs)
   })
 
-  const hasCardChanges = bufferChanged || latestSeq > lastSeq
-  const shouldRenderPanels = room.viewDirty || hasCardChanges
+  const hasCardChanges = overflowed || changes.statusCards.size > 0
+  const shouldRenderStatistics = room.viewDirty || hasCardChanges
+  const shouldRenderPublicZones =
+    room.viewDirty || overflowed || room.publicViewRevision !== (cursor?.publicRevision ?? 0)
+  const querySet =
+    room.counter?.currentQuery && changes.cards.size > 0 ? room.counter.querySet : null
+  const queryCardsChanged =
+    querySet !== null && [...changes.cards].some((card) => querySet.has(card.id))
+  const shouldRenderQueryPanel =
+    room.viewDirty ||
+    overflowed ||
+    queryCardsChanged ||
+    (cursor ? queryRevision !== cursor.queryRevision : hasCardChanges)
   const shouldRenderAllPlayers = forcedFullRender || overflowed
 
   return {
-    shouldRenderPanels,
+    shouldRenderStatistics,
+    shouldRenderPublicZones,
+    shouldRenderQueryPanel,
+    cursor: { ...changes.cursor, publicRevision: room.publicViewRevision, queryRevision },
     shouldRenderAllPlayers,
     affectedSeatIDs,
     consumedEventCount: events.length,
@@ -61,16 +73,20 @@ export function collectDirtyRenderState(room: Room): DirtyRenderState {
 
 export function finishDirtyRender(
   room: Room,
-  renderState?: Pick<DirtyRenderState, 'latestSeq'>,
+  renderState?: Pick<DirtyRenderState, 'cursor'>,
   options: { deferPlayerRender?: boolean } = {}
 ): void {
-  dirtyCardCursors.set(room, {
-    events: room.dirtyCardEvents,
-    seq: renderState?.latestSeq ?? room.dirtyCardSeq
-  })
+  dirtyCardCursors.set(
+    room,
+    renderState?.cursor ?? {
+      ...room.dirtyCardLog.cursor,
+      publicRevision: room.publicViewRevision,
+      queryRevision: room.counter?.revision ?? 0
+    }
+  )
   forceFullPlayerRenderRooms.delete(room)
   if (options.deferPlayerRender) markFullPlayerRender(room)
-  room.viewDirty = false
+  room.clearViewDirty()
 }
 
 const keys = [
@@ -101,7 +117,6 @@ function collectAffectedSeatsFromCard(card: Card, affectedSeatIDs: Set<SeatID>):
   addSeat(card.resolvedSeat, affectedSeatIDs)
 
   card.seats.forEach((seatID) => addSeat(seatID, affectedSeatIDs))
-  card.subZoneCandidates.forEach((candidate) => addSeat(candidate.seatID, affectedSeatIDs))
 
   card.locationCandidates.forEach((candidate) => {
     if (candidate.type === 'player') addSeat(candidate.seatID, affectedSeatIDs)

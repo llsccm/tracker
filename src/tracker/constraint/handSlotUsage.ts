@@ -45,10 +45,12 @@ export function computeHandSlotAllocation(
   const allocations = new Map<SeatID, HandSlotAllocation>()
   if (targetSeats.length === 0) return allocations
   const cardsBySeat = collectHandSlotCardsBySeat(
-    playerCards ?? room.refreshPlayerSnapshot(),
+    playerCards === undefined
+      ? room.refreshPlayerSnapshot()
+      : room.playerSnapshot.getCardsForSeats(targetSeats),
     targetSeats
   )
-  const slots = collectConstraintHandSlots(room.constraintGroups.values())
+  const slots = collectConstraintHandSlots(collectRelatedHandGroups(room, new Set(targetSeats)))
   // 暗覆盖和整座位明牌额度共享查询，缓存只在这次只读计算期间有效。
   const candidateCounts = new Map<string, number>()
   const countKnownSlots = (seatID: SeatID, cards: readonly Card[]): number => {
@@ -115,6 +117,37 @@ export function computeHandSlotAllocation(
     })
   }
   return allocations
+}
+
+/** 暗覆盖依赖可跨座位、跨组；仅裁剪与目标完全无关的分量，保留相交实体的传递闭包。 */
+function collectRelatedHandGroups(room: Room, targetSeats: Set<SeatID>): ConstraintGroup[] {
+  const selected = new Set<ConstraintGroup>()
+  const cards = new Set<Card>()
+  const groups = [...room.constraintGroups.values()]
+  for (const group of groups) {
+    const targetsSeat = [...group.expectedSlotsByLocation.keys()].some((key) => {
+      const location = group.getExpectedLocation(key)
+      return (
+        location?.type === 'player' &&
+        location.subZone === 'hand' &&
+        targetSeats.has(location.seatID)
+      )
+    })
+    if (!targetsSeat) continue
+    selected.add(group)
+    group.cards.forEach((card) => cards.add(card))
+  }
+  let expanded = true
+  while (expanded) {
+    expanded = false
+    for (const group of groups) {
+      if (selected.has(group) || ![...group.cards].some((card) => cards.has(card))) continue
+      selected.add(group)
+      group.cards.forEach((card) => cards.add(card))
+      expanded = true
+    }
+  }
+  return groups.filter((group) => selected.has(group))
 }
 
 /**

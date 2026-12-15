@@ -32,7 +32,7 @@ export function getUnknownPlayerSourceCards(
   const candidateCards: Card[] = []
   const excluded = new Set(excludedCards)
 
-  for (const card of room.cards) {
+  for (const card of room.refreshPlayerSnapshot()) {
     if (excluded.has(card)) continue
 
     if (card.isKnown === true || card.suspended === true) continue

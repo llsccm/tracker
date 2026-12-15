@@ -341,7 +341,9 @@ describe('收敛尾部按受影响座位同步玩家投影', () => {
       cardCount: 1
     })
 
-    expect(room.dirtyCardSeq).toBe(seq)
+    expect(
+      room.dirtyCardEvents.filter((event) => event.seq > seq).every((event) => event.statusOnly)
+    ).toBe(true)
     expect(room.locationIndex.publicByZone.get('discard')).toEqual([pileTop])
     Array.from(room.players.values()).forEach((player, index) => {
       expect(player.knownHandCards).toBe(hands[index])
@@ -403,12 +405,11 @@ describe('收敛尾部按受影响座位同步玩家投影', () => {
     const card = getCard(room, 1)
     const next = getCard(room, 2)
     room.resolveConstraints()
-    const consumed = room.locationIndex.lastConsumedSeq
+    const consumed = room.dirtyCardSeq
     room.getZone('discard').add(card)
     next.bindCandidates([1], 'hand', null, { known: true })
-    room.dirtyCardEvents = room.dirtyCardEvents.filter(
-      (event) => event.seq > consumed && event.card === next
-    )
+    for (let index = 0; index < 501; index++)
+      room.notifyCardChanged(room.cards[0], { type: 'test-overflow' })
     expect(room.dirtyCardEvents[0].seq).toBeGreaterThan(consumed + 1)
 
     room.resolveConstraints()

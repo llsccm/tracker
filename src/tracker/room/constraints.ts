@@ -1,9 +1,6 @@
 import type { Card, Player } from '@/tracker/model'
 import { trackerLogger } from '@/utils/logger'
-import {
-  createLocationCandidateKey,
-  parseLocationCandidateKey
-} from '../candidate/locationCandidate'
+import { createLocationCandidateKey } from '../candidate/locationCandidate'
 import {
   ConstraintGroup,
   type ConstraintGroupOptions,
@@ -67,9 +64,22 @@ function areSourceEventsEqual(
  */
 export class RoomConstraints {
   declare room: Room
+  private touchedSeats: Set<SeatID> | null = null
 
   constructor(room: Room) {
     this.room = room
+  }
+
+  recordTouchedSeats(card: Card, event: Record<string, unknown>): void {
+    const touchedSeats = this.touchedSeats
+    if (!touchedSeats) return
+    card.seats.forEach((seatID) => touchedSeats.add(seatID))
+    if (Array.isArray(event.previousSeats)) {
+      event.previousSeats.forEach((seatID: SeatID) => touchedSeats.add(seatID))
+    }
+    for (const key of ['previousOwner', 'nextOwner', 'previousResolvedSeat', 'nextResolvedSeat']) {
+      if (typeof event[key] === 'number') touchedSeats.add(event[key])
+    }
   }
 
   /** 执行不动点收敛，并按原顺序同步索引、玩家视图组与计数器；诊断由 Room 在 DEV 时传入。 */
@@ -88,13 +98,16 @@ export class RoomConstraints {
     // 受影响座位筛选：只累计上次分配之后的触碰座位；分配消费后清空。
     const pendingAllocationTouchedSeats = new Set<SeatID>()
     // 收敛轮数：喂给非终止回归看门狗（正常 ≤2 轮）。
+    const observedSeatIDs = Array.from(room.players.values())
+      .filter((player) => player.hasObservedHandCount)
+      .map((player) => player.seatID)
     let rounds = 0
 
     try {
       while (changed && limit-- > 0) {
         changed = false
         overbroadKnownCards = []
-        room.resolveTouchedSeats = pendingAllocationTouchedSeats
+        this.touchedSeats = pendingAllocationTouchedSeats
         rounds += 1
 
         // === 约束一：候选席位变化后同步确定拥有者 ===
@@ -117,9 +130,6 @@ export class RoomConstraints {
         // === 约束三：暗牌额度降为 0 时的排他排除 ===
         // 首轮只批量计算有观测手牌数的座位；后续轮次按触碰座位及共享组依赖重算，
         // 跳过依赖闭包以外的座位，复用它们的手牌分配缓存。
-        const observedSeatIDs = Array.from(room.players.entries())
-          .filter(([, player]) => player.hasObservedHandCount)
-          .map(([seatID]) => seatID)
         if (playerSnapshotSeq !== room.dirtyCardSeq) {
           playerCards = room.refreshPlayerSnapshot()
           playerSnapshotSeq = room.dirtyCardSeq
@@ -128,6 +138,7 @@ export class RoomConstraints {
           observedSeatIDs,
           rounds === 1 ? null : pendingAllocationTouchedSeats
         )
+        const affectedSeats = new Set(affectedSeatIDs)
         computeHandSlotAllocation(room, affectedSeatIDs, playerCards).forEach(
           (allocation, seatID) => {
             handAllocations.set(seatID, allocation)
@@ -139,7 +150,7 @@ export class RoomConstraints {
 
         for (const [seatID, player] of room.players.entries()) {
           // 共享组可能让暗实体匹配影响间接关联座位，只跳过依赖闭包以外的玩家。
-          if (!affectedSeatIDs.includes(seatID)) {
+          if (!affectedSeats.has(seatID)) {
             continue
           }
 
@@ -190,7 +201,7 @@ export class RoomConstraints {
         }
       }
     } finally {
-      room.resolveTouchedSeats = null
+      this.touchedSeats = null
     }
 
     room.lastResolveRounds = rounds
@@ -237,6 +248,7 @@ export class RoomConstraints {
 
     // 触发计数器与视图订阅更新
     room.counter.update()
+    room.mainHand.refresh()
 
     if (import.meta.env.DEV) assertConservation(room, 'resolveConstraints')
   }
@@ -252,7 +264,7 @@ export class RoomConstraints {
       Array.from(this.room.constraintGroups.values(), (group) => {
         const seats = new Set(Array.from(group.cards).flatMap((card) => Array.from(card.seats)))
         group.expectedSlotsByLocation.forEach((_, key) => {
-          const location = parseLocationCandidateKey(key)
+          const location = group.getExpectedLocation(key)
           if (location?.type === 'player' && location.subZone === 'hand') seats.add(location.seatID)
         })
         return seats

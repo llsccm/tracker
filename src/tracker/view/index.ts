@@ -3,12 +3,12 @@ import { reapplyHiddenTrackerVisibility } from '@/ui/trackerVisibility'
 import { buildCardTypeButtons, renderStatistics } from './StatisticsView'
 import { renderQueryPanel } from './QueryPanelView'
 import {
-  clearRenderedMainHandCardIDs,
   clearSeatOverlayCards,
   initPlayerHandContainers,
   renderPlayerHand,
   renderPublicZones,
-  syncPlayerHandContainers
+  syncPlayerHandContainers,
+  updatePlayerSeatLabel
 } from './PlayerHandView'
 import {
   collectDirtyRenderState,
@@ -68,7 +68,10 @@ function doUnmount(): void {
   if (doc) {
     clearRenderedContent(doc)
   }
-  clearRenderedMainHandCardIDs()
+  if (seatOverlayLayoutBound) {
+    window.removeEventListener('dxc-seat-overlay-layout', handleSeatOverlayLayout)
+    seatOverlayLayoutBound = false
+  }
   doc = null
   currentRoom = null
   rafScheduled = false
@@ -96,17 +99,17 @@ function flushRender(): void {
 
   // 没有新的脏牌、面板状态或强制全量请求时，跳过本帧全部 DOM 操作。
   if (
-    !renderState.shouldRenderPanels &&
+    !renderState.shouldRenderStatistics &&
+    !renderState.shouldRenderPublicZones &&
+    !renderState.shouldRenderQueryPanel &&
     !renderState.shouldRenderAllPlayers &&
     renderState.affectedSeatIDs.size === 0
   ) {
     return
   }
 
-  if (renderState.shouldRenderPanels) {
-    renderStatistics(currentRoom, doc)
-    renderPublicZones(currentRoom, doc)
-  }
+  if (renderState.shouldRenderStatistics) renderStatistics(currentRoom, doc)
+  if (renderState.shouldRenderPublicZones) renderPublicZones(currentRoom, doc)
 
   const shouldRenderPlayerHands =
     renderState.shouldRenderAllPlayers || renderState.affectedSeatIDs.size > 0
@@ -116,7 +119,7 @@ function flushRender(): void {
     renderPlayerHand(doc, player)
   }
 
-  if (renderState.shouldRenderPanels) renderQueryPanel(currentRoom, doc)
+  if (renderState.shouldRenderQueryPanel) renderQueryPanel(currentRoom, doc)
   syncTrackerVisibility(doc)
   finishDirtyRender(currentRoom, renderState, {
     deferPlayerRender: shouldRenderPlayerHands && !playerOrderResolved
@@ -171,13 +174,18 @@ function clearRenderedContent(targetDoc: Document): void {
 function bindSeatOverlayLayout(): void {
   if (seatOverlayLayoutBound) return
   seatOverlayLayoutBound = true
-  window.addEventListener('dxc-seat-overlay-layout', () => {
-    if (currentRoom) {
-      currentRoom.markViewDirty('seat-overlay-layout')
-      markFullPlayerRender(currentRoom)
-    }
-    scheduleRender()
-  })
+  window.addEventListener('dxc-seat-overlay-layout', handleSeatOverlayLayout)
+}
+
+function handleSeatOverlayLayout(): void {
+  if (currentRoom) markFullPlayerRender(currentRoom)
+  scheduleRender()
+}
+
+export function updateSeatLabel(room: Room, seatID: number): void {
+  if (!doc || currentRoom !== room) return
+  const player = room.players.get(seatID)
+  if (player) updatePlayerSeatLabel(doc, player, room.game.orderLabels)
 }
 
 function getPlayersForRender(

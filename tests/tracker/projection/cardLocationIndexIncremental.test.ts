@@ -54,7 +54,7 @@ describe('CardLocationIndex 增量维护', () => {
     expect(room.locationIndex.candidateHandBySeat.get(1)).toEqual([card])
     expect(room.locationIndex.candidateHandBySeat.get(2)).toEqual([card])
 
-    card.deleteSeat(2, 'test:resolve-to-seat1')
+    card.setSeats([1], 'test:resolve-to-seat1')
     room.locationIndex.applyDirtyCardEvents(room)
 
     expect(room.locationIndex.candidateHandBySeat.get(1)).toEqual([])
@@ -105,7 +105,6 @@ describe('CardLocationIndex 增量维护', () => {
   it('dirtyCardEvents 游标断档时回退全量 rebuild', () => {
     const { room } = createTestRoom({ cardIDs: [1, 2, 3], seatIDs: [1, 2] })
     room.locationIndex.rebuild(room)
-    const consumed = room.locationIndex.lastConsumedSeq
 
     const a = getCard(room, 1)
     const b = getCard(room, 2)
@@ -115,7 +114,8 @@ describe('CardLocationIndex 增量维护', () => {
 
     // 模拟事件缓冲被 DIRTY_CARD_EVENT_LIMIT 从前部 splice：丢掉“下一条应消费”的事件，
     // 使缓冲最早序号 > lastConsumedSeq + 1，制造断档。
-    room.dirtyCardEvents = room.dirtyCardEvents.filter((event) => event.seq > consumed + 1)
+    for (let index = 0; index < 501; index++)
+      room.notifyCardChanged(room.cards[0], { type: 'test-overflow' })
     expect(room.dirtyCardEvents.length).toBeGreaterThan(0)
 
     const { result: applied, stats } = collectTraversalStats(() =>

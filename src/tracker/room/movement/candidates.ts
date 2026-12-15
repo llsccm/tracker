@@ -492,7 +492,8 @@ export class RoomMovementCandidates {
     if (toZone !== 'pile' || !(count > 0)) return
 
     const candidate = createPublicCandidate(toZone, position, count)
-    this.room.trackedCards
+    this.room.ambiguousKnownIndex
+      .getPublicCandidateCards()
       .filter((card) =>
         card.publicCandidates?.some((item) => item.zone === 'pile' && item.position === 'top')
       )
@@ -530,13 +531,15 @@ export class RoomMovementCandidates {
       return []
     }
 
-    const affectedCards = this.room.trackedCards.filter(
-      (card) =>
-        !this.room.pileOrder.tracks(card.id) &&
-        card.publicCandidates?.some(
-          (candidate) => candidate.zone === fromZone && candidate.position === position
-        )
-    )
+    const affectedCards = this.room.ambiguousKnownIndex
+      .getPublicCandidateCards()
+      .filter(
+        (card) =>
+          !this.room.pileOrder.tracks(card.id) &&
+          card.publicCandidates?.some(
+            (candidate) => candidate.zone === fromZone && candidate.position === position
+          )
+      )
 
     if (affectedCards.length === 0) return []
 
@@ -629,17 +632,12 @@ export class RoomMovementCandidates {
       let groupChanged = false
 
       affectedSeats.forEach((seatID) => {
-        const handLocationKey = createLocationCandidateKey({
-          type: 'player',
-          seatID,
-          subZone: 'hand',
-          spellID: null
+        const locationKeys = Array.from(group.expectedSlotsByLocation.keys()).filter((key) => {
+          const location = group.getExpectedLocation(key)
+          return (
+            location?.type === 'player' && location.seatID === seatID && location.subZone === 'hand'
+          )
         })
-        const handLocationKeyParts = handLocationKey.split(':')
-        const locationPrefix = `${handLocationKeyParts.slice(0, -1).join(':')}:`
-        const locationKeys = Array.from(group.expectedSlotsByLocation.keys()).filter((key) =>
-          key.startsWith(locationPrefix)
-        )
 
         locationKeys.forEach((key) => {
           if (group.expectedSlotsByLocation.delete(key)) groupChanged = true

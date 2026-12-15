@@ -100,7 +100,10 @@ describe('公共范围身份的物理容量', () => {
     const physicalCards = [...room.cards]
     const pileBefore = [...room.getPublicZone('pile').cards]
     const [identity] = room.revealPublicCandidates([1], topThree)
+    const tracked = room.trackedCards
+    expect(room.trackedCards).toBe(tracked)
     expect(room.revealPublicCandidates([1], topThree)).toEqual([identity])
+    expect(room.trackedCards).toBe(tracked)
     expect(room.cards).toEqual(physicalCards)
     expect(room.getPublicZone('pile').cards).toEqual(pileBefore)
     expect(room.detachedKnownCards).toEqual(new Set([identity]))
@@ -122,6 +125,7 @@ describe('公共范围身份的物理容量', () => {
     expect(target.isKnown).toBe(true)
     expect(room.cards).toHaveLength(4)
     expect(room.detachedKnownCards.size).toBe(0)
+    expect(room.trackedCards).toBe(room.cards)
     expect(room.ambiguousKnownIndex.get(1)).toBeNull()
     expect(room.counter.cardsByStatus.flatMap((cards) => Array.from(cards))).not.toContain(identity)
     expect(assertPileIdentityLedgerConsistency(room, 'detached-materialized')).toEqual([])
