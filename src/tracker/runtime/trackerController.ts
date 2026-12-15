@@ -126,7 +126,7 @@ export class TrackerController {
     this.controllerLogger = {
       ...noopLogger,
       ...logger,
-      error: logger.error?.bind(logger) ?? trackerLogger.error.bind(trackerLogger),
+      error: logger.error?.bind(logger) ?? ((...args) => trackerLogger.error(...args)),
       // 对象展开会求值并固化 getter；保留原日志对象的实时开关。
       get enabled() {
         return logger.enabled ?? true

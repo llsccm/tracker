@@ -915,21 +915,38 @@ describe('PileIdentityLedger', () => {
       return true
     })
     ledger.initialize([1, 2])
-    ledger.reconcilePileCount(1)
+    ledger.applyReveal({
+      cardIDs: [1],
+      location: 'pile',
+      pileCountAfter: 2,
+      discardCountAfter: 0
+    })
     const before = getPileIdentitySnapshot(ledger)
+    expect(before.knownPileIdentityIDs).toEqual([1])
+    const move: PileIdentityLedgerMove = {
+      eventType: 'drawKnown',
+      fromZone: 1,
+      toZone: 5,
+      cardIDs: [1],
+      cardCount: 1,
+      pileCountAfter: 1,
+      discardCountAfter: 0
+    }
 
     shouldThrow = true
-    ledger.reconcilePileCount(0)
+    expect(ledger.applyMove(move)).toEqual({ committed: false })
     expect(getPileIdentitySnapshot(ledger)).toEqual(before)
     expect(warnSpy).toHaveBeenCalledWith(
       '牌堆身份账本异常',
-      expect.objectContaining({ reason: 'reconcile:pileCount', error: expect.any(Error) })
+      expect.objectContaining({ reason: 'move:drawKnown', error: expect.any(Error) })
     )
 
-    ledger.reconcilePileCount(0)
+    expect(ledger.applyMove(move)).toEqual({ committed: true })
     expect(getPileIdentitySnapshot(ledger)).toMatchObject({
       revision: before.revision + 1,
-      accountedPileCount: 0
+      knownPileIdentityIDs: [],
+      locatedIdentityIDs: [1],
+      accountedPileCount: 1
     })
   })
 })
