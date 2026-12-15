@@ -218,6 +218,56 @@ describe('已展示牌堆中的暗取与顺序摸牌', () => {
     expect(assertPileIdentityLedgerConsistency(room)).toEqual([])
   })
 
+  it.each([
+    { position: '牌顶', cardIDs: [1, 2], topConsumed: true },
+    { position: '牌底', cardIDs: [1, 2, 3], topConsumed: false }
+  ])('普通检索取走 $position 暗槽后按实际取牌更新原手牌的牌顶候选', ({ cardIDs, topConsumed }) => {
+    const { room, controller } = createReadyControllerHarness({
+      cardIDs,
+      seatIDs: [1, 3]
+    })
+    controller.syncTrackerMove(protocolMove({ CardCount: 2, CardIDs: [], ToID: 1 }))
+    controller.revealTrackerCardsInZone({ zone: 5, id: 1 }, [1])
+    controller.syncTrackerMove(
+      protocolMove({
+        FromZone: 5,
+        FromID: 1,
+        ToZone: 1,
+        ToID: 255,
+        MoveType: 15,
+        CardCount: 1,
+        CardIDs: []
+      })
+    )
+    const card = room.cardIndex.get(1)!
+    expect(card.publicCandidates).toEqual([
+      expect.objectContaining({ zone: 'pile', position: 'top', count: 1 })
+    ])
+    expect(room.getZone('pile').cards).toHaveLength(cardIDs.length - 1)
+
+    controller.syncTrackerMove(
+      protocolMove({
+        MoveType: 18,
+        FromPosition: POSITION_RANDOM,
+        ToID: 3,
+        CardCount: 1,
+        CardIDs: []
+      })
+    )
+
+    expect(room.getZone('pile').cards).toHaveLength(cardIDs.length - 2)
+    expect(card.publicCandidates).toEqual(
+      topConsumed ? [] : [expect.objectContaining({ zone: 'pile', position: 'top', count: 1 })]
+    )
+    expect(card.seats).toEqual(new Set(topConsumed ? [1, 3] : [1]))
+    expect(room.getPlayerHandCardIDs(1)).toEqual([])
+    expect(room.getPlayerHandCardIDs(3)).toEqual([])
+    expect(room.getPlayer(3)!.candidateHandCards).toEqual(topConsumed ? [card] : [])
+    expect(room.getPlayer(1)!.observedHandCount).toBe(1)
+    expect(room.getPlayer(3)!.observedHandCount).toBe(1)
+    expect(assertPileIdentityLedgerConsistency(room)).toEqual([])
+  })
+
   it('普通底检索跳过三张底部明牌，只扣其上的第一个暗槽，保留原堆顶', () => {
     const { room, controller } = createReadyControllerHarness({ cardIDs: [1, 2, 3, 4, 5, 6] })
     controller.revealTrackerCards(

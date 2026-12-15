@@ -168,7 +168,39 @@ export class RoomMovement {
    * 暗牌进入玩家区时绑定候选席位并创建局部分组；进入公共区时维护 Zone 顺序和公共候选。
    */
   moveUnknownCardsForContext(context: RoomMoveContext): void {
+    const pileTop =
+      context.pileSelection === 'bottomSearch' ? this.room.getZone('pile').cards.at(-1) : undefined
     this.unknownPlacement.move(context)
+    if (
+      !pileTop ||
+      !context.movedUnknownCards.includes(pileTop) ||
+      context.to.type !== 'player' ||
+      context.to.subZone !== 'hand'
+    )
+      return
+
+    // 从底部检索已取到牌顶，原手牌的牌顶分支不能再保留；不据此锁定获得身份。
+    for (const { card } of this.room.ambiguousKnownIndex.items.values()) {
+      if (
+        card.location !== 'player' ||
+        !card.publicCandidates.some(
+          (candidate) => candidate.zone === 'pile' && candidate.position === 'top'
+        )
+      )
+        continue
+      card.setLocationCandidates(
+        [
+          ...card.locationCandidates.filter(
+            (candidate) =>
+              candidate.type !== 'public' ||
+              candidate.zone !== 'pile' ||
+              candidate.position !== 'top'
+          ),
+          { type: 'player', seatID: context.to.seatID, subZone: 'hand', spellID: null }
+        ],
+        'bottomSearch:topConsumed'
+      )
+    }
   }
 
   /** 已知牌落区流水线：批次准备、逐牌来源校正、目标落区与旧公共槽回补。 */
