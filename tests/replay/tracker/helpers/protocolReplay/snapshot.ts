@@ -16,6 +16,7 @@ import type { ConstraintGroup } from '@/tracker/constraint/ConstraintGroup'
 import { type GameState, getSpellStateSnapshot } from '@/tracker/Game'
 import type { Player } from '@/tracker/model/Player'
 import type { Room } from '@/tracker/Room'
+import { getCardLocationDescription } from '@/tracker/helper/cardDescription'
 import { snapshotLocationSlots } from './constraintSlots'
 import { NOOP_REPLAY_METRICS, type ReplayMetricsSink } from './metrics'
 import type {
@@ -105,7 +106,7 @@ function createRoomSnapshot(room: Room): TrackerReplayRoomSnapshot {
     .map((card) => ({
       cardID: card.id,
       entityID: card.entityID,
-      description: card.getLocationDescription(),
+      description: getCardLocationDescription(card, room),
       suspended: card.suspended
     }))
 
