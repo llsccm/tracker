@@ -209,6 +209,10 @@ Room 重建保留已经收到的对局 ID 和模式信息。
 
 入口：[`src/tracker/view/index.ts`](../../src/tracker/view/index.ts)
 
+主视角确定手牌由 `Room.mainHand` 在投影稳定后同步，Controller 负责跨局订阅与视角切换。
+`PeiXiuHandMirror.js` 通过 `runtime/browser` 的 tracker 读取/订阅；视图挂载、卸载和顺位不会决定领域快照。
+视图卸载时移除保存的 `dxc-seat-overlay-layout` 监听器。
+
 - **早期挂载**（玩家已注册、`isDeckReady === false`）：`initPlayerHandContainers`，`syncTrackerVisibility`，不访问 `CardCounter`。
 - **完整挂载**（`initDeck` 之后）：`buildCardTypeButtons`，`markViewDirty` / `markFullPlayerRender`，`scheduleRender()`。
 - **渲染合并**：`scheduleRender` → `requestAnimationFrame` → `flushRender`。

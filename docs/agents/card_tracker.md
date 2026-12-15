@@ -48,9 +48,11 @@
 
 ### `Room` 行为模块
 
-- `PlayerSnapshot` 位于 `src/tracker/projection/playerSnapshot.ts`，独占玩家快照缓存；新实体通过 `Room.registerCardEntity()` 同时登记快照及区域索引顺序。
+- `projection/DirtyCardLog.ts` 为快照、位置索引、模糊索引、计数器和渲染提供独立游标。倒序消费未处理后缀，世代或序号断档时回退重建；候选写入批次合并同一实体事件并保留 `previousSeats`。公共区纯状态事件只进入计数器消费集。
+
+- `PlayerSnapshot` 位于 `src/tracker/projection/playerSnapshot.ts`，独占玩家快照缓存；新实体通过 `Room.registerCardEntity()` 登记 Room 的共享创建顺序；快照提供按座位裁剪的增量读面。
 - `RoomMoveEvents` 位于 `src/tracker/room/moveEvents.ts`，维护按局隔离的技能插件注册表，统一归一化前补牌、装饰、成功提交、明牌通知、非移动协议与牌堆重建钩子；契约见 [`room.md`](room.md)。
-- `RoomIdentity` 位于 `src/tracker/room/identity.ts`，实现物化、匿名化、移动身份批处理、已有身份接管和外部实体创建；Room 保留身份账本事务与稳定入口。
+- `RoomIdentity` 位于 `src/tracker/room/identity.ts`，独占身份分区和账本提交，实现物化、匿名化、移动身份批处理、暂停恢复、已有身份接管和外部实体创建；Room 保留只读视图与稳定入口。
 
 - `RoomMovement` 位于 `src/tracker/room/movement/RoomMovement.ts`，通过组合 `RoomMovementSources`、`RoomMovementCandidates`、`RoomMovementHiddenMarks` 实现移动阶段；共享读取集中在 `room/movement/sourceQueries.ts`，不再使用纵向多层继承。Room 保留阶段顺序与收敛边界，详见 [`room.md`](room.md)。
 - 已知牌三路来源解析与统一确认在 `room/movement/knownSources.ts`，逐牌来源校正、落区和旧公共槽回补在 `room/movement/knownPlacement.ts`；RoomMovement 的两个已知牌入口仅保留阶段编排，不缓存批次状态或重复实现来源置换。
@@ -67,11 +69,10 @@
 模型字段、候选主模型、投影关系和修改护栏统一见
 [`card_player_model.md`](card_player_model.md)。此处只保留记牌器流程最常引用的结论：
 
-- `Card.locationCandidates` 是完整位置候选唯一主模型；`seats`、`subZoneCandidates` 与
-  `publicCandidates` 都是兼容投影，`seats.size === 1` 只表示 owner 确定，不等于子区域确定。
+- `Card.locationCandidates` 是完整位置候选唯一主模型；`seats` 与 `publicCandidates` 都是兼容投影，`seats.size === 1` 只表示 owner 确定，不等于子区域确定。
 - 匿名暗牌使用稳定负 `id/entityID`；`isKnown` 与真实身份是两件事，正 ID 不自动代表已公开。
 - `Player.knownHandCards`、`candidateHandCards`、`equipCards`、`judgeCards` 与 `markCards`
-  由 `Room.syncViewGroups()` 同步，不直接由外部写入。
+  由 `syncPlayerViewGroups()` 同步，不直接由外部写入。
 - `Zone` 只承载公共逻辑区的有序 `Card[]`；玩家手牌、装备、判定或标记区所有权由
   `Card.location === 'player'` 与 `Player` 选择器表达。
 
@@ -88,13 +89,13 @@
 
 ### 其它核心对象
 
-- `AmbiguousKnownIndex`：替代旧 `Zone.obj.unknown` 的部分展示语义，跟踪跨座位候选、完整位置候选、装备容器候选与公共候选的明牌；用于 `Card.getLocationDescription()` 的优先反查。通过事件流游标进行单牌增量更新；约束组结构变化（`Room.constraintGroupsDirty === true`）时，先消费卡牌脏事件，再由 `refreshGroupDescriptions()` 只刷新存量模糊明牌的分组和来源描述。事件游标断档时回退全量 `rebuild()`。容器候选展示时按当前装备承载座位展开。
-- `CardLocationIndex`：提供确定手牌、候选手牌、装备、判定、标记与公共区分组；`RoomConstraints.syncViewGroups()` 和公共区视图读取该索引，避免渲染阶段现场高频分类。已改为增量维护：消费 `dirtyCardEvents` 事件流游标进行投影增量更新，公共区变化通过 `Room.dirtyPublicZones` 变更集局部重算。在游标断档时自动回退全量 `rebuild()`。装备容器候选会先投影成当前承载座位的标记区，再进入玩家视图。
-- `CardCounter`：基于 `Room.cards` 生成 `CardInstance` 查询副本，建立名称、花色、点数、类型倒排索引，并根据 `Card.location` 同步牌堆、玩家、弃牌、销毁四类状态。状态桶已从全量 `update()` 改为增量同步：`Room.markCounterDirty()` / `CardCounter.markDirty()` 收集状态变化牌，getter 在无新变化时复用干净缓存；`createExternalCards()` 会显式注册新牌并推进连续已注册的尾部游标，避免后续更新再次扫描同一批实体。
+- `AmbiguousKnownIndex`：替代旧 `Zone.obj.unknown` 的部分展示语义，跟踪跨座位候选、完整位置候选、装备容器候选与公共候选的明牌；用于 `helper/cardDescription.ts` 的位置描述反查，同时提供公共候选读面。通过事件流游标进行单牌增量更新；约束组结构变化（`Room.constraintGroupsDirty === true`）时，先消费卡牌脏事件，再由 `refreshGroupDescriptions()` 只刷新存量模糊明牌的分组和来源描述。事件游标断档时回退全量 `rebuild()`。容器候选展示时按当前装备承载座位展开。
+- `CardLocationIndex`：提供确定手牌、候选手牌、装备、判定、标记与公共区分组；`syncPlayerViewGroups()` 和公共区视图读取该索引，避免渲染阶段现场高频分类。已改为增量维护：消费 `dirtyCardEvents` 事件流游标进行投影增量更新，公共区变化通过 `Room.dirtyPublicZones` 变更集局部重算。在游标断档时自动回退全量 `rebuild()`。装备容器候选会先投影成当前承载座位的标记区，再进入玩家视图。
+- `CardCounter`：维护身份静态索引与四类状态桶，使用同一 `DirtyCardLog` 游标，匿名化事件携带旧身份，溢出时按当前身份分区恢复。状态未变化时保留桶成员与查询版本，干净 getter 直接复用缓存；外部实体仍可显式注册。
 - `MoveEventNormalizer`：将原始 `PubGsCMoveCard` 字段归一为标准事件包，依赖 `protocol/protocolZones.ts` 处理 `FromZone`、`ToZone`、玩家子区与 `CardIDs` 等字段；`MoveType=18` 按来源标记“从牌堆获取牌”或“从弃牌堆获取牌”。
 - `Game.ts`：`GameState` 承载纯对局状态与生命周期，`Game` 是浏览器运行时单例实例。
 - `src/tracker/runtime/bridge.ts` + `browser.ts`：装配并导出 `tracker` 单例（`TrackerController`）；浏览器代码通常从 `runtime/browser` 导入。单局构建、移动同步（`syncTrackerMove`）、明牌输入（`revealTrackerCards`，含界强识 `fullHand`）与视图调度的实现位于 `runtime/trackerController.ts`；随机手牌转移等候选构建位于 `room/movement/candidates.ts`。
-- `src/tracker/view/`：直接操作主文档节点渲染统计、公共区、玩家手牌、查询面板和按钮；`dirtyRenderState.ts` 按脏集合局部重绘，`trackerVisibility` 控制显隐。
+- `src/tracker/view/`：统计、公共区和查询面板分别决定刷新，`renderItems.ts` 先比较数据签名再创建变化节点，用 fragment 批量插入。`MainHandProjection` 在领域稳定尾部发布主视角确定手牌，裴秀经 Controller 订阅，不依赖视图缓存；`trackerVisibility` 控制显隐。
 
 ---
 
@@ -196,7 +197,7 @@
 - 玩家来源已知牌统一通过 `swapKnownCardWithPlayerSourcePlaceholder()` 置换；补造来源占位后也复用此入口，位置与时间戳通过 Card 绑定/候选 API 提交。
 - 部分基于差量同步的逻辑仍缺少覆盖率，重构时容易引发微小不一致。
 - `locationCandidates(type: public)` 负责牌堆顶/底候选传播，和 `ConstraintGroup`、`AmbiguousKnownIndex` 的边界要保持清楚，避免把公共候选误收敛成确定 owner。
-- `subZoneCandidates` 与 `seats` 都是 `locationCandidates` 的只读投影，边界要保持清楚：`seats` 只代表座位级投影，不能直接代表具体子区域。
+- `seats` 是 `locationCandidates` 的缓存只读投影，边界要保持清楚：`seats` 只代表座位级投影，不能直接代表具体子区域。
 - 装备容器候选不应写入 `seats` 或 `owner`；新增同类容器时，需要同步补充 `src/tracker/candidate/equipmentMarkContainer.ts` 的注册表、`resolveEquipmentContainerLocationCandidates()`、`CardLocationIndex` 投影和回归测试。
 - 完整位置数量约束、`previousSeats` / `changed` 事件契约、触碰座位缓存与收敛循环扫描护栏统一见 [`card_tracker_convergence.md`](card_tracker_convergence.md)；违反其中任一边界都可能造成过度收敛、欠收敛、非终止或遍历量回归。
 - `CardLocationIndex` 默认按脏牌事件和脏公共区增量维护，事件游标断档时回退全量重建；新增卡牌区域、玩家子区或变更事件时必须同步更新索引投影、脏事件捕获与视图组同步逻辑。
