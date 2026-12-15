@@ -180,6 +180,11 @@
 - `CardLocationIndex`、`Room.notifyCardChanged()` 与 `view/dirtyRenderState.ts` 已接入：面板与玩家手牌可按脏集合局部重绘；仍可继续收紧边界场景与高频刷新策略。
 - `finishDirtyRender()` 在延后玩家刷新时仍消费面板脏状态与卡牌事件游标，保留全玩家刷新请求，
   等顺位就绪后补绘玩家手牌。
+- `dirtyRenderState.ts` 分别计算统计、公共区和查询面板的刷新条件。`viewDirty` 刷新三个面板，
+  公共投影版本变化同时刷新公共区和查询标题；公共区实体移出也必须推进该版本。
+  暂停身份恢复时删除 `suspendedKnownCards` 成员并标记视图脏，避免旧候选节点残留。
+- 模糊索引按卡牌实体记录旧身份；删除旧 ID 条目前须确认条目仍属于该实体，
+  避免同一事件窗口内身份接管后旧实体事件删除新实体条目。
 - cohort 分组 UI 已裁决不接入；若未来重新评估，应以独立产品需求启动，不要恢复迁移期
   observer 或双写状态。
 - `tests/contracts/pile-identity/pileGenerationPoolModel.ts` 中的历史基线、世代、批次与真实牌序 oracle

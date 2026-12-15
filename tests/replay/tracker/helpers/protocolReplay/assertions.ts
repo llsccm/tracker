@@ -1,5 +1,6 @@
 import { createLocationCandidateKey } from '@/tracker/candidate/locationCandidate'
 import type { Room } from '@/tracker/Room'
+import { getCardLocationDescription } from '@/tracker/helper/cardDescription'
 
 export interface ReplayAssertionContext {
   seq: number
@@ -155,7 +156,7 @@ export function expectCardSeatsAt(
       if (!card) return `卡牌 ${cardID} 不在 cardIndex 中`
       const actual = sortNumbers(Array.from(card.seats))
       if (sameNumbers(actual, expected)) return null
-      return `期望 seats=[${expected.join(', ')}]，实际 [${actual.join(', ')}]（${card.getLocationDescription()}）`
+      return `期望 seats=[${expected.join(', ')}]，实际 [${actual.join(', ')}]（${getCardLocationDescription(card, room)}）`
     }
   }
 }
