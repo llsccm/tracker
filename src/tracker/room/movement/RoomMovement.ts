@@ -168,23 +168,26 @@ export class RoomMovement {
    * 暗牌进入玩家区时绑定候选席位并创建局部分组；进入公共区时维护 Zone 顺序和公共候选。
    */
   moveUnknownCardsForContext(context: RoomMoveContext): void {
-    const pileTop =
-      context.pileSelection === 'bottomSearch' ? this.room.getZone('pile').cards.at(-1) : undefined
+    const pile =
+      context.pileSelection && context.from.type === 'public' && context.from.zone === 'pile'
+        ? this.room.getZone('pile')
+        : undefined
+    const pileTop = context.pileSelection === 'bottomSearch' ? pile?.cards.at(-1) : undefined
     this.unknownPlacement.move(context)
+    const emptiedPile = pile?.cards.length === 0 && context.movedUnknownCards.length > 0
     if (
-      !pileTop ||
-      !context.movedUnknownCards.includes(pileTop) ||
+      (!emptiedPile && (!pileTop || !context.movedUnknownCards.includes(pileTop))) ||
       context.to.type !== 'player' ||
       context.to.subZone !== 'hand'
     )
       return
 
-    // 从底部检索已取到牌顶，原手牌的牌顶分支不能再保留；不据此锁定获得身份。
+    // 整堆已取尽，或底检索已取到牌顶时，移除失效公共分支；不据此锁定获得身份。
     for (const { card } of this.room.ambiguousKnownIndex.items.values()) {
       if (
         card.location !== 'player' ||
         !card.publicCandidates.some(
-          (candidate) => candidate.zone === 'pile' && candidate.position === 'top'
+          (candidate) => candidate.zone === 'pile' && (emptiedPile || candidate.position === 'top')
         )
       )
         continue
@@ -194,11 +197,11 @@ export class RoomMovement {
             (candidate) =>
               candidate.type !== 'public' ||
               candidate.zone !== 'pile' ||
-              candidate.position !== 'top'
+              (!emptiedPile && candidate.position !== 'top')
           ),
           { type: 'player', seatID: context.to.seatID, subZone: 'hand', spellID: null }
         ],
-        'bottomSearch:topConsumed'
+        'pileSelection:publicConsumed'
       )
     }
   }

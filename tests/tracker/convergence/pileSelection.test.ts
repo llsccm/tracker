@@ -219,9 +219,35 @@ describe('已展示牌堆中的暗取与顺序摸牌', () => {
   })
 
   it.each([
-    { position: '牌顶', cardIDs: [1, 2], topConsumed: true },
-    { position: '牌底', cardIDs: [1, 2, 3], topConsumed: false }
-  ])('普通检索取走 $position 暗槽后按实际取牌更新原手牌的牌顶候选', ({ cardIDs, topConsumed }) => {
+    {
+      gain: '普通检索取走牌顶暗槽',
+      cardIDs: [1, 2],
+      topConsumed: true,
+      spellID: 0,
+      fromPosition: POSITION_RANDOM
+    },
+    {
+      gain: '普通检索取走牌底暗槽',
+      cardIDs: [1, 2, 3],
+      topConsumed: false,
+      spellID: 0,
+      fromPosition: POSITION_RANDOM
+    },
+    {
+      gain: '济宇取尽牌堆',
+      cardIDs: [1, 2],
+      topConsumed: true,
+      spellID: 7178,
+      fromPosition: POSITION_TOP
+    },
+    {
+      gain: '济宇仅取得部分牌堆',
+      cardIDs: [1, 2, 3],
+      topConsumed: false,
+      spellID: 7178,
+      fromPosition: POSITION_TOP
+    }
+  ])('$gain 后更新公共候选', ({ cardIDs, topConsumed, spellID, fromPosition }) => {
     const { room, controller } = createReadyControllerHarness({
       cardIDs,
       seatIDs: [1, 3]
@@ -244,11 +270,16 @@ describe('已展示牌堆中的暗取与顺序摸牌', () => {
       expect.objectContaining({ zone: 'pile', position: 'top', count: 1 })
     ])
     expect(room.getZone('pile').cards).toHaveLength(cardIDs.length - 1)
+    if (spellID === 7178 && topConsumed) {
+      card.addPublicCandidate({ zone: 'pile', position: 'bottom', count: 1, label: null })
+      room.resolveConstraints()
+    }
 
     controller.syncTrackerMove(
       protocolMove({
         MoveType: 18,
-        FromPosition: POSITION_RANDOM,
+        SpellID: spellID,
+        FromPosition: fromPosition,
         ToID: 3,
         CardCount: 1,
         CardIDs: []
