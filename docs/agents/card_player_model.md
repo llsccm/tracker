@@ -53,7 +53,6 @@
 | `owner`                           | 由 `syncOwnerFromSeats()` 从座位投影派生，不是独立候选状态                            |
 | `locationCandidates`              | 完整位置候选唯一主模型                                                                |
 | `seats`                           | `locationCandidates` 的座位级只读投影                                                 |
-| `subZoneCandidates`               | 玩家完整位置候选的只读投影                                                            |
 | `publicCandidates`                | 牌堆顶/底等公共不确定位置的只读投影                                                   |
 | `suspended`                       | 候选范围过宽时暂停追踪的展示标记                                                      |
 | `getPossibleLocations()`          | 只读展开未决候选或确定位置；暂停追踪时为空，不反向写入投影                            |
@@ -62,8 +61,10 @@
 
 - 外部写入候选推荐只使用 `setLocationCandidates()`、`setSeats()` 和
   `resolveLocationCandidate()`；`bindCandidates()` 仅供内部委托使用，不应列为通用外部写入口。
-- `locationCandidates`、`seats`、`subZoneCandidates`、`publicCandidates` 均不允许
+- `locationCandidates`、`seats`、`publicCandidates` 均不允许
   在外部直接修改。
+- `seats` 返回缓存的 `ReadonlySet<SeatID>`；候选写入使缓存失效，owner 或 location 变化会重新投影。
+  UI 位置文案由 `helper/cardDescription.ts` 的 `getCardLocationDescription(card, context)` 生成。
 - `storeLocationCandidates()` 同步维护候选 Key 集合，成员查询与集合相等性比较不重新格式化
   旧候选；冻结候选的 Key 通过弱引用缓存，可变输入不缓存。`getPossibleLocations()` 对确定位置
   复用冻结快照，并按 location、owner、subZone、spellID、popupSpaceID 字段变化刷新。
@@ -92,7 +93,7 @@
   并发送 `card-suspended` 脏事件。`resume()` 恢复追踪资格并发送 `card-resumed`，
   后续揭示或移动入口写入具体位置。RoomConstraints 同步维护 `suspendedKnownCards` 与约束组。
 
-位置写入统一经私有 `assignLocationState()` 设置位置字段、时间戳与计数器脏状态；候选提交、
+位置写入统一经私有 `assignLocationState()` 设置位置字段、时间戳与统一日志中的计数器状态事件；候选提交、
 owner 同步和变更事件仍由各入口控制顺序。候选协调含玩家候选时将 `location` 设为 `player` 并清理
 公共区实体引用，公共候选仍保留在 `locationCandidates` 中；无玩家候选的容器分支仍仅在不含公共候选时清理引用。
 公共 `Zone.cards` 中的实体须满足 `card.location === zoneID`，公共候选本身不构成保留实体槽的依据。
@@ -114,7 +115,7 @@ owner 同步和变更事件仍由各入口控制顺序。候选协调含玩家�
 | `hasObservedHandCount` / `observedHandCount` | 协议或移动事件给出的手牌总数事实                                                |
 | `handCountDelta`                             | 降级且无可靠总数时的有符号差量；明确总数到达后清零，不能用作绝对手牌额度 |
 | `unknownCardCount`                           | 观测总数扣除确定明牌及候选明牌容量上界后的未知额度，可能已由暗实体覆盖          |
-| `knownHandCards`                             | 确定普通手牌明牌，由 `Room.syncViewGroups()` 同步                               |
+| `knownHandCards`                             | 确定普通手牌明牌，由 `RoomConstraints.syncViewGroups()` 同步                    |
 | `candidateHandCards`                         | 仍属于手牌候选的已知牌，由视图同步写入                                          |
 | `equipCards` / `judgeCards`                  | 装备区与判定区视图数组                                                          |
 | `markCards`                                  | `spellID -> Card[]`，按技能隔离多个标记区                                       |
@@ -176,8 +177,7 @@ flowchart LR
 
 ## 核心不变量
 
-- `locationCandidates` 是完整位置唯一主模型；`seats`、`subZoneCandidates`、
-  `publicCandidates` 都是只读投影。
+- `locationCandidates` 是完整位置唯一主模型；`seats`、`publicCandidates` 都是只读投影。
 - owner 确定不表示子区域确定；`seats.size === 1` 不能替代完整位置约束。
 - 匿名暗牌使用稳定负 `id/entityID`；`isKnown` 与真实身份是两件事，正 ID 不自动代表已公开。
 - 同一张 `Card` 只能有一个当前位置；同一时间只应出现在一个公共 `Zone` 关系中或玩家区投影中。
