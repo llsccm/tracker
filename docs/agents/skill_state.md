@@ -131,7 +131,7 @@ tracker 状态；所需事实应由后续协议重新建立。
 | `tianHouExchange`      | 周群【天候】`3903`                                                   | 两侧命名批次 key、原手牌明牌引用与换出区间                                                       | `src/tracker/skill/TianHou.ts`；结算、展示或异常清理时删除                                                     |
 | `3776`                 | 【兴作】                                                             | 原牌底/手牌命名批次 key、发动者、目标座位与协议张数                                              | `src/tracker/skill/XingZuo.ts`；结算后删除，新批次替换旧记录，统一生命周期兜底清空                             |
 | `7011` | 【权变】 | 本次牌顶展示张数和协议携带的发动座位 | `src/tracker/skill/QuanBian.ts` 在下一次观看时替换，获得、其它移动提交或牌堆初始化时清理 |
-| `7017`                 | 【宴戏】                                                             | 成功批次获得者与原牌顶两张的剩余张数 | `src/tracker/skill/YanXi.ts` 在两张消费完、其它移动打断或牌堆初始化时清理 |
+| `7017`                 | 非国战【宴戏】                                                       | 成功批次获得者与原牌顶两张的剩余张数；国战不建立批次 | `src/tracker/skill/YanXi.ts` 在两张消费完、其它移动打断或牌堆初始化时清理 |
 | `780`                  | 徐氏【问卦】                                                         | 交牌前来源已知 ID 集合及双方座位；用于相邻回堆的候选筛选，不追踪单个实体                         | `src/tracker/skill/WenGua.ts`；仅 `780` 处理器读写，新交牌替换来源、回堆或失配消费，统一生命周期清理           |
 | `361`                  | 【下书】                                                             | 展示 CardID、真实目标座位、发动者选择和座位                                                      | `src/tracker/skill/XiaShu.ts`；配对手牌移动完成后删除                                                          |
 | `3488`                 | 蔡瑁【佐练】                                                         | 各来源座位展示的 CardID 与 exchange 暂存栈顶 CardID                                              | `src/tracker/skill/ZuoLian.ts`；字段随交换阶段删除，统一生命周期兜底清空                                       |
@@ -157,7 +157,7 @@ tracker 状态；所需事实应由后续协议重新建立。
 | `441` / `3492` | 【称象】/【界称象】            | 处理区展示的 CardID，供后续目标通知绘制点数组合 | `src/handler/skills/ChengXiang.ts`、`src/handler/GsCRoleOptTargetNtf.js`；消费后删除                          |
 | `4022`         | 裴秀【尽览】及地图/手牌镜像 UI | 地图协议、路线求解、预设路径和手牌花色镜像状态  | `src/handler/GsCUpdateRoleDataExNtf.js`、`src/ui/PeiXiuHandMirror.js`；进入裴秀选技能阶段或统一生命周期时删除 |
 
-宴戏由 `src/tracker/skill/YanXi.ts` 使用 `tracker` scope 维护，旧 handler 已删除。
+非国战宴戏由 `src/tracker/skill/YanXi.ts` 使用 `tracker` scope 维护，国战跳过技能推断，旧 handler 已删除。
 `src/logic.js` 中注释掉的 `hpColor` 旧逻辑不计入主动运行清单。
 
 ## 新增状态检查清单

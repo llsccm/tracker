@@ -22,6 +22,8 @@ function isYanXiGain({ protocol: move, cardCount }: MoveEventDraft): boolean {
 export const yanXiPlugin: RoomSkillPlugin = {
   id: 'yanXi',
   decorateMove(event, room) {
+    // 国战从全堆随机选牌，成功与否都不参与宴戏的身份或牌序推断。
+    if (room.game.isGuoZhan) return
     const move = event.protocol
     if (move.FromZone !== 1 || !isYanXiGain(event)) return
     const batch = room.readSkillState<YanXiBatch>(YAN_XI_SPELL_ID)
@@ -29,6 +31,7 @@ export const yanXiPlugin: RoomSkillPlugin = {
     return patchEvent(event, { options: { pileSelection: { topCount } } })
   },
   afterMoveCommitted(event, room) {
+    if (room.game.isGuoZhan) return
     const move = event.protocol
     const gain = isYanXiGain(event)
     if (gain && move.FromZone === 5 && move.FromID !== move.ToID) {

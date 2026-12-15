@@ -201,35 +201,38 @@ describe('宴戏成功批次与暗牌失败降级', () => {
     expect(errorSpy).not.toHaveBeenCalled()
   })
 
-  it('国战成功同样从原牌顶两张获得，第二次只能取原批次剩下的一张', () => {
+  it.each([
+    { outcome: '成功', success: true, count: 2 },
+    { outcome: '失败', success: false, count: 1 }
+  ])('国战 $outcome 时，暗牌获得不参与身份或牌序推断', ({ success, count }) => {
     const { controller, room, errorSpy } = setupYanXi([1, 2, 3], true)
-    const pileCount = room.zones.get('pile')!.cards.length
-    controller.syncTrackerMove(successMarker())
-    controller.syncTrackerMove(yanXiMove())
-    expect(
-      room
-        .getPlayer(7)!
-        .candidateHandCards.map((card) => card.id)
-        .sort()
-    ).toEqual([1, 2])
-    controller.syncTrackerMove(yanXiMove())
-    expect(room.zones.get('pile')!.cards.at(-1)?.id).toBe(3)
-    expect(room.getPlayerHandCardIDs(7).sort((a, b) => a - b)).toEqual([1, 2, 19])
-    expect(room.getPlayer(7)!.observedHandCount).toBe(3)
-    expect(room.zones.get('pile')!.cards).toHaveLength(pileCount - 2)
-    expect(hasSkillState(room, 7017)).toBe(false)
-    expect(assertPileIdentityLedgerConsistency(room, 'yanxi:guozhan-success')).toEqual([])
+    const pile = room.zones.get('pile')!
+    const top = pile.cards.slice(-3)
+    const pileCount = pile.cards.length
+    if (success) controller.syncTrackerMove(successMarker())
+    for (let index = 0; index < count; index++) {
+      controller.syncTrackerMove(yanXiMove())
+      expect(pile.cards.slice(-3)).toEqual(top)
+      expect(top.every((card) => card.isKnown)).toBe(true)
+      expect(room.getPlayer(7)!.candidateHandCards).toHaveLength(0)
+      expect(hasSkillState(room, 7017)).toBe(false)
+    }
+    expect(room.getPlayerHandCardIDs(7)).toEqual(success ? [19] : [])
+    expect(room.getPlayer(7)!.observedHandCount).toBe(count + (success ? 1 : 0))
+    expect(pile.cards).toHaveLength(pileCount - count)
+    expect(getPileIdentitySnapshot(room.pileIdentityLedger).knownPileIdentityIDs).toEqual([1, 2, 3])
+    expect(assertPileIdentityLedgerConsistency(room, 'yanxi:guozhan-untracked')).toEqual([])
     expect(errorSpy).not.toHaveBeenCalled()
   })
 
   it('国战成功的明牌协议仍精确获得指定 ID，不影响其他牌顶明牌', () => {
     const { controller, room, errorSpy } = setupYanXi([1, 2, 3], true)
     controller.syncTrackerMove(successMarker())
-    controller.syncTrackerMove(yanXiMove({ CardIDs: [2] }))
-    controller.syncTrackerMove(yanXiMove({ CardIDs: [1] }))
+    controller.syncTrackerMove(yanXiMove({ CardIDs: [8] }))
+    controller.syncTrackerMove(yanXiMove({ CardIDs: [9] }))
 
-    expect(room.getPlayerHandCardIDs(7)).toEqual(expect.arrayContaining([19, 2, 1]))
-    expect(getPileIdentitySnapshot(room.pileIdentityLedger).knownPileIdentityIDs).toEqual([3])
+    expect(room.getPlayerHandCardIDs(7)).toEqual(expect.arrayContaining([19, 8, 9]))
+    expect(getPileIdentitySnapshot(room.pileIdentityLedger).knownPileIdentityIDs).toEqual([1, 2, 3])
     expect(hasSkillState(room, 7017)).toBe(false)
     expect(assertPileIdentityLedgerConsistency(room, 'yanxi:guozhan-known')).toEqual([])
     expect(errorSpy).not.toHaveBeenCalled()
