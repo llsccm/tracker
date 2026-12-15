@@ -1,5 +1,4 @@
 import { getPileIdentitySnapshot } from '@/tracker/PileIdentityLedger'
-import { getMovePosition } from '@/tracker/helper/moveEndpoint'
 import { describe, expect, it } from 'vitest'
 import { normalizeMoveEvent } from '@/tracker/protocol/MoveEventNormalizer'
 import { POSITION_RANDOM, POSITION_TOP } from '@/tracker/candidate/cardPositions'
@@ -49,8 +48,25 @@ function successMarker(toID = 7) {
 }
 
 describe('宴戏成功批次与暗牌失败降级', () => {
+  it('只知道两张牌都在堆顶范围时，成功批次取尽该范围仍可确认归属', () => {
+    const { room, controller } = setupYanXi([])
+    room.revealPublicCandidates([1, 2], {
+      type: 'public',
+      zone: 'pile',
+      position: 'top',
+      count: 2,
+      label: null
+    })
+    controller.syncTrackerMove(successMarker())
+    controller.syncTrackerMove(yanXiMove())
+    expect(room.getPlayerHandCardIDs(7)).toEqual([19])
+    controller.syncTrackerMove(yanXiMove())
+    expect(room.getPlayerHandCardIDs(7).sort((a, b) => a - b)).toEqual([1, 2, 19])
+    expect(assertPileIdentityLedgerConsistency(room)).toEqual([])
+  })
+
   it.each([{ topIDs: [] }, { topIDs: [1] }, { topIDs: [1, 2] }, { topIDs: [1, 2, 3] }])(
-    '非国战成功时依次取得原牌顶两张，端点明牌 $topIDs 不会被跳过',
+    '成功时收齐原牌顶两张，只获得第一张时保留两个去向，原端点为 $topIDs',
     ({ topIDs }) => {
       const { controller, room, errorSpy } = setupYanXi(topIDs)
       const pile = room.zones.get('pile')!
@@ -62,14 +78,22 @@ describe('宴戏成功批次与暗牌失败降级', () => {
 
       moves.forEach((move, index) => {
         controller.syncTrackerMove(move)
-        expect(originalTop[index].location).toBe('player')
-        expect(originalTop[index].seats.has(7)).toBe(true)
+        if (index === 0 && topIDs.length >= 2) {
+          expect(room.getPlayerHandCardIDs(7)).toEqual([19])
+          expect(
+            room
+              .getPlayer(7)!
+              .candidateHandCards.map((card) => card.id)
+              .sort()
+          ).toEqual([1, 2])
+        }
         expect(assertPileIdentityLedgerConsistency(room, 'yanxi:success')).toEqual([])
         expect(move.FromPosition).toBe(POSITION_RANDOM)
         expect(move.CardIDs).toEqual([])
       })
 
       expect(pile.cards).toEqual(remainingPile)
+      expect(originalTop.every((card) => card.owner === 7)).toBe(true)
       expect(room.getPlayer(7)!.observedHandCount).toBe(3)
       expect(room.cards).toHaveLength(entityCount)
       expect(hasSkillState(room, 7017)).toBe(false)
@@ -114,10 +138,9 @@ describe('宴戏成功批次与暗牌失败降级', () => {
       controller.syncTrackerMove(yanXiMove({ CardIDs: cardIDs }))
 
       expect(top.every((card) => card.isAnonymous)).toBe(true)
-      expect(room.cardIndex.has(1)).toBe(false)
-      expect(room.cardIndex.has(2)).toBe(false)
-      expect(room.unlocatedIdentities.has(1)).toBe(true)
-      expect(room.unlocatedIdentities.has(2)).toBe(true)
+      expect(room.cardIndex.get(1)?.seats.has(7)).toBe(true)
+      expect(room.cardIndex.get(2)?.seats.has(7)).toBe(true)
+      expect(room.getPlayer(7)!.knownHandCards).toHaveLength(0)
       expect(room.cardIndex.get(3)).toBe(third)
       expect(third.isKnown).toBe(true)
       expect(third.location).toBe('pile')
@@ -178,21 +201,27 @@ describe('宴戏成功批次与暗牌失败降级', () => {
     expect(errorSpy).not.toHaveBeenCalled()
   })
 
-  it('国战成功批次保持随机暗牌获得，不取走或匿名化牌顶明牌', () => {
+  it.each([
+    { outcome: '成功', success: true, count: 2 },
+    { outcome: '失败', success: false, count: 1 }
+  ])('国战 $outcome 时，暗牌获得不参与身份或牌序推断', ({ success, count }) => {
     const { controller, room, errorSpy } = setupYanXi([1, 2, 3], true)
-    const top = room.zones.get('pile')!.cards.slice(-3)
-    const pileCount = room.zones.get('pile')!.cards.length
-    controller.syncTrackerMove(successMarker())
-    controller.syncTrackerMove(yanXiMove())
-    controller.syncTrackerMove(yanXiMove())
-
-    expect(room.zones.get('pile')!.cards.slice(-3)).toEqual(top)
-    expect(top.every((card) => card.isKnown)).toBe(true)
-    expect(room.getPlayerHandCardIDs(7)).toEqual([19])
-    expect(room.getPlayer(7)!.observedHandCount).toBe(3)
-    expect(room.zones.get('pile')!.cards).toHaveLength(pileCount - 2)
-    expect(hasSkillState(room, 7017)).toBe(false)
-    expect(assertPileIdentityLedgerConsistency(room, 'yanxi:guozhan-success')).toEqual([])
+    const pile = room.zones.get('pile')!
+    const top = pile.cards.slice(-3)
+    const pileCount = pile.cards.length
+    if (success) controller.syncTrackerMove(successMarker())
+    for (let index = 0; index < count; index++) {
+      controller.syncTrackerMove(yanXiMove())
+      expect(pile.cards.slice(-3)).toEqual(top)
+      expect(top.every((card) => card.isKnown)).toBe(true)
+      expect(room.getPlayer(7)!.candidateHandCards).toHaveLength(0)
+      expect(hasSkillState(room, 7017)).toBe(false)
+    }
+    expect(room.getPlayerHandCardIDs(7)).toEqual(success ? [19] : [])
+    expect(room.getPlayer(7)!.observedHandCount).toBe(count + (success ? 1 : 0))
+    expect(pile.cards).toHaveLength(pileCount - count)
+    expect(getPileIdentitySnapshot(room.pileIdentityLedger).knownPileIdentityIDs).toEqual([1, 2, 3])
+    expect(assertPileIdentityLedgerConsistency(room, 'yanxi:guozhan-untracked')).toEqual([])
     expect(errorSpy).not.toHaveBeenCalled()
   })
 
@@ -217,20 +246,35 @@ describe('宴戏成功批次与暗牌失败降级', () => {
     controller.syncTrackerMove(yanXiMove())
 
     expect(room.getPlayerHandCardIDs(7)).toEqual(expect.arrayContaining([19, 1, 2]))
-    expect(room.cardIndex.has(3)).toBe(false)
-    expect(room.cardIndex.has(4)).toBe(false)
+    expect(room.cardIndex.get(3)?.seats.has(7)).toBe(true)
+    expect(room.cardIndex.get(4)?.seats.has(7)).toBe(true)
     expect(room.cardIndex.get(5)!.isKnown).toBe(true)
     expect(assertPileIdentityLedgerConsistency(room, 'yanxi:next-failure')).toEqual([])
   })
 
   it('新的成功标记替换旧批次，Room 销毁后不保留状态', () => {
-    const { room, gameState } = setupYanXi()
-    room.decorateMoveEvent(normalizeMoveEvent(successMarker()))
-    room.decorateMoveEvent(normalizeMoveEvent(successMarker(1)))
+    const { room, controller, gameState } = setupYanXi()
+    controller.syncTrackerMove(protocolMove({ CardIDs: [18], ToID: 4 }))
+    controller.syncTrackerMove(successMarker())
+    controller.syncTrackerMove({ ...successMarker(1), CardIDs: [18] })
     const next = room.decorateMoveEvent(normalizeMoveEvent(yanXiMove({ ToID: 1 })))
-    expect(getMovePosition(next.from)).toBe(POSITION_TOP)
+    expect(next.options.pileSelection).toEqual({ topCount: 2 })
+    controller.syncTrackerMove(yanXiMove({ ToID: 1 }))
     expect(room.readSkillState(7017)).toMatchObject({ toSeatID: 1, remainingPileCards: 1 })
     room.destroy()
     expect(hasGameState(gameState, 'tracker', 7017)).toBe(false)
+  })
+
+  it('连续获得被其它技能打断后，下次宴戏重新从当前顶二选一', () => {
+    const { room, controller } = setupYanXi()
+    controller.syncTrackerMove(successMarker())
+    controller.syncTrackerMove(yanXiMove())
+    expect(room.readSkillState(7017)).toMatchObject({ remainingPileCards: 1 })
+    controller.syncTrackerMove(
+      protocolMove({ CardIDs: [19], FromZone: 5, FromID: 7, MoveType: 4, ToZone: 2, ToID: 255 })
+    )
+    expect(hasSkillState(room, 7017)).toBe(false)
+    const next = room.decorateMoveEvent(normalizeMoveEvent(yanXiMove()))
+    expect(next.options.pileSelection).toEqual({ topCount: 2 })
   })
 })

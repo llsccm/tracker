@@ -1,9 +1,20 @@
 import { CardConfig } from '@/config'
 import { POSITION_BOTTOM, POSITION_RANDOM, POSITION_TOP } from '../candidate/cardPositions'
-import type { RawMoveCardEvent } from '../types'
+import type { Room } from '../Room'
+import { getQuanBianSelection, QUAN_BIAN_SPELL_ID } from '../skill/QuanBian'
+import type { PileSelection, RawMoveCardEvent, SeatID, SpellID } from '../types'
 
 export const GUI_FU_ROLE_DATA_ID = 3709
 export const YANXI_DRAW_SPELL_IDS: ReadonlySet<number> = new Set([7016, 7017])
+type PileGainRule = (room: Room, seatID: SeatID) => PileSelection
+/** 牌堆到手牌的「获得」特例；其余技能沿用牌底检索。宴戏的两张批次由技能自己限定。 */
+export const PILE_GAIN_SELECTIONS: ReadonlyMap<SpellID, PileGainRule> = new Map<
+  SpellID,
+  PileGainRule
+>([
+  [7178, () => 'random'], // 济宇
+  [QUAN_BIAN_SPELL_ID, getQuanBianSelection]
+])
 /** 展示全部手牌 */
 export const FULL_HAND_ROLE_OPT_SPELL_IDS: ReadonlySet<number> = new Set([
   4, 5, 357, 372, 501, 811, 921, 3119, 3437, 3876, 4025

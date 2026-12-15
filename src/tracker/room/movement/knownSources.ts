@@ -10,7 +10,7 @@ import { trackerLogger } from '@/utils/logger'
 import type { Card } from '@/tracker/model'
 import { normalizePublicPosition } from '@/tracker/candidate/publicCandidate'
 import type { Room } from '@/tracker/Room'
-import type { CardID, PublicZoneName, SeatID } from '@/tracker/types'
+import type { CardID, PublicPosition, PublicZoneName, SeatID } from '@/tracker/types'
 import type { RoomMovementSources } from './sources'
 import { getUnknownPlayerSourceCards, getUnknownStoredSourceCards } from './sourceQueries'
 import type { KnownCardCreationReason, RoomMoveContext } from './types'
@@ -163,31 +163,30 @@ export class RoomMovementKnownSources {
       knownIDs.length,
       Math.max(0, Math.floor(Number(context.cardCount) || 0))
     )
-    // 只检查本次协议移动覆盖的物理范围，不能为了寻找匿名槽扫描整副牌堆。
-    // B13 等指定身份获取仍由 existingInSource 精确命中来源区中的同 ID 实体；只有身份尚未
-    // 定位时，才需要在这段协议端点范围内分配匿名物理槽。
-    // RANDOM 牌堆来源没有可观察的物理端点。此时从任意匿名槽中选择代表，避免牌顶
-    // 已有公开明牌时误判来源实体缺失并 createExternal；其它公共区仍严格按端点解析。
-    const endpointCards =
-      fromZone === 'pile' && normalizePublicPosition(fromPosition) === 'random'
-        ? (sourceZone?.cards ?? [])
-            .filter((card) => card.isAnonymous)
-            .slice(-endpointCount)
-            .reverse()
-        : this.room.getPublicEndpointCards(fromZone, endpointCount, fromPosition)
-    // Phase 5 后公共 known 只有两种合法物理来源：来源区已经存在的同 ID 实体，或没有
-    // 真实身份的匿名槽。TOP/BOTTOM 仍限于协议端点；RANDOM 没有端点事实，只枚举匿名代表。
-    const availableTargets = endpointCards.filter((card) => card.isAnonymous)
-    const anonymousTargetCountBefore = availableTargets.length
+    let endpointCards: Card[] = []
+    let availableTargets: Card[] | undefined
+    let anonymousTargetCountBefore = 0
     const collectDetails = trackerLogger.enabled !== false
     const resolveAttempts: Record<string, unknown>[] | undefined = collectDetails ? [] : undefined
 
     context.knownCards = knownIDs
       .map((cardID) => {
         const existing = this.room.cardIndex.get(cardID)
-        const existingInSource = Boolean(existing && sourceZone?.cards.includes(existing))
-        const hadAnonymousTarget = !existingInSource && availableTargets.length > 0
-        const target = existingInSource ? existing : availableTargets.shift()
+        const existingInSource = Boolean(
+          existing && sourceZone && sourceZone.cards.lastIndexOf(existing) >= 0
+        )
+        // 权变等获得已有实体时，直接复用。只有本批首次缺少实体才取物化端点。
+        if (!existingInSource && !availableTargets) {
+          endpointCards = this.getMaterializationEndpoints(
+            fromZone,
+            fromPosition,
+            endpointCount,
+            context.pileSelection === 'bottomSearch'
+          )
+          availableTargets = endpointCards.filter((card) => card.isAnonymous)
+          anonymousTargetCountBefore = availableTargets.length
+        }
+        const target = existingInSource ? existing : availableTargets?.shift()
         const ledgerBefore = collectDetails
           ? {
               inCardIndex: this.room.cardIndex.has(cardID),
@@ -198,7 +197,7 @@ export class RoomMovementKnownSources {
               existingInSource,
               tookAnonymousTarget: Boolean(target && target !== existing && target.isAnonymous),
               targetEntityID: target?.entityID ?? null,
-              remainingAnonymousTargets: availableTargets.length
+              remainingAnonymousTargets: availableTargets?.length
             }
           : undefined
         // 12 区中已经带正 ID 的暗实体仍由末尾统一确认并记录诊断；匿名槽则在这里物化。
@@ -212,7 +211,7 @@ export class RoomMovementKnownSources {
         resolveAttempts?.push({
           cardID,
           ...ledgerBefore,
-          hadAnonymousTarget,
+          hadAnonymousTarget: !existingInSource && Boolean(target),
           materializeOk: Boolean(resolved),
           afterInCardIndex: this.room.cardIndex.has(cardID)
         })
@@ -230,7 +229,7 @@ export class RoomMovementKnownSources {
           fromZone,
           fromPosition,
           anonymousTargetCountBefore,
-          anonymousTargetCountAfter: availableTargets.length,
+          anonymousTargetCountAfter: availableTargets?.length,
           sourceZoneCards: (sourceZone?.cards ?? []).map((card) => ({
             id: card.id,
             entityID: card.entityID,
@@ -262,6 +261,28 @@ export class RoomMovementKnownSources {
       missingIDs = knownIDs.filter((id) => !cardMap.has(id))
     }
     return { missingIDs, createdCards, knownCardCreationReason, isExternalSource }
+  }
+
+  private getMaterializationEndpoints(
+    zone: PublicZoneName,
+    position: PublicPosition,
+    count: number,
+    fromBottom: boolean
+  ): Card[] {
+    if (zone !== 'pile' || normalizePublicPosition(position) !== 'random') {
+      return this.room.getPublicEndpointCards(zone, count, position)
+    }
+    // RANDOM 没有确定端点；普通检索从底部找匿名代表，已有同 ID 实体在上面优先复用。
+    const pile = this.room.getZone('pile').cards
+    const targets: Card[] = []
+    for (
+      let i = fromBottom ? 0 : pile.length - 1;
+      i >= 0 && i < pile.length && targets.length < count;
+      i += fromBottom ? 1 : -1
+    ) {
+      if (pile[i].isAnonymous) targets.push(pile[i])
+    }
+    return targets
   }
 
   private resolvePlayerSource(

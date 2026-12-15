@@ -18,6 +18,7 @@ import { getPlayerHandCardsBySeat } from './sourceQueries'
 import { registerPopupSpaceCards, removePopupSpaceCards } from './popupSpaces'
 import type { RoomMoveContext } from './types'
 import { getObservedEquipmentMarkSnapshot } from './equipmentMarks'
+import { isUnconstrainedPileToHand } from './context'
 
 interface KnownMovePlacement {
   swappedCardIDs: CardID[]
@@ -273,14 +274,16 @@ export class RoomMovementKnownPlacement {
     if (toZone === 'player') {
       this.hiddenMarks.resolveHiddenMarkCandidatesFromObservedMarkSnapshot(context)
 
-      this.room.createConstraintGroup({
-        id: combinationID ?? undefined,
-        cards: knownCards,
-        candidateSeats: targetSeats,
-        expectedSlotsByLocation,
-        known: true,
-        sourceEvent: sourceEvent ?? { type: 'moveCards' }
-      })
+      if (!isUnconstrainedPileToHand(context)) {
+        this.room.createConstraintGroup({
+          id: combinationID ?? undefined,
+          cards: knownCards,
+          candidateSeats: targetSeats,
+          expectedSlotsByLocation,
+          known: true,
+          sourceEvent: sourceEvent ?? { type: 'moveCards' }
+        })
+      }
 
       if (trackerLogger.enabled !== false) {
         trackerLogger.debug('已知牌进入玩家区', {

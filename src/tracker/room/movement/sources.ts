@@ -59,27 +59,6 @@ export class RoomMovementSources {
   }
 
   /**
-   * 牌堆获得类协议未给 CardIDs 时只消费暗槽，不把已展示端点误当成被随机取得的牌。
-   * 非牌堆公共区不能走这里，否则全明牌来源会遗留原实体并触发匿名 fallback。
-   */
-  private takeUnknownCardsFromPublicZone(
-    count: number,
-    zoneID: PublicZoneName | null | undefined = 'pile',
-    position: PublicPosition = POSITION_TOP
-  ): Card[] {
-    const sourceZone = this.room.getPublicZone(zoneID as PublicZoneName | null | undefined)
-    if (!sourceZone || count <= 0) return []
-
-    const hiddenCards = sourceZone.cards.filter((card) => card.isKnown !== true)
-    const selected =
-      position === POSITION_BOTTOM
-        ? hiddenCards.slice(0, count)
-        : hiddenCards.slice(-count).reverse()
-    selected.forEach((card) => sourceZone.removeCard(card))
-    return selected
-  }
-
-  /**
    * 优先从显式来源牌中取牌，不足时再按来源公共区补足。
    * 用于协议已经修正出 sourceCards，但仍需要保持公共区有序关系一致的场景。
    */
@@ -746,10 +725,33 @@ export class RoomMovementSources {
     // 未定位来源的暗牌沿用历史公共查询降级；已知牌不走此分支，也不授予 outside 语义。
     if (from.type === 'unresolved')
       return this.takeCardsFromPublicZone(count, 'pile', from.position)
+    if (from.zone === 'pile' && moveType === MOVE_TYPE.DRAW && options.knownCards?.length) {
+      // 已具名的槽留给 known 阶段，本次摸牌的暗部只使用同一端点内剩下的槽。
+      const known = new Set(options.knownCards)
+      const endpoint = this.room.getPublicEndpointCards('pile', count + known.size, from.position)
+      const remaining = endpoint.filter((card) => !known.has(card)).slice(0, count)
+      return this.takeSpecificSourceCards(remaining, remaining.length)
+    }
     if (from.zone !== 'pile' || moveType === MOVE_TYPE.DRAW) {
       return this.takeCardsFromPublicZone(count, from.zone, from.position)
     }
-    return this.takeUnknownCardsFromPublicZone(count, from.zone, from.position)
+    const pile = this.room.getZone('pile')
+    const selection = options.pileSelection
+    const position = selection === 'bottomSearch' ? POSITION_BOTTOM : from.position
+    const topCount = typeof selection === 'object' ? selection.topCount : undefined
+    const selected = pile.removeHidden(count, position, topCount)
+    if (selection !== 'bottomSearch' || selected.length === count) return selected
+
+    // 暗槽不足，至少一张明牌必定离堆。条件未知时撤销剩余可选牌的定位，按张数结算。
+    // 同批已具名的牌仍由 known 阶段移动。
+    const remaining = pile.cards.filter((card) => !options.knownCards?.includes(card))
+    this.room.removeCardsFromConstraintGroups(remaining)
+    const released = remaining.flatMap((card) => {
+      const id = this.room.anonymizeLocatedIdentity(card, 'bottomSearch')
+      return id === null ? [] : [id]
+    })
+    this.room.pileIdentityLedger.anonymizeKnownPileIdentities(released, 'bottomSearch')
+    return [...selected, ...pile.removeHidden(count - selected.length, position)]
   }
 
   /**

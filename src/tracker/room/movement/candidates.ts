@@ -530,10 +530,12 @@ export class RoomMovementCandidates {
       return []
     }
 
-    const affectedCards = this.room.trackedCards.filter((card) =>
-      card.publicCandidates?.some(
-        (candidate) => candidate.zone === fromZone && candidate.position === position
-      )
+    const affectedCards = this.room.trackedCards.filter(
+      (card) =>
+        !this.room.pileOrder.tracks(card.id) &&
+        card.publicCandidates?.some(
+          (candidate) => candidate.zone === fromZone && candidate.position === position
+        )
     )
 
     if (affectedCards.length === 0) return []

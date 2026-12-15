@@ -49,6 +49,7 @@ export class RoomMovement {
 
   /** 按来源解析整批已知牌，再统一恢复追踪与确认身份。 */
   resolveKnownMoveCards(context: RoomMoveContext): void {
+    if (!context.knownIDs.length) return
     const resolution = this.knownSources.resolve(context)
     this.knownSources.confirm(context, resolution)
   }
@@ -148,16 +149,18 @@ export class RoomMovement {
       })
     }
 
-    // 若来源公共区已有候选牌，摸入手牌时把公共候选转化为目标玩家手牌候选。
-    this.candidates.propagatePublicCandidatesToHand({
-      fromZone,
-      fromPosition,
-      toZone,
-      targetSeat: targetHandSeat,
-      subZone,
-      count: handMoveCount,
-      sourceEvent
-    })
+    // 端点摸牌会消费该端的范围候选。检索或选牌按各自的来源范围处理。
+    if (!context.pileSelection || context.sourceCards?.length) {
+      this.candidates.propagatePublicCandidatesToHand({
+        fromZone,
+        fromPosition,
+        toZone,
+        targetSeat: targetHandSeat,
+        subZone,
+        count: handMoveCount,
+        sourceEvent
+      })
+    }
   }
 
   /**
@@ -165,7 +168,42 @@ export class RoomMovement {
    * 暗牌进入玩家区时绑定候选席位并创建局部分组；进入公共区时维护 Zone 顺序和公共候选。
    */
   moveUnknownCardsForContext(context: RoomMoveContext): void {
+    const pile =
+      context.pileSelection && context.from.type === 'public' && context.from.zone === 'pile'
+        ? this.room.getZone('pile')
+        : undefined
+    const pileTop = context.pileSelection === 'bottomSearch' ? pile?.cards.at(-1) : undefined
     this.unknownPlacement.move(context)
+    const emptiedPile = pile?.cards.length === 0 && context.movedUnknownCards.length > 0
+    if (
+      (!emptiedPile && (!pileTop || !context.movedUnknownCards.includes(pileTop))) ||
+      context.to.type !== 'player' ||
+      context.to.subZone !== 'hand'
+    )
+      return
+
+    // 整堆已取尽，或底检索已取到牌顶时，移除失效公共分支；不据此锁定获得身份。
+    for (const { card } of this.room.ambiguousKnownIndex.items.values()) {
+      if (
+        card.location !== 'player' ||
+        !card.publicCandidates.some(
+          (candidate) => candidate.zone === 'pile' && (emptiedPile || candidate.position === 'top')
+        )
+      )
+        continue
+      card.setLocationCandidates(
+        [
+          ...card.locationCandidates.filter(
+            (candidate) =>
+              candidate.type !== 'public' ||
+              candidate.zone !== 'pile' ||
+              (!emptiedPile && candidate.position !== 'top')
+          ),
+          { type: 'player', seatID: context.to.seatID, subZone: 'hand', spellID: null }
+        ],
+        'pileSelection:publicConsumed'
+      )
+    }
   }
 
   /** 已知牌落区流水线：批次准备、逐牌来源校正、目标落区与旧公共槽回补。 */

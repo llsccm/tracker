@@ -128,7 +128,8 @@
   [`../protocols/PubGsCMoveCard-713.md`](../protocols/PubGsCMoveCard-713.md)。
 - 权变（`SpellID=7011`）观看牌堆顶及随后获得已展示牌，样例见
   [`../protocols/GsCRoleOptTargetNtf-7011.md`](../protocols/GsCRoleOptTargetNtf-7011.md)。
-- 宴戏（`SpellID=7017`）成功批次、国战随机来源及失败暗牌的局部匿名化取舍，样例见
+- 济宇（`SpellID=7178`）从牌堆或弃牌堆获得，样例见 [济宇移动协议](../protocols/PubGsCMoveCard-7178.md)。
+- 宴戏（`SpellID=7017`）非国战原牌顶两张的单张获得与成功批次、国战跳过推断，样例见
   [`../protocols/PubGsCMoveCard-7017.md`](../protocols/PubGsCMoveCard-7017.md)。
 - 天候私有观看与单牌展示（`SpellID=3903`）。
 - 骋烈其他视角的牌顶展示、暗中互换、暗标记分配与近似弃置（`SpellID=3208`，完整样例见
@@ -212,7 +213,7 @@
   匿名槽，不能穿透正 ID 暗端点寻找更深处匿名槽，也不能把 displaced 身份转成 suspended。
 - 弃牌堆 `MoveType=18` 及移入玩家区的 `MoveType=8/15` 对未知部分创建负 ID 暗牌占位，
   不按弃牌顺序猜测身份；显式 `CardIDs` 或技能 `sourceCards` 仍精确移动，未确定部分继续补位。
-  其余非牌堆公共区移动消费实际端点实体（包括思泣的弃牌回堆）；牌堆的非标准无 ID 获取只取匿名槽。
+  其余非牌堆公共区移动消费实际端点实体（包括思泣的弃牌回堆）。普通牌堆获得从底部暗槽扣数。济宇、权变与非国战宴戏在各自选取范围内保留已展示身份的牌序候选；国战宴戏不参与技能推断。
 - 玩家来源明牌残留公共区时，需要确认旧公共区槽位被占位修复，且同批已知牌不会被用作其它明牌的回补占位。
 - `AmbiguousKnownIndex.describe()` 多候选位置展示应准确。
 - 手牌暗置到标记区的 4 选 1 / 4 选 2 / 4 选 3、逐张明置、混有暗牌和叠加跨角色候选的场景应保持保守且可收敛。

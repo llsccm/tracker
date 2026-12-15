@@ -112,7 +112,7 @@ export interface PileIdentityConsistencyIssue {
 }
 
 /**
- * Room 身份分区的只读切片，用于验证 cohort 身份仍由未定位池或 suspended 展示实体承载。
+ * Room 身份分区的只读切片，用于验证 cohort 身份仍有唯一的未定位、范围或暂停载体。
  *
  * ledger 只维护身份集合与牌堆基数，不持有 Card；因此跨越“身份账本 / 物理实体”边界的
  * 目标态断言必须由 Room 在一次协议事务完成后显式传入，而不能在 ledger 内部猜测。
@@ -121,6 +121,7 @@ export interface PileIdentityRoomPartition {
   deckIdentityIDs: ReadonlySet<CardID>
   unlocatedIdentityIDs: ReadonlySet<CardID>
   suspendedIdentityIDs: ReadonlySet<CardID>
+  detachedIdentityIDs?: ReadonlySet<CardID>
 }
 
 /** commit() 的回滚快照；所有可变集合必须深拷贝。 */
@@ -257,15 +258,17 @@ export class PileIdentityLedger {
       // 常规摸牌的 CardIDs 可能为空，但 Room 已精确移走可见牌顶；RoomIdentity 用该字段把
       // 已知边界身份从账本中同步消费，剩余数量才按匿名槽处理。
       const knownPileIdentityIDsConsumed =
-        move.fromZone === 1 && cardIDs.length === 0
-          ? normalizeIDs(move.knownPileIdentityIDsConsumed ?? [])
+        move.fromZone === 1
+          ? normalizeIDs(move.knownPileIdentityIDsConsumed ?? []).filter(
+              (id) => !cardIDs.includes(id)
+            )
           : []
       const maxAnonymousPileConsumptionCount = Math.max(
         0,
         protocolUnknownCount - knownPileIdentityIDsConsumed.length
       )
       const anonymousPileConsumptionCount =
-        move.fromZone === 1 && cardIDs.length === 0
+        move.fromZone === 1
           ? Math.min(
               maxAnonymousPileConsumptionCount,
               normalizeCount(move.anonymousPileConsumptionCount ?? maxAnonymousPileConsumptionCount)
@@ -321,9 +324,7 @@ export class PileIdentityLedger {
           if (isTopRangeGain) {
             this.consumeAnonymousTopRangeInternal(anonymousPileConsumptionCount)
           } else if (move.moveType === 18) {
-            // 无 CardIDs 的“获得”只消费匿名物理槽。牌堆中已经公开的身份无论位于顶、底
-            // 或中间都继续保持 knownPileIdentityIDs；若其中某张之后在牌堆外明确展示，
-            // 再由那条携带 CardID 的协议移出已知牌堆集合并对账暗槽基数。
+            // 暗取前 Room 已解除可能被选中身份的定位；此处只扣实际离堆的暗槽基数。
             this.consumeAnonymousInternal(anonymousPileConsumptionCount, POSITION_RANDOM)
           } else {
             this.consumeAnonymousInternal(anonymousPileConsumptionCount, move.fromPosition)
@@ -985,14 +986,15 @@ function collectConsistencyIssues(
       if (roomPartition) {
         const isUnlocated = roomPartition.unlocatedIdentityIDs.has(cardID)
         const isSuspended = roomPartition.suspendedIdentityIDs.has(cardID)
-        if (!isUnlocated && !isSuspended) {
+        const hasCarrier = isSuspended || roomPartition.detachedIdentityIDs?.has(cardID)
+        if (!isUnlocated && !hasCarrier) {
           issues.push({
             context,
             reason: 'cohort-identity-missing-from-room-partition',
             cardID
           })
         }
-        if (isUnlocated && isSuspended) {
+        if (isUnlocated && hasCarrier) {
           issues.push({
             context,
             reason: 'cohort-identity-duplicated-in-room-partition',

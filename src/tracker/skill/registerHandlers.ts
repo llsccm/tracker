@@ -8,7 +8,7 @@ import decorateXingZuo from './XingZuo'
 import decorateSiQi from './SiQi'
 import decorateTianHou from './TianHou'
 import decorateZuoLian, { prepareZuoLianMove } from './ZuoLian'
-import decorateYanXi from './YanXi'
+import { yanXiPlugin } from './YanXi'
 import { decorateWenGuaCandidateSource } from './WenGua'
 import type { MoveEventDraft } from './moveEventUtils'
 import {
@@ -25,6 +25,7 @@ import { guiFuPlugin } from './GuiFu'
 import { xiaShuPlugin } from './XiaShu'
 import { qingYiLianJuPlugin } from './QingYiLianJu'
 import { qianFuPlugin } from './QianFu'
+import { quanBianPlugin } from './QuanBian'
 import { shengMoPlugin } from './ShengMo'
 import { zeXingPlugin } from './ZeXing'
 import { zhenHuanPlugin } from './ZhenHuan'
@@ -56,6 +57,7 @@ export function decorateGenericMove(event: MoveEventDraft, room: Room): MoveEven
 export function registerDefaultMoveEventHandlers(room: Room): void {
   // 诡伏
   room.registerSkillPlugin(guiFuPlugin)
+  room.registerSkillPlugin(quanBianPlugin)
 
   // 手牌交换
   room.registerSkillPlugin({ id: 'genericMove', decorateMove: decorateGenericMove })
@@ -141,7 +143,7 @@ export function registerDefaultMoveEventHandlers(room: Room): void {
     onDeckInitialized: (currentRoom) => currentRoom.deleteSkillState(3488)
   })
   // 宴戏
-  room.registerSkillPlugin({ id: 'yanXi', spellIDs: [7017], decorateMove: decorateYanXi })
+  room.registerSkillPlugin(yanXiPlugin)
   // 清议连句
   room.registerSkillPlugin(qingYiLianJuPlugin)
   // 迁附

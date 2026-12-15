@@ -186,10 +186,11 @@
 ## 宴戏（7017）
 
 - 协议与实现取舍见 [`../protocols/PubGsCMoveCard-7017.md`](../protocols/PubGsCMoveCard-7017.md)。
-- `src/tracker/skill/YanXi.ts` 用先获得对方手牌识别成功批次；非国战随后连续取两次当前牌顶，国战成功保留随机来源。
-- 无成功批次时，公开 ID 走普通已知移动；没有真实 ID 则只匿名化移动前牌顶两槽中的明牌，放弃范围候选精度，不影响更深处明牌。
-- Room 的 `anonymizeCards` 流水线同步释放实体定位与 `PileIdentityLedger` 已定位牌堆身份，保留数量和身份全集；不要仅修改 `isKnown`。
-- 状态使用 `tracker` scope 的 `7017`，见 [`skill_state.md`](skill_state.md)；测试见 `tests/tracker/skills/yanXi.test.ts`。
+- 非国战下，`src/tracker/skill/YanXi.ts` 用先获得对方手牌识别成功批次。两条牌堆获得都在同一批原牌顶两张内结算，第一张移出后，第二条只取原批次剩余的一张。
+- 非国战无成功批次时，公开 ID 走普通已知移动。暗取限定为移动前的牌顶两张，后续出牌或亮顶可还原剩余牌序。
+- 国战从整副牌堆随机选取，成功与否都跳过宴戏技能推断，不建立成功批次或牌顶范围。公开 ID 仍走普通已知移动，暗牌只按张数结算。
+- Room 按 `pileSelection.topCount` 释放实体定位，同步更新 `PileIdentityLedger` 和手牌名额。
+- 非国战状态使用 `tracker` scope 的 `7017`，见 [`skill_state.md`](skill_state.md)；测试见 `tests/tracker/skills/yanXi.test.ts`。
 
 ## 整手牌交换（通用协议模式）
 

@@ -1,6 +1,10 @@
-import { POSITION_TOP } from '@/tracker/candidate/cardPositions'
-import { protocolMove } from '../helpers/trackerController'
-import { describe, expect, it } from 'vitest'
+import { POSITION_RANDOM, POSITION_TOP } from '@/tracker/candidate/cardPositions'
+import {
+  createReadyControllerHarness,
+  protocolMove,
+  quanBianViewMove
+} from '../helpers/trackerController'
+import { describe, expect, it, vi } from 'vitest'
 import { normalizeMoveEvent } from '@/tracker/protocol/MoveEventNormalizer'
 import { createLocationCandidateKey } from '@/tracker/candidate/locationCandidate'
 import { registerDefaultMoveEventHandlers } from '@/tracker/skill/registerHandlers'
@@ -65,6 +69,105 @@ function createShuffleBaselineRoom(materializeDeckIdentities: boolean) {
 }
 
 describe('Room.cards 遍历基线', () => {
+  it.each([
+    { view: '发动者', viewer: 1, count: 3, shown: [1, 2, 3], gained: [2] },
+    { view: '旁观者', viewer: 2, count: 5, shown: [], gained: [] }
+  ])('权变$view视角无需推断时跳过牌序候选', ({ viewer, count, shown, gained }) => {
+    const { room, controller } = createReadyControllerHarness({
+      cardIDs: DECK_IDS,
+      seatIDs: [1, 2],
+      currentUserID: viewer * 100
+    })
+    // 牌堆外已有公开身份，也不能让旁观者推断权变选中了哪张。
+    controller.syncTrackerMove(protocolMove({ CardIDs: [40], ToID: 2 }))
+    controller.syncTrackerMove(quanBianViewMove(count, shown))
+    const endpoints = vi.spyOn(room, 'getPublicEndpointCards')
+    const { stats } = collectTraversalStats(() => {
+      controller.syncTrackerMove(
+        protocolMove({
+          SpellID: 7011,
+          MoveType: 18,
+          FromPosition: POSITION_RANDOM,
+          ToID: 1,
+          CardCount: 1,
+          CardIDs: gained
+        })
+      )
+    })
+    expect(endpoints).not.toHaveBeenCalledWith('pile', count, POSITION_TOP)
+    endpoints.mockRestore()
+    expect(stats.sites.has('pileSelection:sourceRange')).toBe(false)
+    expect(stats.sites.has('pileSelection:publicRange')).toBe(false)
+    expect(room.constraintGroups.size).toBe(0)
+    expect(room.getPlayer(1)!.candidateHandCards).toHaveLength(0)
+    expect(room.getPlayer(1)!.observedHandCount).toBe(1)
+    expect(room.getPlayerHandCardIDs(1)).toEqual(gained)
+    expect(room.pileIdentityLedger.getAccountedPileCount()).toBe(DECK_IDS.length - 2)
+    if (shown.length) {
+      expect(stats.sites.has('zone:selectHidden')).toBe(false)
+      expect(
+        room
+          .getZone('pile')
+          .cards.slice(-(count - 1))
+          .reverse()
+          .map((card) => card.id)
+      ).toEqual([1, 3])
+    } else {
+      expect(stats.sites.get('zone:selectHidden')).toEqual({ calls: 1, visited: 1 })
+      expect(room.pileIdentityLedger.knownPileIdentityIDs.size).toBe(0)
+    }
+  })
+
+  it('限定前两张的暗取只读取两槽，后续摸牌复用已记录的顺序', () => {
+    const { room } = createTestRoom({ cardIDs: DECK_IDS, seatIDs: [1, 2] })
+    room.materializeAtPublicEndpoint([1, 2], 'pile', POSITION_TOP)
+    room.applyPileIdentityReveal([1, 2])
+    const from = { type: 'public', zone: 'pile', position: POSITION_TOP } as const
+    const { stats } = collectTraversalStats(() => {
+      room.moveCards([], {
+        from,
+        to: { type: 'player', seatID: 1, subZone: 'hand' },
+        moveType: 18,
+        cardCount: 1,
+        pileSelection: { topCount: 2 }
+      })
+      room.moveCards([], {
+        from,
+        to: { type: 'player', seatID: 2, subZone: 'hand' },
+        moveType: 1,
+        cardCount: 1
+      })
+    })
+    expect(stats.sites.get('pileSelection:sourceRange')).toEqual({ calls: 1, visited: 2 })
+    expect(stats.sites.has('pileSelection:publicRange')).toBe(false)
+    expect(room.getPlayerHandCardIDs(2)).toEqual([])
+  })
+
+  it.each([
+    { skill: '普通获得', spellID: 0, width: 0 },
+    { skill: '权变', spellID: 7011, width: 2 },
+    { skill: '权变', spellID: 7011, width: 6 },
+    { skill: '宴戏', spellID: 7017, width: 2 },
+    { skill: '济宇', spellID: 7178, width: DECK_IDS.length }
+  ])('已知堆顶时，$skill 的候选扫描范围为 $width', ({ spellID, width }) => {
+    const { controller } = createReadyControllerHarness({ cardIDs: DECK_IDS })
+    controller.revealTrackerCardsInZone({ id: 255, zone: 1 }, [1, 2, 3, 4, 5])
+    if (spellID === 7011) controller.syncTrackerMove(quanBianViewMove(width))
+    const { stats } = collectTraversalStats(() => {
+      controller.syncTrackerMove(
+        protocolMove({
+          SpellID: spellID,
+          MoveType: spellID === 7017 ? 8 : 18,
+          FromPosition: POSITION_RANDOM,
+          CardCount: 1,
+          CardIDs: []
+        })
+      )
+    })
+    expect(stats.sites.get('pileSelection:sourceRange')?.visited ?? 0).toBe(width)
+    expect(stats.sites.get('zone:selectHidden')).toEqual({ calls: 1, visited: 1 })
+  })
+
   it('常规摸牌：已知牌从牌堆移入手牌', () => {
     const { room } = createTestRoom({ cardIDs: DECK_IDS, seatIDs: [1, 2, 3] })
 
@@ -178,6 +281,7 @@ describe('Room.cards 遍历基线', () => {
       (card) => card.location === 'player' && card.seats.has(2) && card.isKnown !== true
     )
     expect(hiddenHandCards).toHaveLength(2)
+    // 暗槽选择也计入遍历统计：本次两张各访问一次。
     expect(summarize(stats)).toMatchInlineSnapshot(`
       {
         "ambiguousKnownIndex:applyDirty": "calls=1 visited=2",
@@ -186,7 +290,8 @@ describe('Room.cards 遍历基线', () => {
         "locationIndex:applyDirty": "calls=1 visited=2",
         "resolveConstraints:constraint1": "calls=1 visited=2",
         "resolveConstraints:playerSnapshotIncremental": "calls=2 visited=2",
-        "total": "visited=12",
+        "total": "visited=14",
+        "zone:selectHidden": "calls=1 visited=2",
       }
     `)
   })

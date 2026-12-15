@@ -26,7 +26,8 @@
 | [诡伏](PubGsCMoveCard-3709.md) | `3709` | 牌堆/弃牌堆获得与相邻角色数据配对 | `1/2 -> 5`、获得、无 ID；仅在 `patched` 补齐身份 |
 | [标记区暗交与手牌弃置](PubGsCMoveCard-3658.md) | `3658` | 两张标记明牌暗交一张，随后与匿名手牌一同弃置 | `4 -> 5`、来源标记 `3657`；后续 `5 -> 2` 必须保留手牌来源 |
 | [焚巢](PubGsCMoveCard-3752.md) | `3752` | 弃牌堆取目标牌 | `2 -> 5`、获得、随机、无正 ID |
-| [宴戏](PubGsCMoveCard-7017.md) | `7017` | 成功批次与失败单张获得 | 先获对方手牌确认成功；非国战连续取牌顶，国战随机；失败暗牌仅放弃原前两槽明牌定位 |
+| [宴戏](PubGsCMoveCard-7017.md) | `7017` | 成功批次与单张获得 | 非国战来自原牌顶两张；国战全堆随机取牌，不参与推断 |
+| [济宇](PubGsCMoveCard-7178.md) | `7178` | 从牌堆或弃牌堆获得 | `MoveType=18`、`ToZone=5`；仅 `FromZone=1` 使用全堆随机候选 |
 | [震寰](PubGsCMoveCard-7180.md) | `7180` | 弃牌堆按类别或花色循环取牌后回顶 | `isSend=0` 确认排列；`MoveType=7`、`2 -> 1`、牌顶、全暗时补全 |
 | [兴作](PubGsCMoveCard-3776.md) | `3776` | 牌底与目标手牌经交换区互换 | `MoveType=11`、`1/5 -> 10 -> 5/1`；牌底明牌随批次保留 |
 
@@ -39,7 +40,7 @@
 | [`GsCRoleOptTargetNtf-3483.md`](GsCRoleOptTargetNtf-3483.md) |        `3483` | 诫厉：观看牌堆顶 + 目标部分手牌，后续交换拆回    | 生产目标只定位自己回堆槽；其它视角按通知完整度选择精确移动或手牌/牌顶弱候选 |
 | [`GsCRoleOptTargetNtf-3876.md`](GsCRoleOptTargetNtf-3876.md) |        `3876` | 界强识：目标全部手牌明牌                         | `Params` 全是手牌 ID，`fullHand`                                                   |
 | [`GsCRoleOptTargetNtf-3903.md`](GsCRoleOptTargetNtf-3903.md) |        `3903` | 天候：发动者私有观看，其他视角匿名换牌及单牌展示 | `Type=28/29` 分别解析；匿名交换建立手牌/牌顶候选；单牌收敛牌顶前三范围             |
-| [`GsCRoleOptTargetNtf-7011.md`](GsCRoleOptTargetNtf-7011.md) |        `7011` | 权变：观看牌堆顶并随后获得一张已展示牌           | `Params` 给出牌堆顶；同区展示 `MoveType=21`，随后 `1 -> 5` 获得明牌 `MoveType=18` |
+| [`GsCRoleOptTargetNtf-7011.md`](GsCRoleOptTargetNtf-7011.md) |        `7011` | 权变：从本次观看的牌堆顶范围获得一张 | 同区展示 `MoveType=21` 的 `CardCount` 给出各视角观看张数，随后 `1 -> 5` 获得 `MoveType=18` |
 
 ## `CGsRoleSpellOptRep`
 

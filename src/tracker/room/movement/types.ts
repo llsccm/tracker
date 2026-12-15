@@ -5,6 +5,7 @@ import type {
   MoveRoute,
   MoveSourceEvent,
   NormalizedMoveEvent,
+  PileSelection,
   PostMovePublicCandidate,
   PublicCandidateSource,
   PublicPosition,
@@ -32,6 +33,7 @@ export interface RoomMoveContext extends MoveRoute {
   anonymizeCards: Card[]
   requireAnonymizeSuccess: boolean
   sourceCards?: Card[]
+  pileSelection?: PileSelection
   publicCandidateSource?: PublicCandidateSource
   forceRandomHandTransferCandidates: boolean
   postMovePublicCandidates?: PostMovePublicCandidate[]
@@ -85,6 +87,8 @@ export interface TakeSpecificSourceFallback {
 
 export interface TakeSourceCardsOptions extends MoveRoute {
   sourceCards?: Card[]
+  knownCards?: readonly Card[]
+  pileSelection?: PileSelection
   sourceEvent?: MoveSourceEvent
   moveType?: number
 }
