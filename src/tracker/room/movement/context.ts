@@ -1,9 +1,23 @@
 import { trackerLogger } from '@/utils/logger'
 import { getMoveSeat, getMoveSubZone, playerMoveTarget } from '@/tracker/helper/moveEndpoint'
 import { summarizeMoveContext } from '@/tracker/helper/moveSummary'
+import { MOVE_TYPE } from '@/tracker/protocol/MoveEventNormalizer'
+import { PILE_GAIN_SELECTIONS } from '@/tracker/protocol/protocolRules'
 import type { Room } from '@/tracker/Room'
 import type { CardID, RoomMoveRequest } from '@/tracker/types'
 import type { RoomMoveContext } from './types'
+
+/** 单座位入手已经由实体绑定；技能指定的分组或名额仍由约束组维护。 */
+export function isUnconstrainedPileToHand(context: RoomMoveContext): boolean {
+  return (
+    context.from.type === 'public' &&
+    context.from.zone === 'pile' &&
+    context.to.type === 'player' &&
+    context.to.subZone === 'hand' &&
+    context.combinationID == null &&
+    context.expectedSlotsByLocation === undefined
+  )
+}
 
 /** Capture protocol inputs and pre-move Room facts without retaining state between moves. */
 export function createMoveContext(
@@ -18,7 +32,7 @@ export function createMoveContext(
     combinationID,
     cardCount = cardIDs.length,
     handMoveCount: requestedHandMoveCount,
-    moveType,
+    moveType = opt.sourceEvent?.moveType,
     expectedSlotsByLocation,
     anonymizeCards = [],
     requireAnonymizeSuccess = false,
@@ -38,6 +52,19 @@ export function createMoveContext(
   const handMoveCount = Math.max(0, Number(requestedHandMoveCount ?? cardCount ?? cardIDs.length))
   const sourceHandSeat = getMoveSubZone(from) === 'hand' ? getMoveSeat(from) : null
   const targetHandSeat = getMoveSubZone(to) === 'hand' ? getMoveSeat(to) : null
+  const isPileGain =
+    from.type === 'public' &&
+    from.zone === 'pile' &&
+    targetHandSeat !== null &&
+    moveType === MOVE_TYPE.GAIN
+  const pileSelection =
+    opt.pileSelection ??
+    (isPileGain
+      ? (PILE_GAIN_SELECTIONS.get(triggerSpellID ?? sourceEvent?.spellID ?? 0)?.(
+          room,
+          targetHandSeat
+        ) ?? 'bottomSearch')
+      : undefined)
   const knownIDs = cardIDs.filter((id) => id > 0)
   const sourcePlayer = from.type === 'player' ? room.getPlayer(from.seatID) : null
 
@@ -55,6 +82,7 @@ export function createMoveContext(
     anonymizeCards: Array.from(new Set(anonymizeCards)).filter(Boolean),
     requireAnonymizeSuccess,
     sourceCards,
+    pileSelection,
     publicCandidateSource,
     forceRandomHandTransferCandidates,
     postMovePublicCandidates,

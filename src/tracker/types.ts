@@ -77,6 +77,9 @@ export interface MoveRoute {
   readonly to: MoveTarget
 }
 
+/** 普通检索从底部暗槽扣数；随机及牌顶选取才追踪范围内已展示牌的去向。 */
+export type PileSelection = 'bottomSearch' | 'random' | { readonly topCount: number }
+
 /** 移动执行选项不携带来源或目标的镜像。 */
 export interface MoveExecutionOptions {
   triggerSpellID?: SpellID | null
@@ -90,6 +93,7 @@ export interface MoveExecutionOptions {
   pileIdentityCardIDs?: readonly CardID[]
   pileIdentityEvent?: Pick<NormalizedMoveEvent, 'type' | 'cardCount' | 'protocol'>
   sourceCards?: Card[]
+  pileSelection?: PileSelection
   publicCandidateSource?: PublicCandidateSource
   forceRandomHandTransferCandidates?: boolean
   publicCandidateReveal?: PublicCandidateReveal

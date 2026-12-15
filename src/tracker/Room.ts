@@ -1,5 +1,6 @@
 import { trackerLogger } from '@/utils/logger'
 import { reconcilePopupSpaces } from './room/movement/popupSpaces'
+import { RoomPileOrder } from './room/pileOrder'
 import { POSITION_RANDOM } from './candidate/cardPositions'
 import type { LocationCandidateInput } from './candidate/locationCandidate'
 import { normalizePublicPosition } from './candidate/publicCandidate'
@@ -151,6 +152,7 @@ export class Room extends RoomBase {
   declare private readonly diagnostics: RoomDiagnostics
   readonly playerSnapshot = new PlayerSnapshot(this)
   private readonly identity = new RoomIdentity(this)
+  readonly pileOrder = new RoomPileOrder(this)
   private readonly moveEvents = new RoomMoveEvents(this)
   private readonly reconnection = new RoomReconnect(this)
 
@@ -194,6 +196,7 @@ export class Room extends RoomBase {
 
   /** 调用前先清空公共区，并完成必要的实体清理，避免清理回调重新留下旧牌脏事件。 */
   private resetMutableRoomState(): void {
+    this.pileOrder.clear()
     this.isDeckReady = false
     this.hasProtocolPileCount = false
     this.cards.length = 0
@@ -227,9 +230,13 @@ export class Room extends RoomBase {
   /** 完整开局历史无法补回；洗牌只能恢复数量，本局模式不自动升级。 */
   degradeTracking(snapshot?: ReconnectGameSnapshot): void {
     if (this.trackingMode === 'degraded') {
-      if (snapshot) this.reconnection.restore(snapshot)
+      if (snapshot) {
+        this.pileOrder.clear()
+        this.reconnection.restore(snapshot)
+      }
       return
     }
+    this.pileOrder.clear()
     this.trackingModeValue = 'degraded'
     this.players.forEach((player) => player.invalidateObservedHandCount())
     this.pileIdentityLedger.reconcilePileCount(this.getZone('pile').cards.length)
@@ -239,11 +246,13 @@ export class Room extends RoomBase {
   }
 
   restoreReconnectHand(snapshot: ReconnectGameHandSnapshot): void {
+    this.pileOrder.clear()
     this.reconnection.restoreHand(snapshot)
   }
 
   /** 重连快照只校准当前牌堆，不触发弃牌洗回或世代滚动。 */
   restorePileCount(cardCount: number): void {
+    this.pileOrder.clear()
     this.publicZones.restorePileCount(cardCount)
     this.hasProtocolPileCount = true
   }
@@ -367,6 +376,7 @@ export class Room extends RoomBase {
           assertPileIdentityLedgerConsistency(this, `reveal:${revealLocation}`)
         }
       }
+      if (this.pileOrder.observePile(groupByLocation.get('pile')!)) this.resolveConstraints()
     } catch (error) {
       if (trackerLogger.enabled !== false) {
         trackerLogger.warn('牌堆身份账本揭示更新失败', { error, cardIDs, location })
@@ -636,6 +646,19 @@ export class Room extends RoomBase {
     this.locationIndex.registerCard(card, order)
   }
 
+  /** 范围身份失去位置依据或被物理槽接管时，归还同一个 CardID。 */
+  releaseDetachedKnownCard(card: Card): void {
+    if (!this.detachedKnownCards.delete(card)) return
+    this.removeCardsFromConstraintGroups([card])
+    card.isKnown = false
+    card.moveToPublicZone('outside')
+    this.notifyCardChanged(card, { type: 'detached-identity-released' })
+    this.suspendedKnownCards.delete(card)
+    this.cardIndex.delete(card.id)
+    this.unlocatedIdentities.add(card.id)
+    this.counter?.removeCard(card)
+  }
+
   getDetachedCardOrder(card: Card): number | undefined {
     return this.detachedKnownCards.has(card) ? this.detachedCardOrder.get(card) : undefined
   }
@@ -773,6 +796,14 @@ export class Room extends RoomBase {
       pileCountAfter: this.getZone('pile').cards.length,
       discardCountAfter: this.getZone('discard').cards.length
     })
+    if (candidate.zone === 'pile') {
+      const size = this.getZone('pile').cards.length
+      const count = Math.min(candidate.count ?? size, size)
+      const position = normalizePublicPosition(candidate.position)
+      const start = position === 'bottom' ? size - count : 0
+      const end = position === 'top' ? count : size
+      this.pileOrder.observeRange(cardIDs, start, end)
+    }
     this.resolveConstraints()
     if (import.meta.env.DEV) {
       assertPileIdentityLedgerConsistency(this, 'revealPublicCandidate')
@@ -811,6 +842,7 @@ export class Room extends RoomBase {
    * 身份仍由暗实体承载，原实体会先原地匿名化并保留位置，再创建 detached 展示实体。
    */
   shufflePile(options: ShufflePileOptions = {}): void {
+    this.pileOrder.clear()
     const pile = this.getZone('pile')
     const discard = this.getZone('discard')
 
@@ -1062,6 +1094,7 @@ export class Room extends RoomBase {
       )
     }
 
+    const finishPileSelection = this.pileOrder.prepareMove(context)
     this.movement.sources.applyHandTotalDelta(
       context.sourceHandSeat,
       context.targetHandSeat,
@@ -1103,6 +1136,7 @@ export class Room extends RoomBase {
 
     // 账本投影也可能匿名化实体，必须先提交，再统一同步稳定索引和计数器。
     this.identity.commitPileIdentityForMove(context, pileSnapshot)
+    finishPileSelection?.()
     this.resolveConstraints()
     if (import.meta.env.DEV) {
       assertPileIdentityLedgerConsistency(this, 'moveCards')

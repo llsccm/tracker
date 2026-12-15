@@ -163,11 +163,15 @@ export class CardCounter {
     this.dirtyCards.add(card)
   }
 
-  /** 回收 detached 载体，身份索引由接管它的物理槽继续复用。 */
+  /** 回收范围载体，身份回到 UNKNOWN，后续物化仍复用同一份索引。 */
   removeCard(card: Card): void {
     this.removeCardStatus(card)
     this.registeredCards.delete(card)
     this.dirtyCards.delete(card)
+    if (this.room.unlocatedIdentities.has(card.id)) {
+      this.registerIdentity(card.id).status = CARD_INSTANCE_STATUS.UNKNOWN
+      this.statusIndexCache[CARD_INSTANCE_STATUS.UNKNOWN].add(card.id)
+    }
   }
 
   /**

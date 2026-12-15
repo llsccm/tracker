@@ -8,6 +8,18 @@ import {
 import { createTestRoom } from '../helpers/room'
 
 describe('getPublicEndpointCards 位置归一化', () => {
+  it.each([
+    { position: POSITION_TOP, depths: [5, 3] },
+    { position: POSITION_BOTTOM, depths: [3, 5] }
+  ])('暗取按端点 $position 遍历指定范围，保留明牌与范围外暗槽', ({ position, depths }) => {
+    const { room } = createTestRoom({ cardIDs: [1, 2, 3, 4, 5, 6] })
+    const pile = room.getZone('pile')
+    const before = [...pile.cards]
+    room.materialize(1, before[4])
+    expect(pile.removeHidden(3, position, 3)).toEqual(depths.map((index) => before[index]))
+    expect(pile.cards).toEqual([before[0], before[1], before[2], before[4]])
+  })
+
   it('未注册公共区没有端点，揭示只确认身份且不移动实体', () => {
     const { room } = createTestRoom({ cardIDs: [1, 2] })
     const pileBefore = [...room.getZone('pile').cards]

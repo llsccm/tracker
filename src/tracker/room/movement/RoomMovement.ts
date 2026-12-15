@@ -49,6 +49,7 @@ export class RoomMovement {
 
   /** 按来源解析整批已知牌，再统一恢复追踪与确认身份。 */
   resolveKnownMoveCards(context: RoomMoveContext): void {
+    if (!context.knownIDs.length) return
     const resolution = this.knownSources.resolve(context)
     this.knownSources.confirm(context, resolution)
   }
@@ -148,16 +149,18 @@ export class RoomMovement {
       })
     }
 
-    // 若来源公共区已有候选牌，摸入手牌时把公共候选转化为目标玩家手牌候选。
-    this.candidates.propagatePublicCandidatesToHand({
-      fromZone,
-      fromPosition,
-      toZone,
-      targetSeat: targetHandSeat,
-      subZone,
-      count: handMoveCount,
-      sourceEvent
-    })
+    // 端点摸牌会消费该端的范围候选。检索或选牌按各自的来源范围处理。
+    if (!context.pileSelection || context.sourceCards?.length) {
+      this.candidates.propagatePublicCandidatesToHand({
+        fromZone,
+        fromPosition,
+        toZone,
+        targetSeat: targetHandSeat,
+        subZone,
+        count: handMoveCount,
+        sourceEvent
+      })
+    }
   }
 
   /**

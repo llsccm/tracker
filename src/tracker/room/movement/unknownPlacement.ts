@@ -13,6 +13,7 @@ import type { Room } from '@/tracker/Room'
 import type { RoomMovementCandidates } from './candidates'
 import type { RoomMovementSources } from './sources'
 import { registerPopupSpaceCards } from './popupSpaces'
+import { isUnconstrainedPileToHand } from './context'
 import type { RoomMoveContext } from './types'
 
 /** Unknown-identity movement stage; source taking and target-specific gap rules stay distinct. */
@@ -76,7 +77,11 @@ export class RoomMovementUnknownPlacement {
         )
       })
 
-      if (movedUnknownCards.length > 0 && targetSeats.length > 0) {
+      const constraintCreated =
+        movedUnknownCards.length > 0 &&
+        targetSeats.length > 0 &&
+        !isUnconstrainedPileToHand(context)
+      if (constraintCreated) {
         this.room.createConstraintGroup({
           id: combinationID ?? undefined,
           cards: movedUnknownCards,
@@ -100,7 +105,7 @@ export class RoomMovementUnknownPlacement {
           knownSourceCardIDs: movedUnknownCards
             .filter((card) => card.isKnown === true)
             .map((card) => card.id),
-          constraintCreated: movedUnknownCards.length > 0 && targetSeats.length > 0
+          constraintCreated
         })
       }
 

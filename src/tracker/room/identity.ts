@@ -35,7 +35,7 @@ export class RoomIdentity {
     const cardIDs = context.pileIdentityEvent?.protocol.CardIDs ?? context.knownIDs
     if (
       getMoveZone(context.from) !== 'pile' ||
-      cardIDs.some((id) => id > 0) ||
+      context.unknownCount <= 0 ||
       context.moveType !== MOVE_TYPE.DRAW
     ) {
       return { pileCountBefore, knownPileDrawCards: [] }
@@ -50,7 +50,9 @@ export class RoomIdentity {
           : pileCards.slice(-count)
     return {
       pileCountBefore,
-      knownPileDrawCards: sourceCards.filter((card) => card.id > 0 && card.isKnown)
+      knownPileDrawCards: sourceCards.filter(
+        (card) => card.id > 0 && card.isKnown && !cardIDs.includes(card.id)
+      )
     }
   }
 
@@ -75,10 +77,13 @@ export class RoomIdentity {
       cardCount: event?.cardCount ?? context.cardCount,
       pileCountBefore: snapshot.pileCountBefore,
       anonymousPileConsumptionCount:
-        fromZone === 1 && cardIDs.length === 0
+        fromZone === 1
           ? Math.max(
               0,
-              snapshot.pileCountBefore - pileCountAfter - knownPileIdentityIDsConsumed.length
+              snapshot.pileCountBefore -
+                pileCountAfter -
+                cardIDs.length -
+                knownPileIdentityIDsConsumed.length
             )
           : undefined,
       knownPileIdentityIDsConsumed,
@@ -362,14 +367,7 @@ export class RoomIdentity {
         // 精确来源槽已经提供了比范围候选更强的位置证据。迁移约束引用，随后由移动/揭示
         // 落区收口候选；保留 target 本身，避免替换匿名槽或凭空多出物理实体。
         room.constraints.replaceCardInConstraintGroups(existing, target)
-        existing.isKnown = false
-        existing.moveToPublicZone('outside')
-        room.notifyCardChanged(existing, { type: 'detached-identity-materialized' })
-        room.counter?.removeCard(existing)
-        room.detachedKnownCards.delete(existing)
-        room.suspendedKnownCards.delete(existing)
-        room.cardIndex.delete(cardID)
-        room.unlocatedIdentities.add(cardID)
+        room.releaseDetachedKnownCard(existing)
         return this.materialize(cardID, target)
       }
       // target 只有在匿名时才可承接已有身份。若 target 是其它正 ID，即使其牌面未公开，

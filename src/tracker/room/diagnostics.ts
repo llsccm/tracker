@@ -67,7 +67,7 @@ export class RoomDiagnostics {
 /**
  * 仅在 Room 物理状态与身份账本都完成事务后检查最终分区。
  * 低层物化和揭示允许分阶段写入，不应在尚未提交账本时调用。
- * 每个 cohort 身份必须恰好由未定位池或 suspended 展示实体承载，牌堆不得保留正 ID 暗实体。
+ * cohort 身份由未定位池、暂停载体或牌序约束的范围载体承载，牌堆只保存匿名槽和精确明牌。
  */
 export function assertPileIdentityLedgerConsistency(
   room: Room,
@@ -86,7 +86,12 @@ export function assertPileIdentityLedgerConsistency(
     {
       deckIdentityIDs: room.deckIdentities,
       unlocatedIdentityIDs: room.unlocatedIdentities,
-      suspendedIdentityIDs
+      suspendedIdentityIDs,
+      detachedIdentityIDs: new Set(
+        Array.from(room.detachedKnownCards, (card) => card.id).filter((id) =>
+          room.pileOrder.tracks(id)
+        )
+      )
     }
   )
   const hiddenPileIdentityIDs = pile.cards

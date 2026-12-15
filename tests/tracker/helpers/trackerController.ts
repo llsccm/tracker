@@ -108,6 +108,19 @@ export function protocolMove(overrides: Partial<RawMoveCardEvent> = {}): RawMove
   }
 }
 
+export function quanBianViewMove(cardCount: number, cardIDs: number[] = []): RawMoveCardEvent {
+  return protocolMove({
+    SpellID: 7011,
+    MoveType: 21,
+    FromZone: 1,
+    ToZone: 1,
+    FromID: 255,
+    ToID: 255,
+    CardCount: cardCount,
+    CardIDs: cardIDs
+  })
+}
+
 export function returnToPileMove(overrides: Partial<RawMoveCardEvent> = {}): RawMoveCardEvent {
   return protocolMove({
     FromZone: 5,

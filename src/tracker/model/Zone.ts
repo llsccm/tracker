@@ -6,6 +6,7 @@ import {
 import type { Card } from './Card'
 import type { Room } from '@/tracker/Room'
 import type { PublicPosition, PublicZoneName } from '@/tracker/types'
+import { recordTraversal } from '@/tracker/traversalStats'
 import { ExchangeBatch } from './ExchangeBatch'
 
 /**
@@ -180,6 +181,34 @@ export class Zone {
     if (toRemoveCount > 0) this.room.markPublicZoneDirty(this.zoneID)
 
     return popped
+  }
+
+  /** 在从牌顶起算的窗口内，按指定方向取暗槽。 */
+  removeHidden(
+    count: number,
+    position: PublicPosition,
+    topCount = this._orderedCards.length
+  ): Card[] {
+    const cards = this._orderedCards
+    const first = Math.max(0, cards.length - topCount)
+    const fromBottom = position === POSITION_BOTTOM
+    const indices: number[] = []
+    let visited = 0
+    for (
+      let index = fromBottom ? first : cards.length - 1;
+      index >= first && index < cards.length && indices.length < count;
+      index += fromBottom ? 1 : -1
+    ) {
+      if (import.meta.env.DEV) visited++
+      if (!cards[index].isKnown) indices.push(index)
+    }
+    if (import.meta.env.DEV) recordTraversal('zone:selectHidden', visited)
+    const selected = indices.map((index) => cards[index])
+    // 先删较大的下标，返回的实体仍按取牌顺序排列。
+    if (position === POSITION_BOTTOM) indices.reverse()
+    for (const index of indices) cards.splice(index, 1)
+    if (selected.length) this.room.markPublicZoneDirty(this.zoneID)
+    return selected
   }
 
   /**
