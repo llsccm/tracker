@@ -23,6 +23,7 @@ import { getPlayerCardsSnapshot } from '@/tracker/projection/playerSnapshot'
 
 interface ReplayMoveContext {
   game: GameState
+  room: Room
   CardIDs: number[]
   CardCount: number
   FromID: number
@@ -759,7 +760,7 @@ function applyMoveCard(
   context: TrackerProtocolReplayContext,
   record: RecordedTrackerProtocol
 ): ApplyTrackerProtocolResult {
-  requireReadyRoom(context, record, '同步移动协议')
+  const room = requireReadyRoom(context, record, '同步移动协议')
   const move = readMove(record)
   const notes: string[] = []
   const rawMove = { ...move, isSend: isTruthyProtocol(record.payload.isSend) }
@@ -775,6 +776,7 @@ function applyMoveCard(
   const normalizedEvent = normalizeMoveEvent(normalizedMove, rawMove)
   const moveContext: ReplayMoveContext = {
     game: context.gameState,
+    room,
     CardIDs: [...normalizedMove.CardIDs],
     CardCount: move.CardCount,
     FromID: move.FromID,
@@ -1047,18 +1049,15 @@ function applyJiaoYuState(context: ReplayMoveContext): string | null {
   if (!(colors instanceof Set) || colors.size === 0) return null
 
   const markSpellID = Number(context.FromID || context.SpellID)
-  const markCards =
-    context.game.room
-      ?.refreshPlayerSnapshot()
-      .filter(
-        (card) =>
-          card.location === 'player' &&
-          card.subZone === 'mark' &&
-          Number(card.spellID) === markSpellID &&
-          card.isKnown &&
-          card.id > 0 &&
-          colors.has(card.color)
-      ) ?? []
+  const markCards = getPlayerCardsSnapshot(context.room).filter(
+    (card) =>
+      card.location === 'player' &&
+      card.subZone === 'mark' &&
+      Number(card.spellID) === markSpellID &&
+      card.isKnown &&
+      card.id > 0 &&
+      colors.has(card.color)
+  )
   const spellCardIDs = markCards.map((card) => card.id)
   if (spellCardIDs.length === context.CardCount) {
     context.CardIDs.splice(0, context.CardIDs.length, ...spellCardIDs)

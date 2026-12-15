@@ -69,6 +69,11 @@ PowerShell、编码和文件路径写法按 [`commands.md`](commands.md) 与 Ser
 元数据声明位于 `skill/protocolSubscriptions.ts`。新增协议输入时同时更新对应声明和回放处理器，
 声明仅决定是否录制及保留字段，不改变真实对局的协议分发。
 
+回放移动上下文显式保存 Controller 返回的就绪 Room，玩家区查询使用
+`getPlayerCardsSnapshot(room)`，不经 `GameState.room` 的窄接口访问完整 Room。
+身份数量写入通过 RoomIdentity 门面；一致性回归可构造实体身份与索引不一致，
+不直接修改只读 `cardIndex` 或 `pileIdentityLedger` 读面。
+
 每行是一个对象，至少包含：
 
 ```json
