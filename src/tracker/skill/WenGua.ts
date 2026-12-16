@@ -1,8 +1,8 @@
 import { getMovePosition } from '@/tracker/helper/moveEndpoint'
 import { POSITION_BOTTOM, POSITION_TOP } from '../candidate/cardPositions'
 import { MOVE_TYPE } from '../protocol/MoveEventNormalizer'
-import type { Room } from '../Room'
-import type { CardID, SeatID } from '../types'
+import type { SkillRoomContext } from '../room/contracts'
+import type { CardID, SeatID } from '../types/primitives'
 import { hasPositiveID, patchEvent, type MoveEventDraft } from './moveEventUtils'
 
 const WEN_GUA_SPELL_ID = 780
@@ -14,7 +14,10 @@ interface WenGuaCandidateState {
 }
 
 /** 只记录交牌前的已知候选集合，防止回堆时扩散接收者原有明牌。 */
-export function decorateWenGuaCandidateSource(event: MoveEventDraft, room: Room): MoveEventDraft {
+export function decorateWenGuaCandidateSource(
+  event: MoveEventDraft,
+  room: SkillRoomContext
+): MoveEventDraft {
   const pending = room.readSkillState<WenGuaCandidateState>(WEN_GUA_SPELL_ID)
   // 已确认交牌/回堆消息相邻；每条问卦移动消费旧记录，新交牌再建立自己的来源名单。
   if (pending) room.deleteSkillState(WEN_GUA_SPELL_ID)

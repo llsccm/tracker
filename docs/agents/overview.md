@@ -84,3 +84,5 @@
     - `date.js` / `timer.js` / `index.js`：日期、定时器与通用工具
 
 ---
+
+记牌器类型层按 `src/tracker/types/` 分层，`types.ts` 保留兼容导出。身份写入门面为 `room/identity.ts`，洗牌为 `room/shuffle.ts`，玩家投影同步为 `projection/playerViewSync.ts`；账本快照与诊断位于 `identity/`。模型、投影、求解器和技能分别依赖窄协作契约，完整 Room 类型不进入底层模块。

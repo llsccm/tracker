@@ -1,8 +1,8 @@
 import { BaseCard } from '../model/BaseCard'
 import { recordTraversal } from '../traversalStats'
-import type { Room } from '../Room'
+import type { ProjectionRoomView } from '../room/contracts'
 import type { DirtyCardCursor } from './DirtyCardLog'
-import type { CardID } from '../types'
+import type { CardID } from '../types/primitives'
 import type { Card } from '../model/Card'
 
 export const CARD_INSTANCE_STATUS = {
@@ -18,15 +18,13 @@ export const CARD_INSTANCE_STATUSES = [
   CARD_INSTANCE_STATUS.DISCARD,
   CARD_INSTANCE_STATUS.REMOVED
 ] as const
+import type { CardInstanceStatus } from './types'
+export type { CardInstanceStatus } from './types'
 
-export type CardInstanceStatus = (typeof CARD_INSTANCE_STATUSES)[number]
 type CardIDSet = Set<CardID>
-export type QueryDimension =
-  | 'nameIndex'
-  | 'colorIndex'
-  | 'numberIndex'
-  | 'typeIndex'
-  | 'statusIndex'
+import type { QueryDimension } from './types'
+export type { QueryDimension } from './types'
+
 type CardQuery = {
   dimension: QueryDimension
   key: string | number
@@ -54,7 +52,7 @@ export class CardInstance extends BaseCard {
  * 负责解析 Room 中的 Card 状态，生成 Qcard 查询面板所需的分类索引和过滤集
  */
 export class CardCounter {
-  declare room: Room
+  declare room: ProjectionRoomView
   declare nameIndex: Record<string, CardIDSet>
   declare colorIndex: CardIDSet[]
   declare numberIndex: CardIDSet[]
@@ -73,7 +71,7 @@ export class CardCounter {
   /**
    * @param room - 所属 Room 引用
    */
-  constructor(room: Room) {
+  constructor(room: ProjectionRoomView) {
     this.room = room
 
     // 查询条件倒排索引集

@@ -18,7 +18,7 @@ describe('命名交换批次', () => {
     expect(room.zones.get('exchange')!.cards).toEqual(original)
     room.zones.get('discard')!.add([b])
     expect(second.cards).toEqual([c])
-    room.zones.get('exchange')!.completeExchangeMove()
+    room.exchangeZone.completeExchangeMove()
     room.zones.get('exchange')!.add([b])
     expect(second.cards).toEqual([c])
     room.destroy()
@@ -72,7 +72,7 @@ describe('命名交换批次', () => {
     ])
 
     expect(first.transferTo(second, [b], 0)).toBe(true)
-    room.zones.get('exchange')!.completeExchangeMove()
+    room.exchangeZone.completeExchangeMove()
     expect(first.cards).toEqual([a])
     expect(second.cards).toEqual([b, c])
     expect(first.candidateCards).toEqual([firstCandidate])

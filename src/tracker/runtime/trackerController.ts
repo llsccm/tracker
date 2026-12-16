@@ -1,9 +1,4 @@
-import {
-  getMoveSubZone,
-  getMoveSeat,
-  getMoveZone,
-  getMovePosition
-} from '@/tracker/helper/moveEndpoint'
+import { getMoveSubZone, getMoveSeat, getMovePosition } from '@/tracker/helper/moveEndpoint'
 import { POSITION_BOTTOM, POSITION_TOP } from '../candidate/cardPositions'
 import { fromPublicCandidate } from '../candidate/locationCandidate'
 import { createPublicCandidate } from '../candidate/publicCandidate'
@@ -18,24 +13,21 @@ import {
 import { Room } from '../Room'
 import type {
   CardID,
-  MoveOptions,
-  MoveEndpoint,
-  PublicMoveEndpoint,
-  PlayerMoveEndpoint,
-  NormalizedMoveEvent,
-  PatchedMoveCardFields,
   PublicPosition,
   PublicZoneName,
-  RawMoveCardEvent,
-  ReconnectGameHandSnapshot,
-  ReconnectGameSnapshot,
   SeatID,
   SeatInfo,
-  SpellID,
-  TrackerControllerOptions,
-  TrackerLogger,
-  TrackerView
-} from '../types'
+  SpellID
+} from '../types/primitives'
+import type { MoveOptions, NormalizedMoveEvent, TrackerLogger } from '../types/contracts'
+import type { TrackerControllerOptions, TrackerView } from '../types/controller'
+import type { MoveEndpoint, PublicMoveEndpoint, PlayerMoveEndpoint } from '../types/endpoints'
+import type {
+  PatchedMoveCardFields,
+  RawMoveCardEvent,
+  ReconnectGameHandSnapshot,
+  ReconnectGameSnapshot
+} from '../types/protocol'
 import { registerDefaultMoveEventHandlers } from '../skill/registerHandlers'
 import type { SkillProtocolEvent } from '../skill/protocolEvents'
 import {
@@ -555,10 +547,14 @@ export class TrackerController {
         sourceEvent: event.options.sourceEvent ?? { type: 'showCards', raw }
       })
     }
-    const zoneName = getMoveZone(to)
+    const zoneName = to.type === 'public' ? to.zone : 'outside'
     const position = getMovePosition(to)
     const sourceZoneName =
-      event.from.type === 'public' || event.from.type === 'outside' ? getMoveZone(event.from) : null
+      event.from.type === 'public'
+        ? event.from.zone
+        : event.from.type === 'outside'
+          ? 'outside'
+          : null
     const materializationZone =
       sourceZoneName && sourceZoneName !== zoneName ? sourceZoneName : zoneName
     const knownCards = room.resolvePublicKnownCards(
@@ -593,6 +589,14 @@ export class TrackerController {
         triggerSpellID: event.protocol.SpellID,
         cardCount: ids.length
       })
+    }
+
+    // 玩家端点的 255 表示没有具体玩家；只确认身份，不登记公共区物理关系。
+    if (to.type === 'player') {
+      knownCards.forEach((card) => card.confirmKnown())
+      room.resolveConstraints()
+      room.applyPileIdentityReveal(ids)
+      return true
     }
 
     // 牌堆同区展示描述的是端点明牌事实，不能只确认牌面而保留原随机位置。

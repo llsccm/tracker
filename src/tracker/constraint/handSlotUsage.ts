@@ -2,8 +2,8 @@ import { collectConstraintHandSlots, type ConstraintHandSlotState } from './cons
 import { collectHandSlotCardsBySeat } from './handSlotCounts'
 import type { Card } from '@/tracker/model/Card'
 import type { ConstraintGroup } from './ConstraintGroup'
-import type { Room } from '../Room'
-import type { SeatID } from '../types'
+import type { ConstraintRoomContext } from '../room/constraintContext'
+import type { SeatID } from '../types/primitives'
 import { trackerLogger } from '@/utils/logger'
 
 const MAX_BUDGET_STATES = 10000
@@ -36,7 +36,7 @@ export interface HandSlotAllocation {
  * 只读取协议事实与候选，不选择一个匹配作为身份归属，也不回写 observedHandCount。
  */
 export function computeHandSlotAllocation(
-  room: Room,
+  room: ConstraintRoomContext,
   seatIDs: Iterable<SeatID> = room.players.keys(),
   /** 收敛器可复用同一同步阶段已刷新的玩家区快照。 */
   playerCards?: Card[]
@@ -120,7 +120,10 @@ export function computeHandSlotAllocation(
 }
 
 /** 暗覆盖依赖可跨座位、跨组；仅裁剪与目标完全无关的分量，保留相交实体的传递闭包。 */
-function collectRelatedHandGroups(room: Room, targetSeats: Set<SeatID>): ConstraintGroup[] {
+function collectRelatedHandGroups(
+  room: ConstraintRoomContext,
+  targetSeats: Set<SeatID>
+): ConstraintGroup[] {
   const selected = new Set<ConstraintGroup>()
   const cards = new Set<Card>()
   const groups = [...room.constraintGroups.values()]
@@ -155,7 +158,7 @@ function collectRelatedHandGroups(room: Room, targetSeats: Set<SeatID>): Constra
  * 每张身份只计一次，同时满足所有组的剩余名额；不同座位分别计算可能上界。
  */
 function countCandidateHandSlots(
-  slots: readonly ConstraintHandSlotState[],
+  slots: readonly ConstraintHandSlotState<ConstraintGroup>[],
   seatID: SeatID,
   candidateCards: readonly Card[]
 ): number {
@@ -320,7 +323,7 @@ interface HiddenHandCoveragePackage {
 
 /** 剩余名额中明牌候选无法覆盖的部分，才由未决暗实体承接。 */
 function collectHiddenHandCoverage(
-  slots: readonly ConstraintHandSlotState[],
+  slots: readonly ConstraintHandSlotState<ConstraintGroup>[],
   countKnownSlots: (seatID: SeatID, cards: readonly Card[]) => number
 ): { coveredBySeat: Map<SeatID, number>; unresolvedSeats: Set<SeatID> } {
   const packagesByGroup = new Map<ConstraintGroup, HiddenHandCoveragePackage>()

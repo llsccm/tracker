@@ -133,7 +133,7 @@ DP 按层缓存混合基数整数状态，并原地修改、恢复容量。状�
 - **A2：玩家区增量快照**。`Room.refreshPlayerSnapshot()` 委托 `projection/playerSnapshot.ts` 按 `dirtyCardEvents` 游标维护快照；数组、成员集合、座位子集与游标只在该模块内保存，创建顺序由 Room 共享，`getPlayerCardsSnapshot(room)` 提供只读查询。事件断档时回退全量重建，DEV 环境由 `assertPlayerSnapshotConsistency(room, playerCards)` 校验。新实体通过 `Room.registerCardEntity()` 预先登记创建顺序，首次入手无需 `Room.cards.indexOf()`。
 - **分配扫描裁剪**。循环外计算观测座位，按座位子集读取玩家快照；组槽计算只保留目标手牌名额及共享实体的传递分量。
 - **手牌分配缓存**。首轮批量计算有观测手牌数的座位，后续轮次沿共享约束组传播上次分配之后的触碰座位，批量重算依赖闭包；缓存只在单次 `resolveConstraints()` 内有效。
-- **受影响座位筛选**。`pendingAllocationTouchedSeats` 累计上次分配之后的卡牌变更，分配完成后清空；约束三排他和匿名对账产生的新触碰留到下一轮。首轮处理全部已观测玩家，后续轮次跳过待重算座位依赖闭包以外的玩家；待重算集合为空时，稳定末轮不再计算分配或组依赖闭包。暗实体匹配仍消费完整组集合，不能因本轮只重算部分座位而改变结果。
+- **受影响座位筛选**。`pendingAllocationTouchedSeats` 累计上次分配之后的卡牌变更，分配完成后清空；约束三排他和匿名对账产生的新触碰留到下一轮。首轮处理全部已观测玩家，后续轮次跳过待重算座位依赖闭包以外的玩家；待重算集合为空时，稳定末轮不再计算分配或组依赖闭包。暗实体匹配保留相关组的完整相交实体分量，沿共享实体扩展闭包，不能只取目标座位的单个槽。
 
 收敛器按 `dirtyCardSeq` 判断玩家快照是否需要刷新，并把已刷新的快照传给分配入口，避免在同一同步阶段重复刷新。
 观测排他若改变候选，先进入下一轮重算分配，再执行匿名补位，不能用失效快照先造实体再回收。
@@ -142,7 +142,7 @@ DP 按层缓存混合基数整数状态，并原地修改、恢复容量。状�
 URL 参数 `debugAssert=1` 会恢复逐次检查，`debugAssert=0` 会关闭收敛尾部的影子索引检查。显式调用
 `assertLocationIndexConsistency(room)` / `assertAmbiguousKnownIndexConsistency(room)` 在 DEV 环境仍会立即执行完整比对；两者从 `room/diagnostics.ts` 导入。
 
-`Room.notifyCardChanged()` 会把变更后的 `card.seats`、事件中的 `previousSeats`，以及前后 owner / resolved seat 加入 `resolveTouchedSeats`。候选缩小时，被删除的座位只能从 `previousSeats` 恢复，因此新增候选变更路径必须保留这一事件信息。
+`Room.notifyCardChanged()` 委托 `RoomConstraints.recordTouchedSeats()`，把当前 `card.seats`、事件中的 `previousSeats` 与前后 owner / resolved seat 加入私有收敛会话。候选缩小时，被删除的座位只能从 `previousSeats` 恢复，因此新增候选变更路径必须保留这一事件信息。
 
 达到不动点后，`resolveConstraints()` 依次完成：
 
@@ -163,7 +163,7 @@ URL 参数 `debugAssert=1` 会恢复逐次检查，`debugAssert=0` 会关闭收�
 - 开发构建中超过 8 轮会告警，提示可能存在虚报 `changed` 的非终止回归。
 - 循环保留 100 轮硬上限作为最后兜底；命中上限不是可接受的正常完成条件。
 
-任何会在轮内改变 `card.location`、候选集合、seat 或 owner 的新路径，都必须同时满足：状态变更可被 `changed` 观察，变更通过卡牌候选 API 发出脏事件，受影响座位进入 `resolveTouchedSeats`。
+任何会在轮内改变 `card.location`、候选集合、seat 或 owner 的新路径，都必须同时满足：状态变更可被 `changed` 观察，变更通过卡牌候选 API 发出脏事件，受影响座位进入 `RoomConstraints` 的触碰座位会话。
 
 ## 性能护栏
 
@@ -193,7 +193,7 @@ URL 参数 `debugAssert=1` 会恢复逐次检查，`debugAssert=0` 会关闭收�
 | ----------------------------- | ---------------------------------------------------------------------------------- |
 | 收敛轮数持续升高或命中上限    | setter 是否重复返回 `true`；重复建组或多座位重投影是否误当成状态变化               |
 | owner 正确但手牌/标记位置错误 | 是否把 `seats.size === 1` 当成完整位置；是否缺少 `expectedSlotsByLocation`         |
-| 某座位第二轮没有重新计算      | 候选变更事件是否携带 `previousSeats`；owner 前后座位是否进入 `resolveTouchedSeats` |
+| 某座位第二轮没有重新计算      | 候选变更事件是否携带 `previousSeats`；owner 前后座位是否进入收敛会话的触碰座位集合 |
 | 已满手牌误删标记或容器候选    | 约束三是否只删除目标座位的 hand 候选；是否错误退化为 seat 级删除                   |
 | 强锁后出现过度收敛            | 参与强锁的牌是否还有组外完整位置候选；数量约束是否创建得过早                       |
 | 收敛结果正确但索引或 UI 陈旧  | 是否遗漏脏卡牌事件、`dirtyPublicZones` 或约束组结构 dirty 标记                     |

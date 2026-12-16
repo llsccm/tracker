@@ -1,9 +1,10 @@
 import { getMoveZone, getMoveSubZone, getMoveSeat } from '@/tracker/helper/moveEndpoint'
-import type { Card } from '@/tracker/model'
+import type { Card } from '../model/Card'
 import type { GameState } from '../Game'
 import { getPositiveIDs } from '../helper/cardIDs'
-import type { Room } from '../Room'
-import type { CardID, SeatID } from '../types'
+import type { SkillStateHost } from '../room/cardHost'
+import type { SkillRoomContext } from '../room/contracts'
+import type { CardID, SeatID } from '../types/primitives'
 import { getCount, patchEvent, type MoveEventDraft } from './moveEventUtils'
 import { defineSkillState } from './skillState'
 
@@ -70,12 +71,12 @@ interface DuoQiRoleDataTargetMessage {
 const duoQiState = defineSkillState<DuoQiState>(DUO_QI_STATE_KEY)
 
 /** 只读获取当前 Room 的夺炁推断状态，不存在时不创建。 */
-export function getDuoQiState(room: Room): DuoQiState | undefined {
+export function getDuoQiState(room: SkillStateHost): DuoQiState | undefined {
   const state = duoQiState.read(room)
   return state?.active === true ? state : undefined
 }
 
-function getHandCards(room: Room, seatID: SeatID): Card[] {
+function getHandCards(room: { readonly cards: readonly Card[] }, seatID: SeatID): Card[] {
   return room.cards.filter(
     (card) => card.location === 'player' && card.subZone === 'hand' && card.seats.has(seatID)
   )
@@ -265,7 +266,11 @@ function isCardInOwnerHand(card: Card, ownerSeatID: SeatID): boolean {
   )
 }
 
-function decorateGainAll(event: MoveEventDraft, room: Room, state: DuoQiState): MoveEventDraft {
+function decorateGainAll(
+  event: MoveEventDraft,
+  room: SkillRoomContext,
+  state: DuoQiState
+): MoveEventDraft {
   const activation = state.activations.get(DUO_QI_GAIN_ALL_SPELL_ID)
   if (!activation || activation.skipInference || !activationMatchesMove(activation, event))
     return event
@@ -294,7 +299,7 @@ function decorateGainAll(event: MoveEventDraft, room: Room, state: DuoQiState): 
 
 function resolveRandomHandCandidatesForGainAll(
   event: MoveEventDraft,
-  room: Room,
+  room: SkillRoomContext,
   state: DuoQiState,
   activation: DuoQiActivation,
   sourceZone: number
@@ -402,7 +407,7 @@ function applyInitialEntitySeatReassignments(
 }
 
 function collectGainAllSourceCards(
-  room: Room,
+  room: SkillRoomContext,
   state: DuoQiState,
   targetSeatID: SeatID,
   ownerSeatID: SeatID,
@@ -426,7 +431,7 @@ function isCardInGainAllSource(card: Card, targetSeatID: SeatID, sourceZone: num
 
 function collectRecentDiscardSourceCards(
   event: MoveEventDraft,
-  room: Room,
+  room: SkillRoomContext,
   state: DuoQiState,
   activation: DuoQiActivation
 ): Card[] {
@@ -446,7 +451,7 @@ function collectRecentDiscardSourceCards(
 
 function decorateRandomDiscardGain(
   event: MoveEventDraft,
-  room: Room,
+  room: SkillRoomContext,
   state: DuoQiState
 ): MoveEventDraft {
   const activation = state.activations.get(DUO_QI_RANDOM_GAIN_SPELL_ID)
@@ -470,7 +475,7 @@ function decorateRandomDiscardGain(
   })
 }
 
-export function decorateDuoQiMove(event: MoveEventDraft, room: Room): MoveEventDraft {
+export function decorateDuoQiMove(event: MoveEventDraft, room: SkillRoomContext): MoveEventDraft {
   const state = getDuoQiState(room)
   if (!state) return event
 
@@ -525,7 +530,10 @@ function decorateRandomHandGain(event: MoveEventDraft, state: DuoQiState): MoveE
   })
 }
 
-export function decorateDuoQiKnownMove(event: MoveEventDraft, room: Room): MoveEventDraft {
+export function decorateDuoQiKnownMove(
+  event: MoveEventDraft,
+  room: SkillRoomContext
+): MoveEventDraft {
   const state = getDuoQiState(room)
   if (!state || state.pendingRandomHandGroups.length === 0) return event
 
@@ -557,7 +565,10 @@ export function decorateDuoQiKnownMove(event: MoveEventDraft, room: Room): MoveE
   })
 }
 
-export function decorateDuoQiEntitySafety(event: MoveEventDraft, room: Room): MoveEventDraft {
+export function decorateDuoQiEntitySafety(
+  event: MoveEventDraft,
+  room: SkillRoomContext
+): MoveEventDraft {
   const state = getDuoQiState(room)
   if (!state) return event
 
@@ -588,7 +599,11 @@ export function decorateDuoQiEntitySafety(event: MoveEventDraft, room: Room): Mo
   return event
 }
 
-function findInitialSeatByCard(state: DuoQiState, room: Room, cardID: CardID): SeatID | undefined {
+function findInitialSeatByCard(
+  state: DuoQiState,
+  room: SkillRoomContext,
+  cardID: CardID
+): SeatID | undefined {
   const existingSeatID = state.initialSeatByCardID.get(cardID)
   if (existingSeatID !== undefined) return existingSeatID
 
@@ -604,7 +619,7 @@ function findInitialSeatByCard(state: DuoQiState, room: Room, cardID: CardID): S
   return undefined
 }
 
-export function observeDuoQiKnownCardIDs(room: Room, cardIDs: readonly CardID[]): void {
+export function observeDuoQiKnownCardIDs(room: SkillRoomContext, cardIDs: readonly CardID[]): void {
   const state = getDuoQiState(room)
   if (!state) return
 
@@ -616,7 +631,7 @@ export function observeDuoQiKnownCardIDs(room: Room, cardIDs: readonly CardID[])
   convergeInitialSeats(state)
 }
 
-export function commitDuoQiMove(room: Room, event: MoveEventDraft): void {
+export function commitDuoQiMove(room: SkillRoomContext, event: MoveEventDraft): void {
   const state = getDuoQiState(room)
   commitRandomHandCandidates(state, event)
   finishRandomHandGroupsAfterGainAll(state, event)

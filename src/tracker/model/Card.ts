@@ -10,21 +10,17 @@ import {
   toPublicCandidate
 } from '@/tracker/candidate/locationCandidate'
 import type { LocationCandidateInput } from '@/tracker/candidate/locationCandidate'
-import type { Room } from '@/tracker/Room'
+import type { CardHost } from '../room/cardHost'
+import type { CardID, PublicZoneName, SeatID, SpellID, SubZone } from '@/tracker/types/primitives'
 import type {
-  CardID,
   LocationCandidate,
   PlayerLocationCandidate,
-  PublicCandidate,
-  PublicZoneName,
-  SeatID,
-  SpellID,
-  SubZone
-} from '@/tracker/types'
+  PublicCandidate
+} from '@/tracker/types/endpoints'
 import { getPublicCandidateLabel } from '@/tracker/candidate/publicCandidate'
 import { toSeatSet, type SeatInput } from '@/tracker/helper/seatIDs'
 
-type CardLocation = PublicZoneName | 'player' | 'suspended'
+import type { CardLocation } from '../types/primitives'
 
 interface LocationState {
   location: CardLocation
@@ -74,7 +70,7 @@ interface BindOptions {
  */
 export class Card extends BaseCard {
   declare entityID: number
-  declare room: Room
+  declare room: CardHost<Card>
   declare location: CardLocation
   declare subZone: SubZone | null
   declare isKnown: boolean
@@ -97,7 +93,7 @@ export class Card extends BaseCard {
    * @param id - 卡牌 ID
    * @param room - 所属 Room 引用
    */
-  constructor(id: CardID, room: Room) {
+  constructor(id: CardID, room: CardHost<Card>) {
     super(id) // 内部由 BaseCard 自动通过 CardConfig 单例拉取 cardInfo
     this.room = room
     this.entityID = id > 0 ? id : room.allocateAnonymousEntityID()

@@ -27,14 +27,9 @@
 import { MOVE_TYPE } from '../protocol/MoveEventNormalizer'
 import { trackerLogger } from '@/utils/logger'
 import type { Card } from '../model/Card'
-import type { Room } from '../Room'
-import type {
-  LocationCandidate,
-  OutsideLocationCandidate,
-  SeatID,
-  SpellID,
-  SubZone
-} from '../types'
+import type { SkillRoomContext } from '../room/contracts'
+import type { LocationCandidate, OutsideLocationCandidate } from '../types/endpoints'
+import type { SeatID, SpellID, SubZone } from '../types/primitives'
 import { recordTraversal } from '../traversalStats'
 import { getPositiveIDs } from '../helper/cardIDs'
 import { getCount, type MoveEventDraft, nextGroupID, patchEvent } from './moveEventUtils'
@@ -98,7 +93,7 @@ function resolveSpellID(event: MoveEventDraft): number {
 }
 
 /** 可写读取：进区登记时才创建房间账本。 */
-function ensureRoomExchangeState(room: Room): HandExchangeRoomState {
+function ensureRoomExchangeState(room: SkillRoomContext): HandExchangeRoomState {
   return handExchangeState.ensure(room, () => ({
     bySpell: {},
     nextBatchSeq: 0
@@ -106,7 +101,7 @@ function ensureRoomExchangeState(room: Room): HandExchangeRoomState {
 }
 
 /** 可写读取：确保指定 SpellID 的批次字典存在。 */
-function ensureSpellExchangeState(room: Room, spellID: number): HandExchangeSpellState {
+function ensureSpellExchangeState(room: SkillRoomContext, spellID: number): HandExchangeSpellState {
   const roomState = ensureRoomExchangeState(room)
   const key = String(spellID)
   if (!roomState.bySpell[key]) {
@@ -117,7 +112,10 @@ function ensureSpellExchangeState(room: Room, spellID: number): HandExchangeSpel
 }
 
 /** 只读读取：未登记过该 SpellID 时不创建空字典。 */
-function readSpellExchangeState(room: Room, spellID: number): HandExchangeSpellState | undefined {
+function readSpellExchangeState(
+  room: SkillRoomContext,
+  spellID: number
+): HandExchangeSpellState | undefined {
   return handExchangeState.read(room)?.bySpell[String(spellID)]
 }
 
@@ -126,7 +124,7 @@ function readSpellExchangeState(room: Room, spellID: number): HandExchangeSpellS
  * 必须在候选恢复（returnCandidateAlternatives）之后调用：候选记录已按 SpellID 隔离，
  * 过早删除该技能账本会连带丢失尚未回手的候选令牌。
  */
-function clearSpellExchangeStateIfEmpty(room: Room, spellID: number): void {
+function clearSpellExchangeStateIfEmpty(room: SkillRoomContext, spellID: number): void {
   const roomState = handExchangeState.read(room)
   if (!roomState) return
 
@@ -141,7 +139,7 @@ function clearSpellExchangeStateIfEmpty(room: Room, spellID: number): void {
  * 收集某座位当前手牌实体（明牌 + 暗实体 + 候选明牌）。
  * 优先扫 player 快照而不是 room.cards 全牌池；仍对访问量做 traversal 插桩。
  */
-function getPlayerHandCards(room: Room, seatID: SeatID): Card[] {
+function getPlayerHandCards(room: SkillRoomContext, seatID: SeatID): Card[] {
   // 装饰阶段优先复用 player 快照，避免每次进区都扫 room.cards 全牌池。
   const playerCards = room.refreshPlayerSnapshot()
   if (import.meta.env.DEV) {
@@ -182,7 +180,7 @@ function createCandidateRecord(card: Card): HandExchangeCandidateRecord | null {
  *
  * batchID 已直接保存在 locationCandidates；record 只负责恢复旧版 subZone / spellID 读面。
  */
-function projectCandidateRecord(room: Room, record: HandExchangeCandidateRecord): void {
+function projectCandidateRecord(room: SkillRoomContext, record: HandExchangeCandidateRecord): void {
   const candidates = record.card.locationCandidates
   const hasPlayerCandidate = candidates.some((candidate) => candidate.type === 'player')
   const hasBatchCandidate = candidates.some(isBatchCandidate)
@@ -213,7 +211,7 @@ function projectCandidateRecord(room: Room, record: HandExchangeCandidateRecord)
  * 候选记录取自本 SpellID 私有账本，不会波及并发的其它交换技能。
  */
 function stageCandidateAlternatives(
-  room: Room,
+  room: SkillRoomContext,
   state: HandExchangeSpellState,
   handCards: Card[],
   fromSeat: SeatID,
@@ -263,7 +261,7 @@ function stageCandidateAlternatives(
  * 只有一张牌的全部批次令牌都已返回后，才移除该 SpellID 记录并重新完全交给通用候选模型。
  */
 function returnCandidateAlternatives(
-  room: Room,
+  room: SkillRoomContext,
   state: HandExchangeSpellState,
   batchID: string,
   toSeat: SeatID,
@@ -355,7 +353,7 @@ function nextBatchID(roomState: HandExchangeRoomState, spellID: number, fromSeat
  */
 function isWholeHandExchangeStage(
   event: MoveEventDraft,
-  room: Room,
+  room: SkillRoomContext,
   fromSeat: SeatID,
   handCards: Card[]
 ): boolean {
@@ -407,7 +405,7 @@ function alignProtocolKnownCards(event: MoveEventDraft, cards: Card[]): void {
  */
 function buildExchangePatch(
   event: MoveEventDraft,
-  room: Room,
+  room: SkillRoomContext,
   cards: Card[],
   spellID: number,
   label: string,
@@ -448,7 +446,11 @@ function buildExchangePatch(
  * 流程：收集一次手牌 -> 校验整手 -> 对齐协议正 ID -> 登记批次 -> 拆明暗补丁。
  * 账本 key 使用 FromID（原持有座位），回手时协议会把同一值放回 FromID。
  */
-function stageHandToExchange(event: MoveEventDraft, room: Room, spellID: number): MoveEventDraft {
+function stageHandToExchange(
+  event: MoveEventDraft,
+  room: SkillRoomContext,
+  spellID: number
+): MoveEventDraft {
   const move = event.protocol
   const fromSeat = move.FromID
   if (!Number.isFinite(fromSeat)) return event
@@ -506,7 +508,7 @@ function stageHandToExchange(event: MoveEventDraft, room: Room, spellID: number)
  */
 function returnExchangeBatchToHand(
   event: MoveEventDraft,
-  room: Room,
+  room: SkillRoomContext,
   spellID: number
 ): MoveEventDraft {
   const move = event.protocol
@@ -567,7 +569,10 @@ function returnExchangeBatchToHand(
  * - 手牌 -> 交换区（5 -> 10）：按 FromID 登记整批；允许协议正 CardIDs（己方整手）
  * - 交换区 -> 手牌（10 -> 5）：FromID 是原持有者批次键，目标座位看 ToID
  */
-export default function decorateHandExchange(event: MoveEventDraft, room: Room): MoveEventDraft {
+export default function decorateHandExchange(
+  event: MoveEventDraft,
+  room: SkillRoomContext
+): MoveEventDraft {
   const move = event.protocol
   if (event.moveType !== MOVE_TYPE.EXCHANGE) {
     return event

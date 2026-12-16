@@ -206,7 +206,7 @@ describe('PileIdentityLedger integration', () => {
 
     const room = controller.getTrackerRoom()
     const pile = room.zones.get('pile')!
-    const ledgerApplySpy = vi.spyOn(room.pileIdentityLedger, 'applyMove')
+    const ledgerApplySpy = vi.spyOn(room.identity, 'commitShuffle')
     const replaceAllSpy = vi.spyOn(pile, 'replaceAll')
 
     try {

@@ -1,53 +1,18 @@
 import { getMoveCallbackSpellID } from '@/tracker/helper/moveEndpoint'
-import type { Card } from '@/tracker/model'
-import type { Room } from '../Room'
-import type {
-  CardID,
-  MoveRoute,
-  MoveSourceEvent,
-  NormalizedMoveEvent,
-  PatchedMoveCardFields,
-  RawMoveCardEvent,
-  PileSelection,
-  SeatID,
-  SpellID
-} from '../types'
+
+import type { SkillRoomContext } from './contracts'
+export type MoveEventHandler = SkillMoveEventHandler<SkillRoomContext>
+export type RoomSkillPlugin = SkillPluginDefinition<SkillRoomContext>
+export type { SkillHandler } from '../protocol/skillPlugin'
+import type { SkillHandler } from '../protocol/skillPlugin'
+import type { CardID, SeatID, SpellID } from '../types/primitives'
+import type { PileSelection } from '../types/endpoints'
+import type { PatchedMoveCardFields, RawMoveCardEvent } from '../types/protocol'
+import type { NormalizedMoveEvent } from '../types/contracts'
 import type { PendingSkillMove, SkillProtocolEvent } from '../skill/protocolEvents'
 import { summarizeMoveEvent } from '../helper/moveSummary'
 import { trackerLogger } from '@/utils/logger'
-import type { SkillMoveRules, SkillProtocolSubscription } from '../protocol/skillRules'
-
-export type MoveEventHandler = (
-  event: NormalizedMoveEvent,
-  room: Room
-) => NormalizedMoveEvent | null | undefined | void
-
-export type SkillHandler = (
-  card: Card,
-  context: MoveRoute & { sourceEvent?: MoveSourceEvent }
-) => unknown
-
-export interface RoomSkillPlugin extends SkillMoveRules {
-  readonly id: string
-  readonly spellIDs?: readonly (SpellID | '*')[]
-  readonly protocolSubscription?: SkillProtocolSubscription
-  readonly excludesGenericHandExchange?: boolean
-  readonly pileSelectionRule?: (
-    room: Room,
-    seatID: SeatID,
-    spellID: SpellID
-  ) => PileSelection | undefined
-  beforeNormalizeMove?: (
-    patched: PatchedMoveCardFields,
-    raw: Readonly<RawMoveCardEvent>,
-    room: Room
-  ) => 'defer' | void
-  decorateMove?: MoveEventHandler
-  afterMoveCommitted?: (event: NormalizedMoveEvent, room: Room) => void
-  onCardsRevealed?: (cardIDs: readonly CardID[], room: Room) => void
-  onProtocolEvent?: (event: SkillProtocolEvent, room: Room) => PendingSkillMove | void
-  onDeckInitialized?: (room: Room) => void
-}
+import type { SkillMoveRules } from '../protocol/skillRules'
 
 /** 处理器注册与装饰顺序集中管理，不拥有任何卡牌推断状态。 */
 export class RoomMoveEvents {
@@ -55,7 +20,7 @@ export class RoomMoveEvents {
   private readonly plugins = new Map<string, RoomSkillPlugin>()
   private legacySequence = 0
 
-  constructor(private readonly room: Room) {}
+  constructor(private readonly room: SkillRoomContext) {}
 
   get skillHandlers(): ReadonlyMap<SpellID, SkillHandler> {
     return this.skills
@@ -220,3 +185,5 @@ export class RoomMoveEvents {
     this.legacySequence = 0
   }
 }
+
+import type { SkillMoveEventHandler, SkillPluginDefinition } from '../protocol/skillPlugin'

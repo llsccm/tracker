@@ -1,4 +1,5 @@
-import type { CardID, RawMoveCardEvent, SeatID, SpellID } from '../types'
+import type { CardID, SeatID, SpellID } from '../types/primitives'
+import type { RawMoveCardEvent } from '../types/protocol'
 
 export interface SkillUseSpellMessage {
   SpellID: SpellID

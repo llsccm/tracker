@@ -107,7 +107,7 @@ describe('GsCUpdateRoleDataExNtf 3709 相邻消息补全', () => {
     const sourceCards = [...source.cards]
     const allCards = [...room.cards]
     const move = vi.spyOn(room, 'moveCards')
-    const ledgerMove = vi.spyOn(room, 'applyPileIdentityMove')
+    const ledgerMove = vi.spyOn(room.identity, 'applyPileIdentityMove')
     gain({ FromZone: fromZone, CardCount: 2 })
     expect(getHandIDs(room)).toEqual([])
     expect(room.getPlayer(2)?.observedHandCount).toBe(0)
@@ -164,7 +164,7 @@ describe('GsCUpdateRoleDataExNtf 3709 相邻消息补全', () => {
     const sourceCount = source.cards.length
     const newID = fromZone === 1 ? 40 : 20
     const move = vi.spyOn(room, 'moveCards')
-    const ledgerMove = vi.spyOn(room, 'applyPileIdentityMove')
+    const ledgerMove = vi.spyOn(room.identity, 'applyPileIdentityMove')
 
     gain({ FromZone: fromZone })
     receive([10, newID])
@@ -311,7 +311,7 @@ describe('GsCUpdateRoleDataExNtf 3709 相邻消息补全', () => {
       })
     )
     const move = vi.spyOn(room, 'moveCards')
-    const ledgerMove = vi.spyOn(room, 'applyPileIdentityMove')
+    const ledgerMove = vi.spyOn(room.identity, 'applyPileIdentityMove')
 
     receive(remainingIDs)
 
@@ -338,7 +338,7 @@ describe('GsCUpdateRoleDataExNtf 3709 相邻消息补全', () => {
     const { controller, room, gain, receive } = createGuiFuHarness()
     controller.syncTrackerMove(protocolMove({ CardIDs: [40], ToID: 2 }))
     const move = vi.spyOn(room, 'moveCards')
-    const ledgerMove = vi.spyOn(room, 'applyPileIdentityMove')
+    const ledgerMove = vi.spyOn(room.identity, 'applyPileIdentityMove')
 
     receive([])
 

@@ -1,5 +1,6 @@
-import type { Room } from '../Room'
-import type { CardID, PatchedMoveCardFields } from '../types'
+import type { SkillRoomContext } from '../room/contracts'
+import type { CardID } from '../types/primitives'
+import type { PatchedMoveCardFields } from '../types/protocol'
 import { defineStoredCardsPlugin, recordSharedCardIDs } from './storedCardsPlugin'
 
 export const zeXingPlugin = defineStoredCardsPlugin({
@@ -9,7 +10,7 @@ export const zeXingPlugin = defineStoredCardsPlugin({
   record: recordSharedCardIDs
 })
 
-function handleZeXing(patched: PatchedMoveCardFields, room: Room): void {
+function handleZeXing(patched: PatchedMoveCardFields, room: SkillRoomContext): void {
   const spellCards = room.readSkillState<CardID[]>(patched.SpellID)
 
   if (

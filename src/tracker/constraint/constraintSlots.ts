@@ -1,7 +1,15 @@
 import { createLocationCandidateKey } from '../candidate/locationCandidate'
 import type { Card } from '@/tracker/model/Card'
-import type { ConstraintGroup, SlotCountRange } from './ConstraintGroup'
-import type { LocationCandidate } from '../types'
+interface SlotCountRange {
+  readonly min: number
+  readonly max: number
+}
+export interface ConstraintSlotGroup {
+  readonly cards: ReadonlySet<Card>
+  readonly expectedSlotsByLocation: ReadonlyMap<string, SlotCountRange>
+  getExpectedLocation(key: string): LocationCandidate | null
+}
+import type { LocationCandidate } from '../types/endpoints'
 
 export interface ConstraintSlotState {
   location: LocationCandidate
@@ -12,8 +20,10 @@ export interface ConstraintSlotState {
   remainingMax: number
 }
 
-export interface ConstraintHandSlotState extends ConstraintSlotState {
-  group: ConstraintGroup
+export interface ConstraintHandSlotState<
+  TGroup extends ConstraintSlotGroup = ConstraintSlotGroup
+> extends ConstraintSlotState {
+  group: TGroup
 }
 
 /** 消元、明牌槽位与暗实体覆盖共用的位置占用读面，不修改牌或组。 */
@@ -52,10 +62,10 @@ export function getConstraintSlotState(
   }
 }
 
-export function collectConstraintHandSlots(
-  groups: Iterable<ConstraintGroup>
-): ConstraintHandSlotState[] {
-  const slots: ConstraintHandSlotState[] = []
+export function collectConstraintHandSlots<TGroup extends ConstraintSlotGroup>(
+  groups: Iterable<TGroup>
+): ConstraintHandSlotState<TGroup>[] {
+  const slots: ConstraintHandSlotState<TGroup>[] = []
   for (const group of groups) {
     group.expectedSlotsByLocation.forEach((count, key) => {
       const location = group.getExpectedLocation(key)

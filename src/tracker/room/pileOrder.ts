@@ -12,9 +12,9 @@ import {
   type PileOrderGroup
 } from '../constraint/pileOrder'
 import { MOVE_TYPE } from '../protocol/MoveEventNormalizer'
-import type { Card } from '../model'
-import type { Room } from '../Room'
-import type { CardID, SeatID } from '../types'
+import type { Card } from '../model/Card'
+import type { RoomContext } from './contracts'
+import type { CardID, SeatID } from '../types/primitives'
 import { recordTraversal } from '../traversalStats'
 import type { RoomMoveContext } from './movement/types'
 
@@ -48,7 +48,7 @@ export class RoomPileOrder {
   /** 无法保留联合牌序时，只保留本次暗取的候选与名额，由 ConstraintGroup 管理。 */
   private slots?: ConstraintGroup
 
-  constructor(private readonly room: Room) {}
+  constructor(private readonly room: RoomContext) {}
 
   tracks(id: CardID): boolean {
     if (this.group) return this.group.ids.includes(id)
@@ -83,7 +83,7 @@ export class RoomPileOrder {
       }
     }
     if (released.length)
-      this.room.pileIdentityLedger.anonymizeKnownPileIdentities(released, 'pileSelection:clear')
+      this.room.identity.anonymizeKnownPileIdentities(released, 'pileSelection:clear')
   }
 
   prepareMove(context: RoomMoveContext): (() => void) | undefined {
@@ -216,7 +216,7 @@ export class RoomPileOrder {
         next.rows.some((row) => row[i] < 0)
     )
     if (departures.length)
-      this.room.pileIdentityLedger.anonymizeKnownPileIdentities(departures, 'pileSelection:draw')
+      this.room.identity.anonymizeKnownPileIdentities(departures, 'pileSelection:draw')
     return () => {
       if (pile.length === size - cardCount) this.project()
       else this.clear()
@@ -225,7 +225,7 @@ export class RoomPileOrder {
 
   private captureSelection(
     context: RoomMoveContext,
-    pile: Card[],
+    pile: readonly Card[],
     width: number
   ): PileOrderGroup[] {
     const sources = this.group ? [this.group] : []
@@ -268,12 +268,11 @@ export class RoomPileOrder {
       const id = this.room.anonymizeLocatedIdentity(card, 'pileSelection')
       if (id !== null) released.push(id)
     }
-    if (released.length)
-      this.room.pileIdentityLedger.anonymizeKnownPileIdentities(released, 'pileSelection')
+    if (released.length) this.room.identity.anonymizeKnownPileIdentities(released, 'pileSelection')
     return sources
   }
 
-  private captureRange(card: Card, pile: Card[]): PileOrderGroup | undefined {
+  private captureRange(card: Card, pile: readonly Card[]): PileOrderGroup | undefined {
     const rows: number[][] = []
     if (import.meta.env.DEV) recordTraversal('pileSelection:publicRange', pile.length)
     for (let depth = 0; depth < pile.length; depth++) {
@@ -412,7 +411,7 @@ export class RoomPileOrder {
       ['outside', revealedInHand]
     ] as const) {
       if (cardIDs.length)
-        ledger.applyReveal({
+        this.room.identity.commitReveal({
           cardIDs,
           location,
           pileCountAfter: pile.length,
@@ -422,7 +421,7 @@ export class RoomPileOrder {
   }
 
   private setSlots(
-    cards: Card[],
+    cards: readonly Card[],
     slots: Map<string, { min: number; max: number }>,
     seats: SeatID[]
   ): void {
@@ -435,7 +434,7 @@ export class RoomPileOrder {
     })
   }
 
-  private bind(id: CardID, position: number, pile: Card[]): boolean {
+  private bind(id: CardID, position: number, pile: readonly Card[]): boolean {
     const existing = this.room.cardIndex.get(id)
     if (position >= 0) {
       const slot = pile[pile.length - 1 - position]

@@ -2,8 +2,8 @@ import { UI } from './state'
 import { trackerLogger } from '@/utils/logger'
 import { ORDER_LABELS } from './helper/seatLabel'
 import type { Player } from './model/Player'
-import type { Room } from './Room'
-import type { SeatID } from './types'
+import type { GameRoomContext } from './room/gameContext'
+import type { SeatID } from './types/primitives'
 
 export { ORDER_LABELS } from './helper/seatLabel'
 
@@ -50,7 +50,7 @@ export class GameState {
   declare configHandCards: unknown[]
   declare configHandCardsMode: string
   declare configHandCardsRejected: boolean
-  declare room: Room | null
+  declare room: GameRoomContext | null
   declare seatIDs: SeatID[]
   declare orderIDs: SeatID[]
   /** 己方座位 比如22 队友明牌 */
@@ -94,7 +94,7 @@ export class GameState {
     this.resetConfigHandCards()
   }
 
-  bindRoom(room: Room | null): void {
+  bindRoom(room: GameRoomContext | null): void {
     const nextRoom = room ?? null
     if (nextRoom !== this.room) this.clearStateStore()
 
@@ -222,7 +222,7 @@ export class GameState {
     this.deleteState('spell', spellID)
   }
 
-  syncRoomSeats(room: Room | null = this.room): void {
+  syncRoomSeats(room: GameRoomContext | null = this.room): void {
     if (!room) return
     this.seatIDs = room.seatIDs.slice()
     this.size = room.size

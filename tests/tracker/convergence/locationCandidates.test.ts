@@ -1,3 +1,4 @@
+import type { LocationCandidateInput } from '@/tracker/types/endpoints'
 import { getPublicZoneConsistencyIssues } from '@/tracker/room/publicZones'
 import { describe, expect, it } from 'vitest'
 import { ConstraintGroup } from '@/tracker/constraint/ConstraintGroup'
@@ -19,7 +20,7 @@ describe('完整位置候选回归', () => {
   it('候选键查询在重排、去重、删除、落定和重置后保持一致', () => {
     const { room } = createTestRoom({ cardIDs: [1], seatIDs: [0, 3] })
     const card = getCard(room, 1)!
-    const locations = [
+    const locations: LocationCandidateInput[] = [
       playerLocation(0, 'mark', 0),
       playerLocation(3, 'hand'),
       publicLocation('pile', 'top', 3),

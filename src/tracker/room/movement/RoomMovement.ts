@@ -6,7 +6,7 @@ import {
   getMoveSeat,
   getMoveMarkSpellID
 } from '@/tracker/helper/moveEndpoint'
-import type { Room } from '@/tracker/Room'
+import type { RoomContext } from '../contracts'
 import { RoomMovementCandidates } from './candidates'
 import { RoomMovementHiddenMarks } from './hiddenMarks'
 import { RoomMovementSources } from './sources'
@@ -15,7 +15,8 @@ import { RoomMovementKnownPlacement } from './knownPlacement'
 import { createMoveContext } from './context'
 import { RoomMovementUnknownPlacement } from './unknownPlacement'
 import type { RoomMoveContext } from './types'
-import type { CardID, RoomMoveRequest } from '@/tracker/types'
+import type { CardID } from '@/tracker/types/primitives'
+import type { RoomMoveRequest } from '@/tracker/types/contracts'
 
 /**
  * Room 的移动阶段实现模块，组合来源、候选、暗置标记与已知牌阶段，不持有独立推断状态。
@@ -33,7 +34,7 @@ export class RoomMovement {
   private readonly knownPlacement: RoomMovementKnownPlacement
   private readonly unknownPlacement: RoomMovementUnknownPlacement
 
-  constructor(private readonly room: Room) {
+  constructor(private readonly room: RoomContext) {
     this.hiddenMarks = new RoomMovementHiddenMarks(room)
     this.sources = new RoomMovementSources(room, this.hiddenMarks)
     this.candidates = new RoomMovementCandidates(room)

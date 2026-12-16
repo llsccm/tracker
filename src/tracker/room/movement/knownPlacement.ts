@@ -9,9 +9,9 @@ import {
 } from '@/tracker/helper/moveEndpoint'
 import { trackerLogger } from '@/utils/logger'
 import { POSITION_TOP } from '@/tracker/candidate/cardPositions'
-import type { Card } from '@/tracker/model'
-import type { Room } from '@/tracker/Room'
-import type { CardID, PublicZoneName, SeatID } from '@/tracker/types'
+import type { Card } from '../../model/Card'
+import type { RoomContext } from '../contracts'
+import type { CardID, PublicZoneName, SeatID } from '@/tracker/types/primitives'
 import type { RoomMovementHiddenMarks } from './hiddenMarks'
 import type { RoomMovementSources } from './sources'
 import { getPlayerHandCardsBySeat } from './sourceQueries'
@@ -44,7 +44,7 @@ interface KnownPublicResidue {
 /** 已知牌来源校正、逐牌落区与旧公共槽回补；批次信息只随本次流水线传递。 */
 export class RoomMovementKnownPlacement {
   constructor(
-    private readonly room: Room,
+    private readonly room: RoomContext,
     private readonly sources: RoomMovementSources,
     private readonly hiddenMarks: RoomMovementHiddenMarks
   ) {}

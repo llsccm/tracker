@@ -1,5 +1,9 @@
 import { trackerLogger } from '@/utils/logger'
 import { reconcilePopupSpaces } from './room/movement/popupSpaces'
+import { RoomShuffle, type ShufflePileOptions } from './room/shuffle'
+import type { PileIdentityLedgerView } from './identity/types'
+import { syncPlayerViewGroups } from './projection/playerViewSync'
+import type { SkillMoveRules } from './protocol/skillRules'
 import { RoomPileOrder } from './room/pileOrder'
 import { POSITION_RANDOM } from './candidate/cardPositions'
 import type { LocationCandidateInput } from './candidate/locationCandidate'
@@ -9,15 +13,12 @@ import { GameState } from './Game'
 import { summarizeMoveContext } from './helper/moveSummary'
 import { getMoveZone } from './helper/moveEndpoint'
 import { toSeatSet } from './helper/seatIDs'
-import { getPositiveIDs } from './helper/cardIDs'
-import { Card, Player, Zone } from './model'
-import {
-  PileIdentityLedger,
-  type AmbiguousDiscardRecycleGroup,
-  type PileIdentityLedgerMove,
-  type PileIdentityRevealLocation,
-  type PileIdentityShuffleTransition
-} from './PileIdentityLedger'
+
+import { ExchangeZone } from './model/ExchangeZone'
+import { Card } from './model/Card'
+import { Player } from './model/Player'
+import { Zone } from './model/Zone'
+import type { PileIdentityLedgerMove, PileIdentityRevealLocation } from './identity/types'
 import { AmbiguousKnownIndex } from './projection/AmbiguousKnownIndex'
 import { CardCounter } from './projection/CardCounter'
 import { CardLocationIndex } from './projection/CardLocationIndex'
@@ -48,31 +49,25 @@ import type {
 } from './room/index'
 import type {
   CardID,
-  RoomMoveRequest,
-  NormalizedMoveEvent,
-  PatchedMoveCardFields,
-  RawMoveCardEvent,
   PublicPosition,
-  PublicLocationCandidate,
   PublicZoneName,
   SeatID,
   SeatInfo,
   SpellID,
-  SubZoneCandidate,
-  TrackerLogger,
-  TrackingMode,
+  TrackingMode
+} from './types/primitives'
+import type { RoomMoveRequest, NormalizedMoveEvent, TrackerLogger } from './types/contracts'
+import type {
+  PatchedMoveCardFields,
+  RawMoveCardEvent,
   ReconnectGameSnapshot,
   ReconnectGameHandSnapshot
-} from './types'
+} from './types/protocol'
+import type { PublicLocationCandidate, SubZoneCandidate } from './types/endpoints'
 import type { PendingSkillMove, SkillProtocolEvent } from './skill/protocolEvents'
 
 interface RoomOptions {
   gameState?: GameState
-}
-
-interface ShufflePileOptions {
-  cardCount?: number | null
-  ambiguousDiscardRecycleGroups?: readonly AmbiguousDiscardRecycleGroup[]
 }
 
 /**
@@ -93,35 +88,32 @@ export class Room extends RoomBase {
     return this.isDeckReady && (this.trackingMode === 'full' || this.hasProtocolPileCount)
   }
   cards: Card[] = []
-  /** 只有范围位置证据的公开身份，不占用或增加物理槽。 */
-  readonly detachedKnownCards = new Set<Card>()
-  declare private detachedIdentitySeq: number
-  private cardOrder = new WeakMap<Card, number>()
-  private trackedCardsCache: readonly Card[] | null = null
-  /** 身份推断与投影读面；物理容量继续读取 cards。 */
-  get trackedCards(): readonly Card[] {
-    if (this.detachedKnownCards.size === 0) return this.cards
-    return (this.trackedCardsCache ??= [...this.cards, ...this.detachedKnownCards])
+  readonly exchangeZone = new ExchangeZone(this)
+  get detachedKnownCards(): ReadonlySet<Card> {
+    return this.identity.detachedKnownCards
   }
-  cardIndex: Map<CardID, Card> = new Map()
-  /**
-   * 尚未绑定到任何 Card 实体的真实身份，是 deckIdentities 的动态子集。
-   * 匿名槽只表达位置与数量；身份首次揭示后从这里移除并写入 cardIndex。
-   */
-  unlocatedIdentities: Set<CardID> = new Set()
-  /**
-   * 本局已发现的真实身份全集，用作身份守恒的稳定基准。
-   * 初始来自牌组；游戏外首次出现的新身份也会加入，但不会因物化或移动而移除。
-   */
-  deckIdentities: Set<CardID> = new Set()
+  get trackedCards(): readonly Card[] {
+    return this.identity.trackedCards
+  }
+  get cardIndex(): ReadonlyMap<CardID, Card> {
+    return this.identity.cardIndex
+  }
+  get unlocatedIdentities(): ReadonlySet<CardID> {
+    return this.identity.unlocatedIdentities
+  }
+  get deckIdentities(): ReadonlySet<CardID> {
+    return this.identity.deckIdentities
+  }
   declare anonymousEntitySeq: number
-  declare zones: Map<PublicZoneName, Zone>
+  declare zones: ReadonlyMap<PublicZoneName, Zone>
   constraintGroups = new Map<string | number, ConstraintGroup>()
   declare constraintGroupSeq: number
   declare constraintGroupsDirty: boolean
   declare ambiguousKnownIndex: AmbiguousKnownIndex
   declare locationIndex: CardLocationIndex
-  suspendedKnownCards = new Set<Card>()
+  get suspendedKnownCards(): ReadonlySet<Card> {
+    return this.identity.suspendedKnownCards
+  }
   /** 最近一次 resolveConstraints 的收敛轮数；配合 maxResolveRounds 作非终止回归看门狗。 */
   declare lastResolveRounds: number
   /** 本局至今 resolveConstraints 的最大收敛轮数（可查询的 tripwire，正常 ≤2）。 */
@@ -141,15 +133,20 @@ export class Room extends RoomBase {
   declare publicZones: RoomPublicZones
   declare constraints: RoomConstraints
   declare movement: RoomMovement
-  declare pileIdentityLedger: PileIdentityLedger
+  get pileIdentityLedger(): PileIdentityLedgerView {
+    return this.identity.ledgerView
+  }
   /** 计数器 */
   declare counter: CardCounter
   /** 仅在 DEV 分支挂载；生产环境不创建诊断实例。 */
   declare private readonly diagnostics: RoomDiagnostics
-  readonly playerSnapshot = new PlayerSnapshot(this)
-  private readonly identity = new RoomIdentity(this)
-  readonly pileOrder = new RoomPileOrder(this)
-  private readonly moveEvents = new RoomMoveEvents(this)
+  readonly playerSnapshot: PlayerSnapshot = new PlayerSnapshot(this)
+  readonly identity: RoomIdentity = new RoomIdentity(this)
+  readonly pileOrder: RoomPileOrder = new RoomPileOrder(this)
+  private readonly shuffle = new RoomShuffle(this, (known) => {
+    this.hasProtocolPileCount = known
+  })
+  private readonly moveEvents: RoomMoveEvents = new RoomMoveEvents(this)
   private readonly reconnection = new RoomReconnect(this)
 
   get skillHandlers(): ReadonlyMap<SpellID, SkillHandler> {
@@ -174,7 +171,7 @@ export class Room extends RoomBase {
       ['discard', new Zone('discard', this)],
       ['exile', new Zone('exile', this)],
       ['process', new Zone('process', this)],
-      ['exchange', new Zone('exchange', this)]
+      ['exchange', this.exchangeZone]
     ])
 
     this.ambiguousKnownIndex = new AmbiguousKnownIndex(this)
@@ -198,19 +195,11 @@ export class Room extends RoomBase {
     this.isDeckReady = false
     this.hasProtocolPileCount = false
     this.cards.length = 0
-    this.detachedKnownCards.clear()
-    this.detachedIdentitySeq = 0
-    this.cardOrder = new WeakMap()
-    this.trackedCardsCache = null
-    this.cardIndex.clear()
-    this.unlocatedIdentities.clear()
-    this.deckIdentities.clear()
     this.anonymousEntitySeq = -1
-    this.pileIdentityLedger = new PileIdentityLedger(() => this.trackingMode === 'full')
+    this.identity.reset()
     this.constraintGroups.clear()
     this.constraintGroupSeq = 0
     this.constraintGroupsDirty = false
-    this.suspendedKnownCards.clear()
     this.lastResolveRounds = 0
     this.maxResolveRounds = 0
     this.dirtyCardLog.reset()
@@ -235,7 +224,7 @@ export class Room extends RoomBase {
     this.pileOrder.clear()
     this.trackingModeValue = 'degraded'
     this.players.forEach((player) => player.invalidateObservedHandCount())
-    this.pileIdentityLedger.reconcilePileCount(this.getZone('pile').cards.length)
+    this.identity.reconcilePileCount(this.getZone('pile').cards.length)
     if (snapshot) this.reconnection.restore(snapshot)
     if (!snapshot && this.isDeckReady) this.resolveConstraints()
     this.markViewDirty('tracking-mode:degraded')
@@ -256,8 +245,6 @@ export class Room extends RoomBase {
   initDeck(cardIDs: CardID[]): void {
     this.zones.forEach((zone) => zone.clear())
     this.resetMutableRoomState()
-    this.unlocatedIdentities = new Set(cardIDs.filter((id) => id > 0))
-    this.deckIdentities = new Set(this.unlocatedIdentities)
 
     // 牌堆只保存匿名物理槽，真实身份在揭示前统一留在 unlocatedIdentities。
     const pile = this.getZone('pile')
@@ -270,14 +257,14 @@ export class Room extends RoomBase {
     }
 
     pile.replaceAll(deckCards)
-    this.pileIdentityLedger.initialize(cardIDs)
+    this.identity.initialize(cardIDs)
     if (import.meta.env.DEV) {
       assertPileIdentityLedgerConsistency(this, 'initDeck')
     }
 
     this.locationIndex.rebuild(this)
     this.ambiguousKnownIndex.rebuild(Array.from(this.constraintGroups.values()))
-    this.constraints.syncViewGroups()
+    syncPlayerViewGroups(this)
     // A2：与区域索引一同 seed player 快照，使后续 resolveConstraints 走增量刷新。
     this.rebuildPlayerSnapshot()
     this.constraintGroupsDirty = false
@@ -298,24 +285,7 @@ export class Room extends RoomBase {
   applyPileIdentityMove(
     move: Omit<PileIdentityLedgerMove, 'pileCountAfter' | 'discardCountAfter'>
   ): void {
-    try {
-      const context = `move:${move.eventType}`
-
-      this.pileIdentityLedger.applyMove({
-        ...move,
-        pileCountAfter: this.getZone('pile').cards.length,
-        discardCountAfter: this.getZone('discard').cards.length
-      })
-
-      this.identity.anonymizePileCohortIdentityEntities(context)
-      if (import.meta.env.DEV) {
-        assertPileIdentityLedgerConsistency(this, context)
-      }
-    } catch (error) {
-      if (trackerLogger.enabled !== false) {
-        trackerLogger.warn('牌堆身份账本移动更新失败', { error, move })
-      }
-    }
+    return this.identity.applyPileIdentityMove(move)
   }
 
   /**
@@ -327,58 +297,7 @@ export class Room extends RoomBase {
    * 第二参数仅作为实体尚未物化时的兼容提示；一旦 Card 存在，实际位置始终优先。
    */
   applyPileIdentityReveal(cardIDs: readonly CardID[], location?: PileIdentityRevealLocation): void {
-    try {
-      const knownCardIDs = getPositiveIDs(cardIDs)
-      // 保持固定分组顺序，便于每个账本事务独立对账并输出稳定的诊断上下文。
-      const revealGroups: [PileIdentityRevealLocation, CardID[]][] = [
-        ['pile', []],
-        ['discard', []],
-        ['outside', []]
-      ]
-      const groupByLocation = new Map(revealGroups)
-
-      knownCardIDs.forEach((cardID) => {
-        const card = this.cardIndex.get(cardID)
-        // 范围身份尚未物化时，展示目标不能覆盖原有候选位置证据。
-        if (card && this.detachedKnownCards.has(card)) return
-        const actualLocation = card?.location
-        // 协议目标只是“在哪里展示”，不一定触发物理搬运；同步完成后的 Card.location
-        // 才能证明该身份是否仍在弃牌堆，并决定洗牌时是否继续计入已知弃牌身份。
-        const revealLocation: PileIdentityRevealLocation | undefined =
-          actualLocation === 'pile'
-            ? 'pile'
-            : actualLocation === 'discard'
-              ? 'discard'
-              : actualLocation
-                ? 'outside'
-                : location
-
-        // 没有实体也没有调用方位置证据时，跳过比猜成 outside 更安全；解析入口已有缺失诊断。
-        if (!revealLocation) return
-
-        groupByLocation.get(revealLocation)!.push(cardID)
-      })
-
-      for (const [revealLocation, groupedCardIDs] of revealGroups) {
-        if (groupedCardIDs.length === 0) continue
-
-        this.pileIdentityLedger.applyReveal({
-          cardIDs: groupedCardIDs,
-          location: revealLocation,
-          pileCountAfter: this.getZone('pile').cards.length,
-          discardCountAfter: this.getZone('discard').cards.length
-        })
-
-        if (import.meta.env.DEV) {
-          assertPileIdentityLedgerConsistency(this, `reveal:${revealLocation}`)
-        }
-      }
-      if (this.pileOrder.observePile(groupByLocation.get('pile')!)) this.resolveConstraints()
-    } catch (error) {
-      if (trackerLogger.enabled !== false) {
-        trackerLogger.warn('牌堆身份账本揭示更新失败', { error, cardIDs, location })
-      }
-    }
+    return this.identity.applyPileIdentityReveal(cardIDs, location)
   }
 
   /**
@@ -423,7 +342,7 @@ export class Room extends RoomBase {
     // 重连牌堆先于座位初始化时，补建玩家区索引桶，后续快照才能投影到新玩家。
     if (this.isDeckReady) {
       this.locationIndex.rebuild(this)
-      this.constraints.syncViewGroups()
+      syncPlayerViewGroups(this)
     }
     this.mainHand.refresh()
 
@@ -472,7 +391,7 @@ export class Room extends RoomBase {
     this.moveEvents.registerSkillPlugin(plugin)
   }
 
-  getSkillMoveRules(spellID: SpellID) {
+  getSkillMoveRules(spellID: SpellID): SkillMoveRules {
     return this.moveEvents.getSkillMoveRules(spellID)
   }
 
@@ -638,40 +557,20 @@ export class Room extends RoomBase {
 
   /** 所有新实体统一追加并登记顺序；不触发脏事件或改变牌的位置。 */
   registerCardEntity(card: Card): void {
-    this.cardOrder.set(card, this.cards.length)
-    this.cards.push(card)
-    this.trackedCardsCache = null
-  }
-
-  registerDetachedKnownCard(card: Card): void {
-    this.detachedKnownCards.add(card)
-    // detached 载体排在物理实体之后；重建时复用同一顺序键，不改变后续新增载体的顺序。
-    const order = 2 ** 32 + this.detachedIdentitySeq++
-    this.cardOrder.set(card, order)
-    this.trackedCardsCache = null
+    return this.identity.registerCardEntity(card)
   }
 
   /** 范围身份失去位置依据或被物理槽接管时，归还同一个 CardID。 */
   releaseDetachedKnownCard(card: Card): void {
-    if (!this.detachedKnownCards.delete(card)) return
-    this.trackedCardsCache = null
-    this.cardOrder.delete(card)
-    this.removeCardsFromConstraintGroups([card])
-    card.isKnown = false
-    card.moveToPublicZone('outside')
-    this.notifyCardChanged(card, { type: 'detached-identity-released' })
-    this.suspendedKnownCards.delete(card)
-    this.cardIndex.delete(card.id)
-    this.unlocatedIdentities.add(card.id)
-    this.counter?.removeCard(card)
+    return this.identity.releaseDetachedKnownCard(card)
   }
 
   getCardOrder(card: Card): number {
-    return this.cardOrder.get(card)!
+    return this.identity.getCardOrder(card)
   }
 
   hasCardEntity(card: Card): boolean {
-    return this.cardOrder.has(card)
+    return this.identity.hasCardEntity(card)
   }
 
   allocateAnonymousEntityID(): number {
@@ -763,30 +662,7 @@ export class Room extends RoomBase {
   }
 
   revealPublicCandidates(cardIDs: readonly CardID[], candidate: PublicLocationCandidate): Card[] {
-    const cards = cardIDs
-      .map((cardID) => this.ensureDetachedKnownIdentity(cardID))
-      .filter((card): card is Card => Boolean(card))
-    cards.forEach((card) => card.setLocationCandidates([candidate], 'revealPublicCandidate'))
-    this.pileIdentityLedger.applyReveal({
-      cardIDs: cards.map((card) => card.id),
-      location:
-        candidate.zone === 'pile' ? 'pile' : candidate.zone === 'discard' ? 'discard' : 'outside',
-      pileCountAfter: this.getZone('pile').cards.length,
-      discardCountAfter: this.getZone('discard').cards.length
-    })
-    if (candidate.zone === 'pile') {
-      const size = this.getZone('pile').cards.length
-      const count = Math.min(candidate.count ?? size, size)
-      const position = normalizePublicPosition(candidate.position)
-      const start = position === 'bottom' ? size - count : 0
-      const end = position === 'top' ? count : size
-      this.pileOrder.observeRange(cardIDs, start, end)
-    }
-    this.resolveConstraints()
-    if (import.meta.env.DEV) {
-      assertPileIdentityLedgerConsistency(this, 'revealPublicCandidate')
-    }
-    return cards
+    return this.identity.revealPublicCandidates(cardIDs, candidate)
   }
 
   markViewDirty(_reason = 'view-dirty'): void {
@@ -801,6 +677,10 @@ export class Room extends RoomBase {
    * 记录本次收敛前受影响的公共区，供 locationIndex 增量只刷新变化的公共桶。
    * 由 Zone 的有序关系变更调用；收敛尾部消费后清空。
    */
+  notifyPublicProjectionChanged(): void {
+    this.publicViewRevision += 1
+  }
+
   markPublicZoneDirty(zoneID: PublicZoneName | null | undefined): void {
     if (zoneID === null || zoneID === undefined) return
     this.dirtyPublicZones.add(zoneID)
@@ -817,192 +697,14 @@ export class Room extends RoomBase {
 
   /**
    * 将牌堆和弃牌堆中的实体牌重置后洗回牌堆。
-   * 洗牌时实际牌堆只由“剩余牌堆 + 弃牌堆”组成，不再为了协议张数补匿名占位。
+   * 洗牌按协议最终张数校准匿名槽，同时保留身份候选与可证明的原牌堆顺序。
    *
    * 发生真实弃牌洗回时，旧 cohort 中仍未出现的身份会失去原世代归因。它们必须转入
    * suspendedKnownCards 继续展示，但 suspended 只保存身份，不占用牌堆或玩家物理槽；若
    * 身份仍由暗实体承载，原实体会先原地匿名化并保留位置，再创建 detached 展示实体。
    */
   shufflePile(options: ShufflePileOptions = {}): void {
-    this.pileOrder.clear()
-    const pile = this.getZone('pile')
-    const discard = this.getZone('discard')
-
-    const normalizedCardCount =
-      options.cardCount !== null && options.cardCount !== undefined
-        ? Math.floor(options.cardCount)
-        : NaN
-    const hasProtocolPileCount = Number.isFinite(normalizedCardCount) && normalizedCardCount >= 0
-    this.hasProtocolPileCount = hasProtocolPileCount
-    const remainingPileCards = [...pile.cards]
-    const recycledCards = [...discard.cards]
-    const projectedPileCount = remainingPileCards.length + recycledCards.length
-    const targetPileCount = hasProtocolPileCount ? normalizedCardCount : projectedPileCount
-    const knownRemainingPileCards = remainingPileCards.filter(
-      (card) => card.id > 0 && card.isKnown === true
-    )
-    // 协议总数连现有明牌都容纳不了时，旧位置事实已失效，整组降级为候选而不猜测保留哪张。
-    const ambiguousRemainingPileCards =
-      knownRemainingPileCards.length > targetPileCount ? knownRemainingPileCards : []
-    const shuffleIdentityCards = [...recycledCards, ...ambiguousRemainingPileCards]
-    const knownDiscardIdentityIDsBefore = shuffleIdentityCards
-      .map((card) => card.id)
-      .filter((cardID) => cardID > 0)
-    const identityMove = {
-      eventType: 'shuffleDiscardIntoPile',
-      fromZone: 2,
-      toZone: 9,
-      cardIDs: [],
-      cardCount: targetPileCount,
-      pileCountBefore: remainingPileCards.length,
-      visiblePileIdentityIDsAfter:
-        ambiguousRemainingPileCards.length > 0
-          ? []
-          : this.identity.collectVisiblePileTopIdentityIDs(),
-      ambiguousDiscardRecycleGroups: options.ambiguousDiscardRecycleGroups
-    }
-    // 洗牌会同时关闭旧 cohort 与建立洗回批次；必须先让账本原子提交这次过渡，Room 才能
-    // 把提交结果投影成 suspended/匿名实体，避免物理状态领先于身份权威。
-    const shuffleTransition = this.applyPileIdentityShuffleBeforePhysicalMove(
-      identityMove,
-      targetPileCount,
-      Math.max(0, targetPileCount - remainingPileCards.length),
-      knownDiscardIdentityIDsBefore
-    )
-    const closesPileGeneration = shuffleTransition?.closesGeneration === true
-    const recycledIdentityIDs = new Set(
-      shuffleTransition?.recycledIdentityIDs ?? knownDiscardIdentityIDsBefore
-    )
-    const expiringIdentityIDs = shuffleTransition?.expiringIdentityIDs ?? []
-    const identityContext = `move:${identityMove.eventType}`
-    const newlySuspendedCardIDs: CardID[] = []
-
-    const rebuildPileAfterShuffle = () => {
-      // 只随机洗回弃牌堆；原本仍留在牌堆里的部分保持相对顺序，避免已知牌堆顶被误重排。
-      for (let i = recycledCards.length - 1; i > 0; i -= 1) {
-        const randomIndex = Math.floor(Math.random() * (i + 1))
-        const recycledCard = recycledCards[randomIndex]
-        recycledCards[randomIndex] = recycledCards[i]
-        recycledCards[i] = recycledCard
-      }
-
-      const rebuiltPileCards = this.publicZones.resizeShuffledPile(
-        [...recycledCards, ...remainingPileCards],
-        targetPileCount
-      )
-      pile.replaceAll(rebuiltPileCards)
-      return rebuiltPileCards
-    }
-
-    if (closesPileGeneration) {
-      // 每个过期未决身份都需要一个 suspended 展示实体；这些实体不占牌堆物理槽。
-      // 尚未物化的身份会直接按最终 suspended 状态注册，避免污染只服务既有投影的脏事件流。
-      const suspensionResult = this.identity.suspendUnresolvedPileIdentitiesForShuffle(
-        expiringIdentityIDs,
-        recycledIdentityIDs
-      )
-      newlySuspendedCardIDs.push(...suspensionResult.suspendedIdentityIDs)
-    }
-
-    if (shuffleIdentityCards.length > 0) {
-      // 无论是真实换代还是全量弃牌形态的初洗，洗回后的随机位置都不再承载正 ID；区别仅
-      // 在于前者会暂停旧世代未出现身份，后者仍把全部身份保留在 generation 0 未决集合。
-      // 全部身份都先保留到未定位分区，多余物理槽退出牌堆时不会带走候选身份。
-      shuffleIdentityCards.forEach((card) => {
-        if (card.id <= 0) return
-        this.anonymizeLocatedIdentity(card, 'shufflePile:recycledIdentity')
-      })
-    }
-
-    recycledCards.forEach((card) => card.reset())
-    this.removeCardsFromConstraintGroups(remainingPileCards)
-    this.removeCardsFromConstraintGroups(recycledCards)
-    const rebuiltPileCards = rebuildPileAfterShuffle()
-
-    const actualPileCount = pile.cards.length
-    const rebuiltPileCount = rebuiltPileCards.length
-    const discardCountAfterShuffle = discard.cards.length
-
-    // rebuiltPileCards 是本次写入 pile.replaceAll() 的实体列表；写入后它应与 pile.cards 长度一致，
-    // 且 discard 中被洗回的牌应已被 replaceAll() 从弃牌堆移除。
-    if (
-      actualPileCount !== targetPileCount ||
-      actualPileCount !== rebuiltPileCount ||
-      discardCountAfterShuffle !== 0
-    ) {
-      if (trackerLogger.enabled !== false) {
-        trackerLogger.warn('洗牌后实际牌堆实体数量不一致', {
-          reason: 'shufflePile:actualPileConsistency',
-          targetPileCount,
-          actualPileCount,
-          rebuiltPileCount,
-          discardCountAfterShuffle,
-          rebuiltPileCardIDs: rebuiltPileCards.map((card) => card.id),
-          actualPileCardIDs: pile.cards.map((card) => card.id)
-        })
-      }
-    }
-
-    if (newlySuspendedCardIDs.length > 0) {
-      if (trackerLogger.enabled !== false) {
-        trackerLogger.info('洗牌后暂停追踪旧牌堆世代中尚未出现的身份', {
-          suspendedCardIDs: newlySuspendedCardIDs,
-          activeSuspendedCardIDs: Array.from(this.suspendedKnownCards, (card) => card.id).filter(
-            (cardID) => cardID > 0
-          )
-        })
-      }
-    }
-
-    // 账本已经在物理事务前滚动；这里完成实体投影、收敛与最终态校验，事务中间态不告警。
-    this.identity.anonymizePileCohortIdentityEntities(identityContext)
-    this.detachedKnownCards.forEach((card) => {
-      card.removePublicCandidates(
-        (candidate) => candidate.zone === 'pile' || candidate.zone === 'discard'
-      )
-    })
-    this.resolveConstraints()
-    if (import.meta.env.DEV) {
-      assertPileIdentityLedgerConsistency(this, identityContext)
-    }
-  }
-
-  private applyPileIdentityShuffleBeforePhysicalMove(
-    move: Omit<PileIdentityLedgerMove, 'pileCountAfter' | 'discardCountAfter'>,
-    pileCountAfter: number,
-    discardCountBefore: number,
-    knownDiscardIdentityIDsBefore: readonly CardID[]
-  ): PileIdentityShuffleTransition | null {
-    try {
-      const result = this.pileIdentityLedger.applyMove({
-        ...move,
-        discardCountBefore,
-        knownDiscardIdentityIDsBefore,
-        pileCountAfter,
-        discardCountAfter: 0
-      })
-      if (result.committed && result.shuffleTransition) return result.shuffleTransition
-
-      if (trackerLogger.enabled !== false) {
-        trackerLogger.warn('洗牌前牌堆身份账本事务未提交，已跳过旧世代身份暂停', {
-          move,
-          pileCountAfter,
-          discardCountBefore,
-          knownDiscardIdentityIDsBefore
-        })
-      }
-    } catch (error) {
-      if (trackerLogger.enabled !== false) {
-        trackerLogger.warn('洗牌前牌堆身份账本更新失败，已跳过旧世代身份暂停', {
-          error,
-          move,
-          pileCountAfter,
-          discardCountBefore,
-          knownDiscardIdentityIDsBefore
-        })
-      }
-    }
-    return null
+    this.shuffle.shufflePile(options)
   }
 
   createConstraintGroup(options: Parameters<RoomConstraints['createConstraintGroup']>[0] = {}) {
@@ -1033,7 +735,7 @@ export class Room extends RoomBase {
   }
 
   resumeSuspendedKnownCard(card: Card) {
-    return this.constraints.resumeSuspendedKnownCard(card)
+    return this.identity.resumeSuspendedKnownCard(card)
   }
 
   /**
@@ -1070,7 +772,7 @@ export class Room extends RoomBase {
 
     // 来源明牌失去定位时，实体与身份账本一起降级，再消费本次匿名移动的数量。
     if (anonymization.pileIdentityIDs.length > 0) {
-      this.pileIdentityLedger.anonymizeKnownPileIdentities(
+      this.identity.anonymizeKnownPileIdentities(
         anonymization.pileIdentityIDs,
         'moveCards:ambiguousSource'
       )
@@ -1091,7 +793,7 @@ export class Room extends RoomBase {
     this.movement.moveKnownCardsForContext(context)
     const inferredIdentityIDs = this.identity.anonymizeRandomPileReturn(context)
     if (inferredIdentityIDs.length > 0) {
-      this.pileIdentityLedger.insertKnown(
+      this.identity.insertKnown(
         inferredIdentityIDs,
         inferredIdentityIDs.length,
         POSITION_RANDOM,
@@ -1105,7 +807,7 @@ export class Room extends RoomBase {
     })
 
     this.movement.createPublicMoveConstraintGroup(context)
-    this.getZone('exchange').completeExchangeMove()
+    this.exchangeZone.completeExchangeMove()
 
     if (this.trackingMode === 'degraded' && this.hasProtocolPileCount) {
       const expectedPileCount =

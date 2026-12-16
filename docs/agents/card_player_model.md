@@ -91,7 +91,7 @@
 - `reset()`：恢复初始牌堆状态并清空时间戳与候选。
 - `suspend(reason)` 将牌移入 suspended 状态，清除候选、玩家字段、弹窗空间与公共区关系，
   并发送 `card-suspended` 脏事件。`resume()` 恢复追踪资格并发送 `card-resumed`，
-  后续揭示或移动入口写入具体位置。RoomConstraints 同步维护 `suspendedKnownCards` 与约束组。
+  后续揭示或移动入口写入具体位置。RoomIdentity 维护 `suspendedKnownCards`，RoomConstraints 负责约束组。
 
 位置写入统一经私有 `assignLocationState()` 设置位置字段、时间戳与统一日志中的计数器状态事件；候选提交、
 owner 同步和变更事件仍由各入口控制顺序。候选协调含玩家候选时将 `location` 设为 `player` 并清理
@@ -115,7 +115,7 @@ owner 同步和变更事件仍由各入口控制顺序。候选协调含玩家�
 | `hasObservedHandCount` / `observedHandCount` | 协议或移动事件给出的手牌总数事实                                                |
 | `handCountDelta`                             | 降级且无可靠总数时的有符号差量；明确总数到达后清零，不能用作绝对手牌额度 |
 | `unknownCardCount`                           | 观测总数扣除确定明牌及候选明牌容量上界后的未知额度，可能已由暗实体覆盖          |
-| `knownHandCards`                             | 确定普通手牌明牌，由 `RoomConstraints.syncViewGroups()` 同步                    |
+| `knownHandCards`                             | 确定普通手牌明牌，由 `syncPlayerViewGroups()` 同步                               |
 | `candidateHandCards`                         | 仍属于手牌候选的已知牌，由视图同步写入                                          |
 | `equipCards` / `judgeCards`                  | 装备区与判定区视图数组                                                          |
 | `markCards`                                  | `spellID -> Card[]`，按技能隔离多个标记区                                       |
@@ -153,7 +153,7 @@ card.seats.has(seatID))`，包含匿名暗牌，适合一次性归组而不是�
   `replaceAll()` 只用于初始化、洗牌等整区重建。
 - 公共区不表达玩家手牌、装备、判定或标记区所有权；这些由 `Card.location === 'player'`
   与 `Player` 选择器表达。
-- `Zone('exchange')` 拥有命名 `ExchangeBatch`；`room.publicZones.getExchangeBatch(key)` 返回批次视图。
+- `ExchangeZone` 拥有命名 `ExchangeBatch`；`room.publicZones.getExchangeBatch(key)` 返回批次视图。
   `cards` 只返回仍在物理交换区的成员，`candidateCards` 返回带本批令牌的逻辑候选；后者不占物理槽。
   批次通过 `stage()`、`captureNextMove()`、`transferTo()` 管理引用，移动结束清除离区成员，`clear()` 随整区重建或销毁释放引用。
 - 区域 `8` 使用 `location='popup'` 与 `popupSpaceID`，完整位置 key 为 `popup:<spaceID>`，由 `popupSpaces` 持有明牌、暗槽及候选引用；
@@ -208,3 +208,5 @@ flowchart LR
 
 模型相关修改按 [`testing.md`](testing.md) 选择 `pnpm test:tracker`、类型检查、lint 与 build；
 仅修改本文档无需构建。
+
+模型宿主通过 `room/cardHost.ts` 与 `room/constraintContext.ts` 定义；Card 不依赖完整 Room 类型，展示描述由视图显式传入 Room。Zone 的有序关系私有，cards 返回只读数组，修改仅通过区域方法完成。

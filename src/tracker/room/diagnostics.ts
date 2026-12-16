@@ -1,13 +1,11 @@
 import { AmbiguousKnownIndex, toComparableAmbiguousIndex } from '../projection/AmbiguousKnownIndex'
 import type { Card } from '../model/Card'
 import { CardLocationIndex, toComparableLocationIndex } from '../projection/CardLocationIndex'
-import {
-  assertPileIdentityConsistency,
-  type PileIdentityConsistencyIssue
-} from '../PileIdentityLedger'
+import { assertPileIdentityConsistency } from '../identity/pileIdentityDiagnostics'
+import type { PileIdentityConsistencyIssue } from '../identity/types'
 import { getPublicZoneConsistencyIssues } from './publicZones'
-import type { Room } from '../Room'
-import type { CardID } from '../types'
+import type { RoomContext } from './contracts'
+import type { CardID } from '../types/primitives'
 import { trackerLogger } from '@/utils/logger'
 
 // 正常收敛 ≤2 轮，超过阈值即疑似某处虚报 changed 的非终止回归。
@@ -36,7 +34,7 @@ export class RoomDiagnostics {
   private readonly shadowIndexAssertionMode = readShadowIndexAssertionMode()
   private shadowIndexAssertionCount = 0
 
-  constructor(private readonly room: Room) {}
+  constructor(private readonly room: RoomContext) {}
 
   reset(): void {
     this.shadowIndexAssertionCount = 0
@@ -70,7 +68,7 @@ export class RoomDiagnostics {
  * cohort 身份由未定位池、暂停载体或牌序约束的范围载体承载，牌堆只保存匿名槽和精确明牌。
  */
 export function assertPileIdentityLedgerConsistency(
-  room: Room,
+  room: RoomContext,
   context = ''
 ): PileIdentityConsistencyIssue[] {
   if (!import.meta.env.DEV || room.trackingMode === 'degraded') return []
@@ -112,7 +110,7 @@ export function assertPileIdentityLedgerConsistency(
   return issues
 }
 
-export function assertIdentityReleased(room: Room, cardID: CardID, reason: string): void {
+export function assertIdentityReleased(room: RoomContext, cardID: CardID, reason: string): void {
   if (!import.meta.env.DEV) return
 
   const issues: string[] = []
@@ -129,7 +127,7 @@ export function assertIdentityReleased(room: Room, cardID: CardID, reason: strin
   }
 }
 
-export function assertConservation(room: Room, context = ''): void {
+export function assertConservation(room: RoomContext, context = ''): void {
   if (!import.meta.env.DEV) return
 
   const cardsSet = new Set(room.trackedCards)
@@ -235,7 +233,7 @@ export function assertConservation(room: Room, context = ''): void {
   }
 }
 
-export function assertPlayerSnapshotConsistency(room: Room, playerCards: Card[]): void {
+export function assertPlayerSnapshotConsistency(room: RoomContext, playerCards: Card[]): void {
   if (!import.meta.env.DEV) return
 
   const freshPlayerCards = room.trackedCards.filter((card) => card.location === 'player')
@@ -251,7 +249,7 @@ export function assertPlayerSnapshotConsistency(room: Room, playerCards: Card[])
   }
 }
 
-export function assertLocationIndexConsistency(room: Room): void {
+export function assertLocationIndexConsistency(room: RoomContext): void {
   if (!import.meta.env.DEV) return
 
   const shadow = new CardLocationIndex()
@@ -266,7 +264,7 @@ export function assertLocationIndexConsistency(room: Room): void {
   }
 }
 
-export function assertAmbiguousKnownIndexConsistency(room: Room): void {
+export function assertAmbiguousKnownIndexConsistency(room: RoomContext): void {
   if (!import.meta.env.DEV) return
 
   const groups = Array.from(room.constraintGroups.values())

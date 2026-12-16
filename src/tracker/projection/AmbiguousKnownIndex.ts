@@ -6,19 +6,14 @@ import {
   getPublicLocationCandidates,
   toPublicCandidate
 } from '../candidate/locationCandidate'
-import type { Card } from '@/tracker/model'
+import type { Card } from '../model/Card'
 import type { ConstraintGroup } from '../constraint/ConstraintGroup'
-import type { Room } from '../Room'
+import type { ProjectionRoomView } from '../room/contracts'
 import type { DirtyCardCursor } from './DirtyCardLog'
-import type { CardID, SeatID } from '../types'
+import type { CardID } from '../types/primitives'
 import { getPublicCandidateLabel } from '../candidate/publicCandidate'
-
-export interface AmbiguousKnownItem {
-  card: Card
-  candidateSeats: SeatID[]
-  groups: ConstraintGroup[]
-  description: string
-}
+import type { AmbiguousKnownItem } from './types'
+export type { AmbiguousKnownItem } from './types'
 
 /**
  * 判断一张牌是否属于"已知但归属模糊"的牌：明牌且存在完整位置候选。
@@ -32,7 +27,7 @@ export function isAmbiguousKnownCard(card: Card): boolean {
  * 已知明牌但归属仍模糊的反查索引
  */
 export class AmbiguousKnownIndex {
-  declare room: Room
+  declare room: ProjectionRoomView
   declare items: Map<CardID, AmbiguousKnownItem>
   private indexedCardIDs = new WeakMap<Card, CardID>()
   // 已消费的 dirtyCardEvents 游标；用于判断本次是否还能增量追上。
@@ -40,7 +35,7 @@ export class AmbiguousKnownIndex {
   // 带装备容器候选的明牌描述依赖装备当前座位，装备移动时需被动重算。
   declare containerDependentCards: Set<Card>
 
-  constructor(room: Room) {
+  constructor(room: ProjectionRoomView) {
     this.room = room
     this.items = new Map()
 
@@ -56,7 +51,7 @@ export class AmbiguousKnownIndex {
     if (import.meta.env.DEV && record) {
       recordTraversal('ambiguousKnownIndex:rebuild', this.room.trackedCards.length)
     }
-    this.room.publicViewRevision += 1
+    this.room.notifyPublicProjectionChanged()
     this.items.clear()
     this.indexedCardIDs = new WeakMap()
     this.containerDependentCards.clear()
@@ -115,7 +110,7 @@ export class AmbiguousKnownIndex {
       const relatedGroups = this.getRelatedGroups(item.card, groups)
       item.groups = relatedGroups
       const description = this.formatCardDescription(item.card, relatedGroups)
-      if (description !== item.description) this.room.publicViewRevision += 1
+      if (description !== item.description) this.room.notifyPublicProjectionChanged()
       item.description = description
     }
   }
@@ -158,7 +153,7 @@ export class AmbiguousKnownIndex {
       this.items.set(card.id, item)
       this.indexedCardIDs.set(card, card.id)
     }
-    if (previous || item) this.room.publicViewRevision += 1
+    if (previous || item) this.room.notifyPublicProjectionChanged()
 
     if (this.hasContainerLocationCandidates(card)) this.containerDependentCards.add(card)
     else this.containerDependentCards.delete(card)
@@ -250,8 +245,8 @@ export class AmbiguousKnownIndex {
  * 生成稳定可比较结构，供测试和 DEV 影子索引断言使用。
  */
 export function toComparableAmbiguousIndex(
-  index: AmbiguousKnownIndex,
-  room: Room = index.room
+  index: Pick<AmbiguousKnownIndex, 'items'> & { readonly room?: ProjectionRoomView },
+  room: ProjectionRoomView = index.room!
 ): unknown {
   const order = new Map<Card, number>()
   room.cards.forEach((card, cardIndex) => order.set(card, cardIndex))

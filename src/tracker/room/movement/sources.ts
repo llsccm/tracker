@@ -7,17 +7,20 @@ import {
   getMovePosition
 } from '@/tracker/helper/moveEndpoint'
 import { POSITION_BOTTOM, POSITION_TOP } from '@/tracker/candidate/cardPositions'
-import type { Card, Zone } from '@/tracker/model'
+import type { Card } from '../../model/Card'
+import type { Zone } from '../../model/Zone'
 import { MOVE_TYPE } from '@/tracker/protocol/MoveEventNormalizer'
-import type { Room } from '@/tracker/Room'
+import type { RoomContext } from '../contracts'
+import type { PlayerLocationCandidate } from '@/tracker/types/endpoints'
 import type {
-  PlayerLocationCandidate,
   PublicPosition,
   PublicZoneName,
   SeatID,
   SpellID,
   SubZone
-} from '@/tracker/types'
+} from '@/tracker/types/primitives'
+import { isPublicZoneName } from '../../types/primitives'
+import type { CardLocation } from '../../types/primitives'
 import { trackerLogger } from '@/utils/logger'
 import type { RoomMovementHiddenMarks } from './hiddenMarks'
 import {
@@ -41,7 +44,7 @@ type HiddenMarkPlaceholderAccess = Pick<
  */
 export class RoomMovementSources {
   constructor(
-    private readonly room: Room,
+    private readonly room: RoomContext,
     private readonly hiddenMarks: HiddenMarkPlaceholderAccess
   ) {}
 
@@ -209,7 +212,8 @@ export class RoomMovementSources {
    */
   isCardInPublicSource(card: Card, context: RoomMoveContext): boolean {
     const fromZone = getMoveZone(context.from)
-    const sourceZone = typeof fromZone === 'string' ? this.room.zones.get(fromZone) : undefined
+    const sourceZone =
+      fromZone !== null && isPublicZoneName(fromZone) ? this.room.zones.get(fromZone) : undefined
     return sourceZone?.cards.includes(card) === true
   }
 
@@ -546,7 +550,7 @@ export class RoomMovementSources {
   /**
    * 判断卡牌是否仍带有指定公共区候选，用于决定占位是否要保留原槽。
    */
-  hasPublicCandidateAt(card: Card, zoneID: PublicZoneName | 'suspended'): boolean {
+  hasPublicCandidateAt(card: Card, zoneID: CardLocation): boolean {
     if (!this.room.zones.has(zoneID as PublicZoneName)) return false
 
     return card.locationCandidates.some(
@@ -585,7 +589,8 @@ export class RoomMovementSources {
   swapKnownCardWithPublicSourcePlaceholder(card: Card, context: RoomMoveContext): Card | null {
     const fromZone = getMoveZone(context.from)
     const fromPosition = getMovePosition(context.from)
-    const sourceZone = typeof fromZone === 'string' ? this.room.zones.get(fromZone) : undefined
+    const sourceZone =
+      fromZone !== null && isPublicZoneName(fromZone) ? this.room.zones.get(fromZone) : undefined
     if (!sourceZone || sourceZone.cards.includes(card) || card.suspended === true) return null
 
     const previousPublicZoneEntry = Array.from(this.room.zones.entries()).find(([, zone]) => {
@@ -595,7 +600,7 @@ export class RoomMovementSources {
     // 已知身份既不在玩家区，也不在其它公共区时，没有可由来源占位回补的旧位置。
     if (!isPlayerResidue && !previousPublicZoneEntry) return null
 
-    const replacement = this.takeCardsFromPublicZone(1, fromZone, fromPosition)[0]
+    const replacement = this.takeCardsFromPublicZone(1, sourceZone.zoneID, fromPosition)[0]
     if (!replacement) return null
 
     this.room.removeCardsFromConstraintGroups([replacement])
@@ -749,7 +754,7 @@ export class RoomMovementSources {
       const id = this.room.anonymizeLocatedIdentity(card, 'bottomSearch')
       return id === null ? [] : [id]
     })
-    this.room.pileIdentityLedger.anonymizeKnownPileIdentities(released, 'bottomSearch')
+    this.room.identity.anonymizeKnownPileIdentities(released, 'bottomSearch')
     return [...selected, ...pile.removeHidden(count - selected.length, position)]
   }
 

@@ -1,12 +1,12 @@
-import type { Card } from '@/tracker/model'
-import type { Room } from '@/tracker/Room'
+import type { Card } from '../../model/Card'
+import type { RoomContext } from '../contracts'
 import { POPUP_SPACE_STATE_KEY, type PopupSpaceState } from './types'
 
 /**
  * 获取临时弹窗空间账本。
  * 区域 8 按归一化的空间 ID 保存明牌、暗槽与候选引用，不依赖玩家座位。
  */
-function getPopupSpaceState(room: Room): PopupSpaceState {
+function getPopupSpaceState(room: RoomContext): PopupSpaceState {
   return room.ensureSkillState(POPUP_SPACE_STATE_KEY, () => {
     return { spaces: new Map<number, Card[]>() }
   })
@@ -33,7 +33,7 @@ function isLivePopupSpaceCard(card: Card, spaceIDs: number[] = []): boolean {
 }
 
 /** 空间读面同时包含明牌、匿名槽及仍可能留在本空间的候选身份。 */
-export function getPopupSpaceCards(room: Room, spaceID: number | undefined): Card[] {
+export function getPopupSpaceCards(room: RoomContext, spaceID: number | undefined): Card[] {
   if (spaceID === undefined) return []
   const state = room.readSkillState<PopupSpaceState>(POPUP_SPACE_STATE_KEY)
   if (!state) return []
@@ -49,7 +49,7 @@ export function getPopupSpaceCards(room: Room, spaceID: number | undefined): Car
  * 物理成员与逻辑候选共用空间索引；数组长度不是物理容量。
  */
 export function registerPopupSpaceCards(
-  room: Room,
+  room: RoomContext,
   spaceID: number | null | undefined,
   cards: Card[]
 ): void {
@@ -79,7 +79,7 @@ export function registerPopupSpaceCards(
  * 如果无法确定 spaceID，则不从任何空间兜底取牌，避免串用其它技能空间。
  */
 export function takePopupSpaceCards(
-  room: Room,
+  room: RoomContext,
   count: number,
   spaceID: number | undefined
 ): Card[] {
@@ -116,7 +116,7 @@ export function takePopupSpaceCards(
  * 从所有弹窗空间移除指定实体。
  * 明牌揭示、显式 sourceCards 或公共区回补可能绕过按 spaceID 取牌流程。
  */
-export function removePopupSpaceCards(room: Room, cards: Card[]): void {
+export function removePopupSpaceCards(room: RoomContext, cards: Card[]): void {
   if (cards.length === 0) return
 
   const state = room.readSkillState<PopupSpaceState>(POPUP_SPACE_STATE_KEY)
@@ -137,7 +137,7 @@ export function removePopupSpaceCards(room: Room, cards: Card[]): void {
 }
 
 /** 身份互换时让匿名替身接管原空间引用，不增加空间名额。 */
-export function replacePopupSpaceCard(room: Room, previous: Card, next: Card): void {
+export function replacePopupSpaceCard(room: RoomContext, previous: Card, next: Card): void {
   const state = room.readSkillState<PopupSpaceState>(POPUP_SPACE_STATE_KEY)
   if (!state) return
   state.spaces.forEach((cards, spaceID) => {
@@ -150,7 +150,7 @@ export function replacePopupSpaceCard(room: Room, previous: Card, next: Card): v
 }
 
 /** 收敛后仅清理已有空间桶，不扫描全牌池。 */
-export function reconcilePopupSpaces(room: Room): void {
+export function reconcilePopupSpaces(room: RoomContext): void {
   const state = room.readSkillState<PopupSpaceState>(POPUP_SPACE_STATE_KEY)
   if (!state) return
   for (const spaceID of state.spaces.keys()) getPopupSpaceCards(room, spaceID)

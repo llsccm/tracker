@@ -2,7 +2,7 @@ import { getSubZoneName } from '../candidate/subZoneCandidate'
 import { getPlayerLocationCandidates } from '../candidate/locationCandidate'
 import type { Card } from '../model/Card'
 import type { AmbiguousKnownIndex } from '../projection/AmbiguousKnownIndex'
-import type { SeatID } from '../types'
+import type { SeatID } from '../types/primitives'
 
 interface CardDescriptionContext {
   ambiguousKnownIndex: Pick<AmbiguousKnownIndex, 'describe'>

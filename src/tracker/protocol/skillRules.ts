@@ -1,4 +1,5 @@
-import type { RawMoveCardEvent, SpellID } from '../types'
+import type { RawMoveCardEvent } from '../types/protocol'
+import type { SpellID } from '../types/primitives'
 
 export interface ProtocolRecordingInput {
   number(field: string): number | undefined

@@ -1,4 +1,4 @@
-import type { CardID, SeatID } from '../types'
+import type { CardID, SeatID } from '../types/primitives'
 
 /** 每列是一张已展示的牌。非负值是从顶起的深度，负值是手牌位置。暗槽没有身份列。 */
 export interface PileOrderGroup {

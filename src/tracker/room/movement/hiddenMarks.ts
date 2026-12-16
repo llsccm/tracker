@@ -15,16 +15,14 @@ import {
   createLocationCandidateKey,
   type LocationCandidateInput
 } from '@/tracker/candidate/locationCandidate'
-import type { Card } from '@/tracker/model'
-import type { Room } from '@/tracker/Room'
+import type { Card } from '../../model/Card'
+import type { RoomContext } from '../contracts'
+import type { CardID, SeatID, SpellID } from '@/tracker/types/primitives'
 import type {
-  CardID,
   LocationCandidate,
   PlayerLocationCandidate,
-  SeatID,
-  SpellID,
   SubZoneCandidate
-} from '@/tracker/types'
+} from '@/tracker/types/endpoints'
 import { getCardPlayerLocationCandidates, takeUnknownCardsFromPlayer } from './sourceQueries'
 import {
   getEquipmentMarkRecordKey,
@@ -45,7 +43,7 @@ import {
  * 账本保存在本局 Room 的技能状态中；共享来源查询只负责读取，不反向依赖来源组件。
  */
 export class RoomMovementHiddenMarks {
-  constructor(private readonly room: Room) {}
+  constructor(private readonly room: RoomContext) {}
 
   /** 只读解析装备容器的当前标记座位，不初始化暗置标记账本。 */
   resolveEquipmentContainerLocationCandidates(

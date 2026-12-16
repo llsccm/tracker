@@ -6,12 +6,11 @@ import type {
   PlayerMoveArea,
   PlayerMoveEndpoint,
   PlayerCandidateTarget,
-  PublicMoveEndpoint,
-  SeatID,
-  SpellID
-} from '../types'
+  PublicMoveEndpoint
+} from '../types/endpoints'
+import type { SeatID, SpellID } from '../types/primitives'
 
-type MoveZone = PublicMoveEndpoint['zone'] | 'player' | 'popup' | 'outside'
+export type MoveZone = PublicMoveEndpoint['zone'] | 'player' | 'popup' | 'outside'
 export function getMoveZone(endpoint: MoveTarget): MoveZone
 export function getMoveZone(endpoint: MoveSource): MoveZone | null
 export function getMoveZone(endpoint: MoveSource | MoveTarget): MoveZone | null

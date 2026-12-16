@@ -1,19 +1,20 @@
-import type { Card } from '@/tracker/model'
+import type { Card } from '../../model/Card'
 import type { ConstraintGroupOptions } from '@/tracker/constraint/ConstraintGroup'
 import type {
   CardID,
-  MoveRoute,
-  MoveSourceEvent,
-  NormalizedMoveEvent,
-  PileSelection,
-  PostMovePublicCandidate,
-  PublicCandidateSource,
   PublicPosition,
   PublicZoneName,
   SeatID,
   SpellID,
   SubZone
-} from '@/tracker/types'
+} from '@/tracker/types/primitives'
+import type { MoveRoute, PileSelection } from '@/tracker/types/endpoints'
+import type { MoveSourceEvent } from '@/tracker/types/protocol'
+import type {
+  NormalizedMoveEvent,
+  PostMovePublicCandidate,
+  PublicCandidateSource
+} from '@/tracker/types/contracts'
 
 /**
  * known 移动中补建正 ID 的语义来源。
@@ -137,7 +138,7 @@ export interface StoredToHandCandidatesOptions {
 
 export interface RandomHandToPublicOptions {
   fromSeat: SeatID | null
-  toZone: PublicZoneName
+  toZone: MoveZone
   position: PublicPosition
   unknownCount: number
   candidateSource?: PublicCandidateSource
@@ -150,9 +151,9 @@ export interface UnknownPileReturnOptions {
 }
 
 export interface PublicCandidatesToHandOptions {
-  fromZone: PublicZoneName | null | undefined
+  fromZone: MoveZone | null | undefined
   fromPosition: PublicPosition
-  toZone: PublicZoneName
+  toZone: MoveZone
   targetSeat: SeatID | null
   subZone: SubZone | undefined
   count: number
@@ -164,3 +165,10 @@ export const PAIDUI_POSITIONS = ['top', 'bottom']
 export const HIDDEN_MARK_STATE_KEY = 'hiddenMarkCandidates'
 // 临时弹窗空间的实体与候选引用，随移动消耗，空桶在收敛尾部释放。
 export const POPUP_SPACE_STATE_KEY = 'popupSpaces'
+
+export interface ObservedEquipmentMarkSnapshot {
+  markSpellID: SpellID
+  observedSeat: SeatID
+}
+
+import type { MoveZone } from '../../helper/moveEndpoint'

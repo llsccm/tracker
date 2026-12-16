@@ -1,25 +1,23 @@
+import { isPublicZoneName } from '../types/primitives'
 import { trackerLogger } from '@/utils/logger'
 import { POSITION_BOTTOM, POSITION_TOP } from '../candidate/cardPositions'
 import { CARD_INSTANCE_STATUS } from '../projection/CardCounter'
-import type { Card } from '@/tracker/model'
-import type { Room } from '../Room'
-import type { CardID, PublicPosition, PublicZoneName, SeatID, TrackerLogger } from '../types'
+import type { Card } from '../model/Card'
+import type { RoomContext } from './contracts'
+import type { CardID, PublicPosition, PublicZoneName, SeatID } from '../types/primitives'
+import type { TrackerLogger } from '../types/contracts'
 
 const ORDERED_PUBLIC_ZONE_IDS = new Set<PublicZoneName>(['pile', 'discard', 'process', 'exchange'])
 const PLAYER_HAND_CARD_STATUSES = [CARD_INSTANCE_STATUS.UNKNOWN, CARD_INSTANCE_STATUS.APPEARED]
-
-export interface PublicRevealPlacementOptions {
-  position?: PublicPosition
-  reposition?: boolean
-  cardIDsTopFirst?: boolean
-}
+import type { PublicRevealPlacementOptions } from '../types/contracts'
+export type { PublicRevealPlacementOptions } from '../types/contracts'
 
 /**
  * 判断目标牌组是否已经位于公共区指定端点。
  * Zone 内部按底到顶保存；插入底部时会反转输入，所以底部比较也要使用反序。
  */
 function hasCardsAtPublicPosition(
-  zoneCards: Card[],
+  zoneCards: readonly Card[],
   cards: Card[],
   position: PublicPosition
 ): boolean {
@@ -48,29 +46,26 @@ export interface PublicZoneIssue {
   previousIndex?: number
   location?: string
 }
-
-export interface PlayerHandCardIDOptions {
-  includeCandidates?: boolean
-  knownOnly?: boolean
-}
+import type { PlayerHandCardIDOptions } from '../types/contracts'
+export type { PlayerHandCardIDOptions } from '../types/contracts'
 
 /**
  * Room 的公共区查询。
  * getPublicZone 作为高频入口保留在 Room，这里集中处理一致性检查。
  */
 export class RoomPublicZones {
-  declare room: Room
+  declare room: RoomContext
 
-  constructor(room: Room) {
+  constructor(room: RoomContext) {
     this.room = room
   }
 
   getExchangeBatch(batchKey: string) {
-    return this.room.getZone('exchange').getExchangeBatch(batchKey)
+    return this.room.exchangeZone.getExchangeBatch(batchKey)
   }
 
   deleteExchangeBatch(batchKey: string): void {
-    this.room.getZone('exchange').deleteExchangeBatch(batchKey)
+    this.room.exchangeZone.deleteExchangeBatch(batchKey)
   }
 
   /**
@@ -154,12 +149,12 @@ export class RoomPublicZones {
     const pile = this.room.getZone('pile')
     const knownCards = pile.cards.filter((card) => card.id > 0 && card.isKnown)
     // 数量快照不能证明旧牌顶/牌底身份仍在原处，先释放这些过时的位置事实。
-    this.room.pileIdentityLedger.registerAmbiguousOutsideGroup(knownCards.map((card) => card.id))
+    this.room.identity.registerAmbiguousOutsideGroup(knownCards.map((card) => card.id))
     knownCards.forEach((card) => {
       this.room.anonymizeLocatedIdentity(card, 'reconnect:pileCount')
     })
     pile.replaceAll(this.resizeShuffledPile([...pile.cards], cardCount, 'reconnect:pileCount'))
-    this.room.pileIdentityLedger.reconcilePileCount(cardCount)
+    this.room.identity.reconcilePileCount(cardCount)
   }
 
   resizeShuffledPile(
@@ -234,7 +229,7 @@ export class RoomPublicZones {
 /**
  * 开发期公共区一致性检查。生产环境仅返回空数组，不影响运行。
  */
-export function assertPublicZoneConsistency(room: Room, context = ''): PublicZoneIssue[] {
+export function assertPublicZoneConsistency(room: RoomContext, context = ''): PublicZoneIssue[] {
   if (!import.meta.env.DEV) return []
 
   const issues = getPublicZoneConsistencyIssues(room)
@@ -253,7 +248,7 @@ export function assertPublicZoneConsistency(room: Room, context = ''): PublicZon
  * 检查 Card.location 与公共区有序关系是否一致。
  * outside/exile 允许仅通过 Card.location 表达，不做反向强制检查。
  */
-export function getPublicZoneConsistencyIssues(room: Room): PublicZoneIssue[] {
+export function getPublicZoneConsistencyIssues(room: RoomContext): PublicZoneIssue[] {
   const issues: PublicZoneIssue[] = []
   const orderedZoneByCard = new Map<Card, { zoneID: PublicZoneName; index: number }>()
 
@@ -297,7 +292,7 @@ export function getPublicZoneConsistencyIssues(room: Room): PublicZoneIssue[] {
   })
 
   room.cards.forEach((card) => {
-    if (!ORDERED_PUBLIC_ZONE_IDS.has(card.location)) return
+    if (!isPublicZoneName(card.location) || !ORDERED_PUBLIC_ZONE_IDS.has(card.location)) return
 
     const zone = room.getZone(card.location)
     if (!zone.cards.includes(card)) {

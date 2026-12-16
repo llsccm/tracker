@@ -1,4 +1,4 @@
-import type { Room } from '../Room'
+import type { SkillRoomContext } from '../room/contracts'
 import type { RoomSkillPlugin } from '../room/moveEvents'
 import { POSITION_BOTTOM, POSITION_RANDOM, POSITION_TOP } from '../candidate/cardPositions'
 import { GUI_FU_ROLE_DATA_ID } from '../protocol/protocolRules'
@@ -44,7 +44,7 @@ import { zhenHuanPlugin } from './ZhenHuan'
 
 export type { MoveEventHandler } from '../room/index'
 
-export function decorateGenericMove(event: MoveEventDraft, room: Room): MoveEventDraft {
+export function decorateGenericMove(event: MoveEventDraft, room: SkillRoomContext): MoveEventDraft {
   const move = event.protocol
   const spellID = move.SpellID
 
@@ -297,6 +297,6 @@ const HAND_EXCHANGE_EXCLUDED_SPELL_IDS: ReadonlySet<number> = new Set(
   )
 )
 
-export function registerDefaultMoveEventHandlers(room: Room): void {
+export function registerDefaultMoveEventHandlers(room: SkillRoomContext): void {
   DEFAULT_SKILL_PLUGINS.forEach((plugin) => room.registerSkillPlugin(plugin))
 }

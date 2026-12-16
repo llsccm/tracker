@@ -2,7 +2,7 @@ import { Game } from '../Game'
 import { TrackerController } from './trackerController'
 import * as view from '../view'
 import { trackerLogger } from '@/utils/logger'
-import type { TrackerView } from '../types'
+import type { TrackerView } from '../types/controller'
 
 let readSeatUIs: () => unknown = () => {}
 
