@@ -63,11 +63,11 @@ export class Player {
   /**
    * 同步外部观测到的真实手牌总数。
    */
-  syncObservedHandCount(count: number): void {
+  syncObservedHandCount(count: number, options: { deferRefresh?: boolean } = {}): void {
     this.hasObservedHandCount = true
     this.observedHandCount = Math.max(0, Number(count) || 0)
     this.handCountDelta = 0
-    this.refreshUnknownCardCount()
+    if (!options.deferRefresh) this.refreshUnknownCardCount()
   }
 
   invalidateObservedHandCount(): void {

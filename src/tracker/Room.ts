@@ -1066,7 +1066,7 @@ export class Room extends RoomBase {
     const player = this.getPlayer(seatID)
     if (!player) return
 
-    player.syncObservedHandCount(count)
+    player.syncObservedHandCount(count, { deferRefresh: true })
     if (options.resolve !== false) {
       this.resolveConstraints()
     }

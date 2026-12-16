@@ -196,6 +196,10 @@ Room 保留原有移动阶段顺序与最终收敛边界。RoomMovement 本身�
 Room 仍持有权威状态、`resolveTouchedSeats`、收敛轮数与脏事件，DEV 诊断实例通过入口按需传入，
 不公开诊断字段，也不在约束模块复制状态。
 
+`syncObservedPlayerHandCount()` 延后 Player 的独立额度计算，由随后一次收敛统一刷新。
+`RoomConstraints.suspendKnownCard()` 与 `resumeSuspendedKnownCard()` 委托 Card 状态迁移，
+负责约束组与暂停集合的维护，Card 负责位置字段清理和脏通知。
+
 `resolveConstraints()` 的概念顺序是：
 
 1. 从完整位置候选同步确定 owner。

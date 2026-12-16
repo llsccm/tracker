@@ -902,51 +902,51 @@ describe('PileIdentityLedger', () => {
     expect(ledger.getUnresolvedIdentityIDs()).toEqual([2, 3, 4])
   })
 
-  it('DEV 事务异常回滚恢复状态，非 DEV 环境直接提交且异常不递增 revision', () => {
+  it.each([true, false])('DEV=%s 时事务异常恢复全部状态且允许后续重试', (dev) => {
+    vi.stubEnv('DEV', dev)
     vi.spyOn(trackerLogger, 'enabled', 'get').mockReturnValue(true)
     const warnSpy = vi.spyOn(trackerLogger, 'warn').mockImplementation(() => {})
     let shouldThrow = false
-    const devLedger = new PileIdentityLedger(() => {
+    const ledger = new PileIdentityLedger(() => {
       if (shouldThrow) {
         shouldThrow = false
         throw new Error('boom')
       }
       return true
     })
-    devLedger.initialize([1, 2])
-    const before = getPileIdentitySnapshot(devLedger)
+    ledger.initialize([1, 2])
+    ledger.applyReveal({
+      cardIDs: [1],
+      location: 'pile',
+      pileCountAfter: 2,
+      discardCountAfter: 0
+    })
+    const before = getPileIdentitySnapshot(ledger)
+    expect(before.knownPileIdentityIDs).toEqual([1])
+    const move: PileIdentityLedgerMove = {
+      eventType: 'drawKnown',
+      fromZone: 1,
+      toZone: 5,
+      cardIDs: [1],
+      cardCount: 1,
+      pileCountAfter: 1,
+      discardCountAfter: 0
+    }
 
     shouldThrow = true
-    devLedger.reconcilePileCount(1)
-    expect(getPileIdentitySnapshot(devLedger)).toEqual(before)
+    expect(ledger.applyMove(move)).toEqual({ committed: false })
+    expect(getPileIdentitySnapshot(ledger)).toEqual(before)
     expect(warnSpy).toHaveBeenCalledWith(
       '牌堆身份账本异常',
-      expect.objectContaining({ reason: 'reconcile:pileCount', error: expect.any(Error) })
+      expect.objectContaining({ reason: 'move:drawKnown', error: expect.any(Error) })
     )
 
-    warnSpy.mockClear()
-    vi.stubEnv('DEV', false)
-    shouldThrow = false
-    const prodLedger = new PileIdentityLedger(() => {
-      if (shouldThrow) {
-        shouldThrow = false
-        throw new Error('boom')
-      }
-      return true
-    })
-    prodLedger.initialize([1, 2])
-    prodLedger.reconcilePileCount(1)
-    expect(getPileIdentitySnapshot(prodLedger)).toMatchObject({
-      revision: 2,
+    expect(ledger.applyMove(move)).toEqual({ committed: true })
+    expect(getPileIdentitySnapshot(ledger)).toMatchObject({
+      revision: before.revision + 1,
+      knownPileIdentityIDs: [],
+      locatedIdentityIDs: [1],
       accountedPileCount: 1
     })
-
-    shouldThrow = true
-    prodLedger.reconcilePileCount(0)
-    expect(getPileIdentitySnapshot(prodLedger).revision).toBe(2)
-    expect(warnSpy).toHaveBeenCalledWith(
-      '牌堆身份账本异常',
-      expect.objectContaining({ reason: 'reconcile:pileCount', error: expect.any(Error) })
-    )
   })
 })

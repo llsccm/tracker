@@ -832,26 +832,15 @@ export class PileIdentityLedger {
   }
 
   private commit(reason: string, update: () => void): boolean {
-    if (import.meta.env.DEV) {
-      // DEV / Vitest 环境下保留完整快照回滚与内部守恒校验；规则实现抛错时恢复集合和基数。
-      const previous = captureState(this)
-      try {
-        update()
-        assertInternalState(this, reason)
-        this.revision += 1
-        return true
-      } catch (error) {
-        restoreState(this, previous)
-        this.warn('transaction-rollback', { reason, error })
-        return false
-      }
-    }
-
+    // 所有环境都保留集合与基数的回滚边界，完整守恒断言仅在 DEV 执行。
+    const previous = captureState(this)
     try {
       update()
+      if (import.meta.env.DEV) assertInternalState(this, reason)
       this.revision += 1
       return true
     } catch (error) {
+      restoreState(this, previous)
       this.warn('transaction-rollback', { reason, error })
       return false
     }
