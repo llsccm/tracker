@@ -37,7 +37,7 @@ DEV 诊断实例由 Room 按需传入，诊断抽样与最终校验的执行顺�
 
 ## 核心不变量
 
-- `Card.locationCandidates` 是完整位置候选的唯一主模型；`seats`、`subZoneCandidates` 与 `publicCandidates` 都是兼容投影。
+- `Card.locationCandidates` 是完整位置候选的唯一主模型；`seats` 与 `publicCandidates` 都是兼容投影。
 - `card.seats.size === 1` 只足以同步 `owner`。若仍存在 `A 手牌 / A 标记` 等多个完整位置候选，具体子区域尚未收敛。
 - 建组、更新和移动统一接受 `expectedSlotsByLocation`；普通手牌使用 `player:<seat>:hand:none`，不再接受座位名额输入糖。
 - `expectedSlotsByLocation` 是玩家区、公共区、装备容器与临时弹窗空间数量约束的唯一存储，值为 `{ min, max }`；数字输入规整为相等上下界。只有候选全集被局部分组覆盖时，才执行下界强锁。
@@ -130,7 +130,8 @@ DP 按层缓存混合基数整数状态，并原地修改、恢复容量。状�
 
 收敛循环使用三类增量机制：
 
-- **A2：玩家区增量快照**。`Room.refreshPlayerSnapshot()` 委托 `projection/playerSnapshot.ts` 按 `dirtyCardEvents` 游标维护快照；数组、成员集合、游标和顺序表只在该模块内保存，`getPlayerCardsSnapshot(room)` 提供只读查询。事件断档时回退全量重建，DEV 环境由 `assertPlayerSnapshotConsistency(room, playerCards)` 校验。新实体通过 `Room.registerCardEntity()` 预先登记创建顺序，首次入手无需 `Room.cards.indexOf()`。
+- **A2：玩家区增量快照**。`Room.refreshPlayerSnapshot()` 委托 `projection/playerSnapshot.ts` 按 `dirtyCardEvents` 游标维护快照；数组、成员集合、座位子集与游标只在该模块内保存，创建顺序由 Room 共享，`getPlayerCardsSnapshot(room)` 提供只读查询。事件断档时回退全量重建，DEV 环境由 `assertPlayerSnapshotConsistency(room, playerCards)` 校验。新实体通过 `Room.registerCardEntity()` 预先登记创建顺序，首次入手无需 `Room.cards.indexOf()`。
+- **分配扫描裁剪**。循环外计算观测座位，按座位子集读取玩家快照；组槽计算只保留目标手牌名额及共享实体的传递分量。
 - **手牌分配缓存**。首轮批量计算有观测手牌数的座位，后续轮次沿共享约束组传播上次分配之后的触碰座位，批量重算依赖闭包；缓存只在单次 `resolveConstraints()` 内有效。
 - **受影响座位筛选**。`pendingAllocationTouchedSeats` 累计上次分配之后的卡牌变更，分配完成后清空；约束三排他和匿名对账产生的新触碰留到下一轮。首轮处理全部已观测玩家，后续轮次跳过待重算座位依赖闭包以外的玩家；待重算集合为空时，稳定末轮不再计算分配或组依赖闭包。暗实体匹配仍消费完整组集合，不能因本轮只重算部分座位而改变结果。
 
@@ -149,7 +150,7 @@ URL 参数 `debugAssert=1` 会恢复逐次检查，`debugAssert=0` 会关闭收�
 2. 按脏卡牌事件与 `dirtyPublicZones` 增量更新 `CardLocationIndex`。
 3. 按索引本批次新旧投影涉及的座位同步玩家视图组，包含未变脏的容器依赖牌；纯公共区变化跳过玩家组，事件游标断档回退时同步全部玩家。
 4. 按脏事件增量更新 `AmbiguousKnownIndex`；约束组结构变化时，再刷新存量模糊明牌的分组与来源描述。游标断档已全量重建时跳过描述刷新。
-5. 更新 `CardCounter`，并执行守恒断言。
+5. 同步 `CardCounter` 与 `MainHandProjection`，然后执行守恒断言。
 
 索引游标断档允许回退全量重建；正常路径不应主动绕过增量入口。
 

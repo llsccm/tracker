@@ -13,7 +13,7 @@ describe('视图 dirty 渲染状态', () => {
     const { room } = createTestRoom({ cardIDs: [1], seatIDs: [1, 2] })
 
     expect(collectDirtyRenderState(room)).toMatchObject({
-      shouldRenderPanels: false,
+      shouldRenderStatistics: false,
       shouldRenderAllPlayers: false,
       consumedEventCount: 0,
       overflowed: false
@@ -31,7 +31,7 @@ describe('视图 dirty 渲染状态', () => {
         card.moveToPublicZone('discard')
       },
       assert(state: ReturnType<typeof collectDirtyRenderState>) {
-        expect(state.shouldRenderPanels).toBe(true)
+        expect(state.shouldRenderStatistics).toBe(true)
         expect(state.shouldRenderAllPlayers).toBe(false)
         expect([...state.affectedSeatIDs].sort()).toEqual([1])
       }
@@ -43,7 +43,7 @@ describe('视图 dirty 渲染状态', () => {
         card.bindTo([2], 'hand')
       },
       assert(state: ReturnType<typeof collectDirtyRenderState>) {
-        expect(state.shouldRenderPanels).toBe(true)
+        expect(state.shouldRenderStatistics).toBe(true)
         expect(state.shouldRenderAllPlayers).toBe(false)
         expect([...state.affectedSeatIDs].sort()).toEqual([2])
       }
@@ -118,7 +118,7 @@ describe('视图 dirty 渲染状态', () => {
     finishDirtyRender(room, state)
 
     const cleanState = collectDirtyRenderState(room)
-    expect(cleanState.shouldRenderPanels).toBe(false)
+    expect(cleanState.shouldRenderStatistics).toBe(false)
     expect(cleanState.affectedSeatIDs.size).toBe(0)
   })
 
@@ -134,7 +134,7 @@ describe('视图 dirty 渲染状态', () => {
     finishDirtyRender(room, state)
 
     const nextState = collectDirtyRenderState(room)
-    expect(nextState.shouldRenderPanels).toBe(true)
+    expect(nextState.shouldRenderStatistics).toBe(true)
     expect(nextState.affectedSeatIDs.has(2)).toBe(true)
   })
 
@@ -147,7 +147,7 @@ describe('视图 dirty 渲染状态', () => {
 
     const deferred = collectDirtyRenderState(room)
     expect(deferred).toMatchObject({
-      shouldRenderPanels: false,
+      shouldRenderStatistics: false,
       shouldRenderAllPlayers: true,
       consumedEventCount: 0
     })
@@ -164,7 +164,8 @@ describe('视图 dirty 渲染状态', () => {
 
     firstCard.bindTo([1], 'hand')
     secondCard.bindTo([2], 'hand')
-    room.dirtyCardEvents = [room.dirtyCardEvents[room.dirtyCardEvents.length - 1]]
+    for (let index = 0; index < 501; index++)
+      room.notifyCardChanged(secondCard, { type: 'test-overflow' })
 
     const state = collectDirtyRenderState(room)
     expect(state.overflowed).toBe(true)
@@ -178,7 +179,7 @@ describe('视图 dirty 渲染状态', () => {
     room.markViewDirty('turn-changed')
 
     const state = collectDirtyRenderState(room)
-    expect(state.shouldRenderPanels).toBe(true)
+    expect(state.shouldRenderStatistics).toBe(true)
     expect(state.shouldRenderAllPlayers).toBe(false)
     expect(state.affectedSeatIDs.size).toBe(0)
   })
@@ -198,7 +199,7 @@ describe('视图 dirty 渲染状态', () => {
 
     expect(room.dirtyPublicZones.size).toBe(0)
     expect(collectDirtyRenderState(room)).toMatchObject({
-      shouldRenderPanels: true,
+      shouldRenderStatistics: true,
       shouldRenderAllPlayers: false,
       consumedEventCount: 0
     })
@@ -210,7 +211,7 @@ describe('视图 dirty 渲染状态', () => {
     markFullPlayerRender(room)
 
     const state = collectDirtyRenderState(room)
-    expect(state.shouldRenderPanels).toBe(false)
+    expect(state.shouldRenderStatistics).toBe(false)
     expect(state.shouldRenderAllPlayers).toBe(true)
   })
 
@@ -229,5 +230,35 @@ describe('视图 dirty 渲染状态', () => {
 
     const cleanState = collectDirtyRenderState(room)
     expect(cleanState.shouldRenderAllPlayers).toBe(false)
+  })
+  it('单张确定手牌换座位只刷新相关玩家与统计，公共区和未选查询保持干净', () => {
+    const { room } = createTestRoom({ cardIDs: [1], seatIDs: [1, 2] })
+    const card = room.materialize(1, room.cards[0])!
+    card.bindTo(1, 'hand')
+    room.resolveConstraints()
+    finishDirtyRender(room, collectDirtyRenderState(room))
+    card.bindTo(2, 'hand')
+    room.resolveConstraints()
+    const state = collectDirtyRenderState(room)
+    expect(state.shouldRenderStatistics).toBe(true)
+    expect(state.shouldRenderPublicZones).toBe(false)
+    expect(state.shouldRenderQueryPanel).toBe(false)
+    expect([...state.affectedSeatIDs].sort()).toEqual([1, 2])
+  })
+
+  it('模糊候选及公共区变化分别保留公共面板失效，即使收敛已消费脏集合', () => {
+    const { room } = createTestRoom({ cardIDs: [1], seatIDs: [1, 2] })
+    const card = room.materialize(1, room.cards[0])!
+    card.bindTo(1, 'hand')
+    room.resolveConstraints()
+    finishDirtyRender(room, collectDirtyRenderState(room))
+    card.bindTo([1, 2], 'hand')
+    room.resolveConstraints()
+    expect(collectDirtyRenderState(room).shouldRenderPublicZones).toBe(true)
+    finishDirtyRender(room, collectDirtyRenderState(room))
+    room.getZone('discard').add(card)
+    room.resolveConstraints()
+    expect(room.dirtyPublicZones.size).toBe(0)
+    expect(collectDirtyRenderState(room).shouldRenderPublicZones).toBe(true)
   })
 })

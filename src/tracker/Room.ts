@@ -22,6 +22,8 @@ import { AmbiguousKnownIndex } from './projection/AmbiguousKnownIndex'
 import { CardCounter } from './projection/CardCounter'
 import { CardLocationIndex } from './projection/CardLocationIndex'
 import { PlayerSnapshot } from './projection/playerSnapshot'
+import { DirtyCardLog } from './projection/DirtyCardLog'
+import { MainHandProjection } from './projection/MainHandProjection'
 import {
   RoomBase,
   RoomConstraints,
@@ -73,14 +75,6 @@ interface ShufflePileOptions {
   ambiguousDiscardRecycleGroups?: readonly AmbiguousDiscardRecycleGroup[]
 }
 
-export interface DirtyCardEvent {
-  seq: number
-  card: Card
-  detail: Record<string, unknown>
-}
-
-const DIRTY_CARD_EVENT_LIMIT = 500
-
 /**
  * 充当单局游戏的状态隔离生命周期容器与顶层事件分发协调者
  */
@@ -102,12 +96,12 @@ export class Room extends RoomBase {
   /** 只有范围位置证据的公开身份，不占用或增加物理槽。 */
   readonly detachedKnownCards = new Set<Card>()
   declare private detachedIdentitySeq: number
-  declare private detachedCardOrder: WeakMap<Card, number>
+  private cardOrder = new WeakMap<Card, number>()
+  private trackedCardsCache: readonly Card[] | null = null
   /** 身份推断与投影读面；物理容量继续读取 cards。 */
   get trackedCards(): readonly Card[] {
-    return this.detachedKnownCards.size === 0
-      ? this.cards
-      : [...this.cards, ...this.detachedKnownCards]
+    if (this.detachedKnownCards.size === 0) return this.cards
+    return (this.trackedCardsCache ??= [...this.cards, ...this.detachedKnownCards])
   }
   cardIndex: Map<CardID, Card> = new Map()
   /**
@@ -128,18 +122,20 @@ export class Room extends RoomBase {
   declare ambiguousKnownIndex: AmbiguousKnownIndex
   declare locationIndex: CardLocationIndex
   suspendedKnownCards = new Set<Card>()
-  /** 收敛轮内被触碰过的座位集合；仅在 resolveConstraints 循环内非空，供约束三跳过未触碰玩家。 */
-  declare resolveTouchedSeats: Set<SeatID> | null
   /** 最近一次 resolveConstraints 的收敛轮数；配合 maxResolveRounds 作非终止回归看门狗。 */
   declare lastResolveRounds: number
   /** 本局至今 resolveConstraints 的最大收敛轮数（可查询的 tripwire，正常 ≤2）。 */
   declare maxResolveRounds: number
   declare viewDirty: boolean
-  /** 当前牌堆生命周期内曾发生变化的卡牌集合；重建牌堆或销毁时清理，不作为视图消费队列。 */
-  dirtyCards = new Set<Card>()
-  /** 供视图按游标增量消费的有序脏牌日志，避免每次渲染扫描完整 dirtyCards。 */
-  declare dirtyCardEvents: DirtyCardEvent[]
-  declare dirtyCardSeq: number
+  publicViewRevision = 0
+  readonly dirtyCardLog = new DirtyCardLog()
+  readonly mainHand = new MainHandProjection(this)
+  get dirtyCardEvents() {
+    return this.dirtyCardLog.events
+  }
+  get dirtyCardSeq(): number {
+    return this.dirtyCardLog.seq
+  }
   /** 本次收敛前累积的受影响公共区集合；供 locationIndex 增量刷新，收敛尾部消费后清空。 */
   dirtyPublicZones = new Set<PublicZoneName>()
   declare publicZones: RoomPublicZones
@@ -197,12 +193,15 @@ export class Room extends RoomBase {
   /** 调用前先清空公共区，并完成必要的实体清理，避免清理回调重新留下旧牌脏事件。 */
   private resetMutableRoomState(): void {
     this.pileOrder.clear()
+    this.mainHand.reset()
+    this.publicViewRevision = 0
     this.isDeckReady = false
     this.hasProtocolPileCount = false
     this.cards.length = 0
     this.detachedKnownCards.clear()
     this.detachedIdentitySeq = 0
-    this.detachedCardOrder = new WeakMap()
+    this.cardOrder = new WeakMap()
+    this.trackedCardsCache = null
     this.cardIndex.clear()
     this.unlocatedIdentities.clear()
     this.deckIdentities.clear()
@@ -212,12 +211,9 @@ export class Room extends RoomBase {
     this.constraintGroupSeq = 0
     this.constraintGroupsDirty = false
     this.suspendedKnownCards.clear()
-    this.resolveTouchedSeats = null
     this.lastResolveRounds = 0
     this.maxResolveRounds = 0
-    this.dirtyCards.clear()
-    this.dirtyCardEvents = []
-    this.dirtyCardSeq = 0
+    this.dirtyCardLog.reset()
     this.dirtyPublicZones.clear()
     this.viewDirty = false
     this.playerSnapshot.reset()
@@ -291,6 +287,7 @@ export class Room extends RoomBase {
     // 关联计数器实例
     this.counter = new CardCounter(this)
     this.isDeckReady = true
+    this.mainHand.refresh()
     if (import.meta.env.DEV) {
       assertPublicZoneConsistency(this, 'initDeck')
     }
@@ -428,6 +425,7 @@ export class Room extends RoomBase {
       this.locationIndex.rebuild(this)
       this.constraints.syncViewGroups()
     }
+    this.mainHand.refresh()
 
     if (import.meta.env.DEV && trackerLogger.enabled !== false) {
       trackerLogger.info('Room 注册玩家', {
@@ -632,23 +630,24 @@ export class Room extends RoomBase {
 
   /** 所有新实体统一追加并登记顺序；不触发脏事件或改变牌的位置。 */
   registerCardEntity(card: Card): void {
+    this.cardOrder.set(card, this.cards.length)
     this.cards.push(card)
-    this.playerSnapshot.registerCard(card, this.cards.length - 1)
-    this.locationIndex.registerCard(card, this.cards.length - 1)
+    this.trackedCardsCache = null
   }
 
   registerDetachedKnownCard(card: Card): void {
     this.detachedKnownCards.add(card)
     // detached 载体排在物理实体之后；重建时复用同一顺序键，不改变后续新增载体的顺序。
     const order = 2 ** 32 + this.detachedIdentitySeq++
-    this.detachedCardOrder.set(card, order)
-    this.playerSnapshot.registerCard(card, order)
-    this.locationIndex.registerCard(card, order)
+    this.cardOrder.set(card, order)
+    this.trackedCardsCache = null
   }
 
   /** 范围身份失去位置依据或被物理槽接管时，归还同一个 CardID。 */
   releaseDetachedKnownCard(card: Card): void {
     if (!this.detachedKnownCards.delete(card)) return
+    this.trackedCardsCache = null
+    this.cardOrder.delete(card)
     this.removeCardsFromConstraintGroups([card])
     card.isKnown = false
     card.moveToPublicZone('outside')
@@ -659,8 +658,12 @@ export class Room extends RoomBase {
     this.counter?.removeCard(card)
   }
 
-  getDetachedCardOrder(card: Card): number | undefined {
-    return this.detachedKnownCards.has(card) ? this.detachedCardOrder.get(card) : undefined
+  getCardOrder(card: Card): number {
+    return this.cardOrder.get(card)!
+  }
+
+  hasCardEntity(card: Card): boolean {
+    return this.cardOrder.has(card)
   }
 
   allocateAnonymousEntityID(): number {
@@ -739,45 +742,12 @@ export class Room extends RoomBase {
 
   notifyCardChanged(card: Card | null, event: Record<string, unknown> = {}): void {
     if (!card) return
-
-    // 收敛轮内记录事件触碰过的座位（变更前后席位并集 + owner 派生字段，只多不少），
-    // 供约束三从第二轮起跳过输入未变的玩家。
-    const touchedSeats = this.resolveTouchedSeats
-    if (touchedSeats) {
-      card.seats.forEach((seatID) => touchedSeats.add(seatID))
-      if (Array.isArray(event.previousSeats)) {
-        for (const seatID of event.previousSeats) {
-          if (typeof seatID === 'number') touchedSeats.add(seatID)
-        }
-      }
-      for (const key of [
-        'previousOwner',
-        'nextOwner',
-        'previousResolvedSeat',
-        'nextResolvedSeat'
-      ]) {
-        const seatID = event[key]
-        if (typeof seatID === 'number') touchedSeats.add(seatID)
-      }
-    }
-
-    this.markCounterDirty(card)
-    this.markViewDirty('card-changed')
-    this.dirtyCards.add(card)
-    // dirtyCards 在重建牌堆或销毁时清空；事件日志用于视图按游标消费之后的新变化。
-    this.dirtyCardSeq += 1
-    this.dirtyCardEvents.push({
-      seq: this.dirtyCardSeq,
-      card,
-      detail: event
-    })
-    if (this.dirtyCardEvents.length > DIRTY_CARD_EVENT_LIMIT) {
-      this.dirtyCardEvents.splice(0, this.dirtyCardEvents.length - DIRTY_CARD_EVENT_LIMIT)
-    }
+    this.constraints?.recordTouchedSeats(card, event)
+    this.dirtyCardLog.append(card, event)
   }
 
-  markCounterDirty(card: Card | null | undefined): void {
-    this.counter?.markDirty(card)
+  notifyCardStatusChanged(card: Card): void {
+    this.dirtyCardLog.append(card, { type: 'card-status-changed' }, true)
   }
 
   ensureDetachedKnownIdentity(cardID: CardID): Card | null {
@@ -815,6 +785,10 @@ export class Room extends RoomBase {
     this.viewDirty = true
   }
 
+  clearViewDirty(): void {
+    this.viewDirty = false
+  }
+
   /**
    * 记录本次收敛前受影响的公共区，供 locationIndex 增量只刷新变化的公共桶。
    * 由 Zone 的有序关系变更调用；收敛尾部消费后清空。
@@ -822,7 +796,7 @@ export class Room extends RoomBase {
   markPublicZoneDirty(zoneID: PublicZoneName | null | undefined): void {
     if (zoneID === null || zoneID === undefined) return
     this.dirtyPublicZones.add(zoneID)
-    this.markViewDirty(`public-zone:${zoneID}`)
+    this.publicViewRevision += 1
   }
 
   markConstraintGroupsDirty(_reason = 'constraint-groups-dirty'): void {
@@ -1147,7 +1121,7 @@ export class Room extends RoomBase {
         ...summarizeMoveContext(context, { includeKnownCardIDs: true }),
         publicMovedCardIDs: context.publicMovedCards.map((card) => card.id),
         movedUnknownCardIDs: context.movedUnknownCards.map((card) => card.id),
-        dirtyCardCount: this.dirtyCards.size,
+        dirtyCardCount: this.dirtyCardEvents.length,
         constraintGroupCount: this.constraintGroups.size
       })
     }

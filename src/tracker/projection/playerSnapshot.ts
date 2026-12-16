@@ -1,30 +1,25 @@
 import type { Card } from '../model/Card'
 import type { Room } from '../Room'
+import type { DirtyCardCursor } from './DirtyCardLog'
+import type { SeatID } from '../types'
 import { recordTraversal } from '../traversalStats'
 
 /** 玩家区派生快照的唯一缓存；顺序始终与 Room.cards 一致。 */
 export class PlayerSnapshot {
   cards: Card[] = []
   private readonly members = new Set<Card>()
-  private readonly order = new Map<Card, number>()
-  private lastConsumedSeq = -1
+  private readonly cardsBySeat = new Map<SeatID, Set<Card>>()
+  private readonly projectedSeats = new Map<Card, ReadonlySet<SeatID>>()
+  private cursor: DirtyCardCursor | null = null
 
   constructor(private readonly room: Room) {}
 
   reset(): void {
     this.cards = []
     this.members.clear()
-    this.order.clear()
-    this.lastConsumedSeq = -1
-  }
-
-  /** 由 Room 在实体追加时登记；身份变化不影响物理实体的创建顺序。 */
-  registerCard(card: Card, index: number): void {
-    this.order.set(card, index)
-    if (this.members.has(card)) {
-      this.cards.splice(this.cards.indexOf(card), 1)
-      this.insertOrdered(card)
-    }
+    this.cardsBySeat.clear()
+    this.projectedSeats.clear()
+    this.cursor = null
   }
 
   rebuild(): Card[] {
@@ -33,34 +28,25 @@ export class PlayerSnapshot {
       recordTraversal('resolveConstraints:playerSnapshot', room.trackedCards.length)
     }
     this.reset()
-    room.trackedCards.forEach((card, index) => {
-      this.registerCard(card, room.getDetachedCardOrder(card) ?? index)
+    room.trackedCards.forEach((card) => {
       if (card.location === 'player') {
         this.cards.push(card)
         this.members.add(card)
+        this.updateSeatProjection(card)
       }
     })
-    this.lastConsumedSeq = room.dirtyCardSeq
+    this.cursor = room.dirtyCardLog.cursor
     return this.cards
   }
 
   refresh(): Card[] {
     const room = this.room
-    if (this.lastConsumedSeq < 0) return this.rebuild()
-
-    const events = room.dirtyCardEvents
-    if (events.length > 0 && events[0].seq > this.lastConsumedSeq + 1) {
-      return this.rebuild()
-    }
-
-    const affectedCards = new Set<Card>()
-    // 只消费未处理的连续后缀，重复事件按实体去重。
-    for (let index = events.length - 1; index >= 0; index -= 1) {
-      if (events[index].seq <= this.lastConsumedSeq) break
-      affectedCards.add(events[index].card)
-    }
+    const changes = room.dirtyCardLog.consume(this.cursor)
+    if (changes.overflowed) return this.rebuild()
+    const affectedCards = changes.cards
 
     affectedCards.forEach((card) => {
+      this.updateSeatProjection(card)
       const isPlayer = card.location === 'player'
       const inSnapshot = this.members.has(card)
       if (isPlayer && !inSnapshot) {
@@ -76,15 +62,39 @@ export class PlayerSnapshot {
     if (import.meta.env.DEV) {
       recordTraversal('resolveConstraints:playerSnapshotIncremental', affectedCards.size)
     }
-    this.lastConsumedSeq = room.dirtyCardSeq
+    this.cursor = changes.cursor
     return this.cards
   }
 
   private insertOrdered(card: Card): void {
-    const key = this.order.get(card)!
+    const key = this.room.getCardOrder(card)
     let index = this.cards.length
-    while (index > 0 && this.order.get(this.cards[index - 1])! > key) index -= 1
+    while (index > 0 && this.room.getCardOrder(this.cards[index - 1]) > key) index -= 1
     this.cards.splice(index, 0, card)
+  }
+
+  getCardsForSeats(seatIDs: Iterable<SeatID>): Card[] {
+    const cards = new Set<Card>()
+    for (const seatID of seatIDs) this.cardsBySeat.get(seatID)?.forEach((card) => cards.add(card))
+    return [...cards].sort(
+      (left, right) => this.room.getCardOrder(left) - this.room.getCardOrder(right)
+    )
+  }
+
+  private updateSeatProjection(card: Card): void {
+    this.projectedSeats.get(card)?.forEach((seatID) => this.cardsBySeat.get(seatID)?.delete(card))
+    this.projectedSeats.delete(card)
+    if (card.location !== 'player') return
+    const seats = card.seats
+    this.projectedSeats.set(card, seats)
+    seats.forEach((seatID) => {
+      let cards = this.cardsBySeat.get(seatID)
+      if (!cards) {
+        cards = new Set()
+        this.cardsBySeat.set(seatID, cards)
+      }
+      cards.add(card)
+    })
   }
 }
 

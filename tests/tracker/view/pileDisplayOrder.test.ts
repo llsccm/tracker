@@ -6,7 +6,6 @@ import { CARD_INSTANCE_STATUS } from '@/tracker/projection/CardCounter'
 import type { Room } from '@/tracker/Room'
 import { getPileDisplayCards } from '@/tracker/view/pileOrder'
 import { HIDDEN_MARK_STATE_KEY, type HiddenMarkState } from '@/tracker/room/movement/types'
-import { getPublicFieldCandidateCards } from '@/tracker/view/publicFieldCandidates'
 import { trackerLogger } from '@/utils/logger'
 import {
   createTestRoom,
@@ -310,7 +309,7 @@ describe('牌堆展示顺序', () => {
         expect(card.seats.has(1)).toBe(true)
         expect(card.suspended).toBe(false)
         expect(card.isKnown).toBe(false)
-        expect(getPublicFieldCandidateCards(room)).not.toContain(card)
+        expect(room.ambiguousKnownIndex.getPublicFieldCandidateCards()).not.toContain(card)
       })
       const placeholders = playerHandPlaceholders(room, 1)
       expect(placeholders).toHaveLength(2)
@@ -375,7 +374,7 @@ describe('牌堆展示顺序', () => {
     expect(hiddenHandCard.isKnown).toBe(false)
     expect(hiddenHandCard.suspended).toBe(false)
     expect(getSuspendedIdentityIDs(room)).toEqual([])
-    expect(getPublicFieldCandidateCards(room)).not.toContain(hiddenHandCard)
+    expect(room.ambiguousKnownIndex.getPublicFieldCandidateCards()).not.toContain(hiddenHandCard)
     expect(room.counter.cardInstances[4].status).toBe(CARD_INSTANCE_STATUS.UNKNOWN)
     expectConsistentPublicZones(room)
   })
@@ -553,7 +552,9 @@ describe('牌堆展示顺序', () => {
     expect(hiddenHandPlaceholder.seats.has(1)).toBe(true)
     expect(hiddenHandPlaceholder.suspended).toBe(false)
     expect(hiddenHandPlaceholder.isKnown).toBe(false)
-    expect(getPublicFieldCandidateCards(room)).not.toContain(hiddenHandPlaceholder)
+    expect(room.ambiguousKnownIndex.getPublicFieldCandidateCards()).not.toContain(
+      hiddenHandPlaceholder
+    )
     const placeholders = playerHandPlaceholders(room, 1)
     expect(placeholders).toHaveLength(1)
     expect(placeholders[0]).toBe(hiddenHandPlaceholder)
@@ -621,8 +622,10 @@ describe('牌堆展示顺序', () => {
       isKnown: true,
       suspended: true
     })
-    expect(getPublicFieldCandidateCards(room)).toContain(room.cardIndex.get(5))
-    expect(getPublicFieldCandidateCards(room)).not.toContain(hiddenMarkPlaceholder)
+    expect(room.ambiguousKnownIndex.getPublicFieldCandidateCards()).toContain(room.cardIndex.get(5))
+    expect(room.ambiguousKnownIndex.getPublicFieldCandidateCards()).not.toContain(
+      hiddenMarkPlaceholder
+    )
     expect(getSuspendedIdentityIDs(room)).toEqual([2, 3, 5])
     expect(getPile(room).cards.every((card) => card.isAnonymous)).toBe(true)
     expectConsistentPublicZones(room)

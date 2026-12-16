@@ -2,6 +2,7 @@ import { getCardFaceHtml } from '@/utils'
 import type { Card } from '@/tracker/model/Card'
 import type { CardInstance, CardInstanceStatus } from '../projection/CardCounter'
 import type { Room } from '../Room'
+import { getCardLocationDescription } from '../helper/cardDescription'
 
 interface CardButtonOptions {
   ambiguous?: boolean
@@ -13,9 +14,37 @@ const CARD_BUTTON_CLASS = 'shoupai'
 const RED_CARD_CLASS = 'red-card'
 const UNKNOWN_CARD_CLASS = 'unknown-card'
 
+export function getCardRenderKey(card: Card, ambiguous = false): string {
+  return JSON.stringify([
+    card.id,
+    card.isKnown,
+    card.subZone,
+    card.spellID,
+    card.color,
+    getCardFaceHtml(card),
+    getCardLocationDescription(card, card.room),
+    ambiguous
+  ])
+}
+
+export function getQueryRenderKey(
+  inst: CardInstance,
+  status: CardInstanceStatus,
+  room: Room
+): string {
+  const card = room.cardIndex.get(inst.id)
+  return JSON.stringify([
+    inst.id,
+    status,
+    inst.color,
+    getCardFaceHtml(inst),
+    status === 1 && card ? getCardLocationDescription(card, room) : STATUS_LABELS[status]
+  ])
+}
+
 /**
  * 为重构版 Card 实例生成手牌/公共区用的 shoupai 按钮
- * tooltip 走 card.getLocationDescription()，不依赖旧版 cardManager.findKZ
+ * tooltip 走 getCardLocationDescription(card, card.room)，不依赖旧版 cardManager.findKZ
  * @param doc - 目标 document（iframe.contentDocument）
  */
 export function createCardButton(
@@ -28,7 +57,7 @@ export function createCardButton(
   button.id = 'card' + card.id
   button.classList.toggle(RED_CARD_CLASS, card.color > 0 && card.color <= 2)
   button.innerHTML = getCardFaceHtml(card)
-  button.title = card.getLocationDescription()
+  button.title = getCardLocationDescription(card, card.room)
 
   if (options.ambiguous) {
     button.classList.add('candidate-card')
@@ -69,7 +98,7 @@ export function createQueryButton(
 
   if (key === 1) {
     const card = room?.cardIndex.get(inst.id)
-    button.title = card?.getLocationDescription() ?? ''
+    button.title = card && room ? getCardLocationDescription(card, room) : ''
   } else {
     button.title = STATUS_LABELS[key] ?? ''
   }

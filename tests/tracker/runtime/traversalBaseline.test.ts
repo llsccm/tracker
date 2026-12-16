@@ -285,12 +285,11 @@ describe('Room.cards 遍历基线', () => {
     expect(summarize(stats)).toMatchInlineSnapshot(`
       {
         "ambiguousKnownIndex:applyDirty": "calls=1 visited=2",
-        "cardCounter:update": "calls=1 visited=2",
         "handSlotCounts:collectBySeat": "calls=2 visited=2",
         "locationIndex:applyDirty": "calls=1 visited=2",
         "resolveConstraints:constraint1": "calls=1 visited=2",
         "resolveConstraints:playerSnapshotIncremental": "calls=2 visited=2",
-        "total": "visited=14",
+        "total": "visited=12",
         "zone:selectHidden": "calls=1 visited=2",
       }
     `)
@@ -316,13 +315,12 @@ describe('Room.cards 遍历基线', () => {
     expect(summarize(stats)).toMatchInlineSnapshot(`
       {
         "ambiguousKnownIndex:applyDirty": "calls=1 visited=2",
-        "cardCounter:update": "calls=1 visited=2",
-        "handSlotCounts:collectBySeat": "calls=2 visited=4",
+        "handSlotCounts:collectBySeat": "calls=2 visited=2",
         "locationIndex:applyDirty": "calls=1 visited=2",
         "resolveConstraints:constraint1": "calls=2 visited=4",
         "resolveConstraints:constraint3:exclusion": "calls=2 visited=2",
         "resolveConstraints:playerSnapshotIncremental": "calls=2 visited=2",
-        "total": "visited=18",
+        "total": "visited=14",
       }
     `)
   })

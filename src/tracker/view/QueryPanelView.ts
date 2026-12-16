@@ -1,5 +1,6 @@
 import { CardConfig } from '@/config'
-import { createQueryButton } from './cardButton'
+import { createQueryButton, getQueryRenderKey } from './cardButton'
+import { reconcileRenderedItems, type RenderItem } from './renderItems'
 import { CARD_INSTANCE_STATUS, CARD_INSTANCE_STATUSES } from '../projection/CardCounter'
 import type { CardInstance } from '../projection/CardCounter'
 import type { Room } from '../Room'
@@ -11,7 +12,6 @@ import type { Room } from '../Room'
 export function renderQueryPanel(room: Room, doc: Document): void {
   const div = doc.getElementById('cardTypeDetail')
   if (!div) return
-  div.replaceChildren()
 
   const counter = room.counter
   const query = counter.currentQuery
@@ -21,6 +21,7 @@ export function renderQueryPanel(room: Room, doc: Document): void {
   div.dataset.queryStatus = showingDiscard ? 'discard' : ''
   const querySet = counter.querySet
   if (querySet.size === 0) {
+    div.replaceChildren()
     if (showingDiscard) div.textContent = '暂无符合条件的弃牌'
     return
   }
@@ -38,10 +39,17 @@ export function renderQueryPanel(room: Room, doc: Document): void {
       grouped[inst.status]?.push(inst)
     })
 
+  const items: RenderItem[] = []
   grouped.forEach((insts, index) => {
     const status = CARD_INSTANCE_STATUSES[index]
     insts.forEach((inst) => {
-      div.appendChild(createQueryButton(doc, inst, status, room))
+      items.push({
+        key: 'query:' + inst.id,
+        signature: getQueryRenderKey(inst, status, room),
+        create: () => createQueryButton(doc, inst, status, room)
+      })
     })
   })
+  if (div.childElementCount === 0) div.textContent = ''
+  reconcileRenderedItems(div, items)
 }

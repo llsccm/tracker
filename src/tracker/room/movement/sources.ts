@@ -359,7 +359,6 @@ export class RoomMovementSources {
     card.subZone = fromSubZone
     card.spellID = fromSubZone === 'mark' ? this.getSourceSpellID(context) : null
     card.setSeats([fromSeat], 'alignVisibleSubZoneTransfer')
-    this.room.markCounterDirty(card)
     this.room.notifyCardChanged(card, {
       type: 'card-bound',
       subZone: fromSubZone,

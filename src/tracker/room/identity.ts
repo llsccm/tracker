@@ -252,13 +252,6 @@ export class RoomIdentity {
       preservePlacement
     })
 
-    if (room.counter) {
-      room.counter.releaseLocatedIdentityToUnknown(card, previousCardID)
-      if (preservePlacement) room.counter.markDirty(card)
-    } else {
-      room.markCounterDirty(card)
-    }
-
     return previousCardID
   }
 

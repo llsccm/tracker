@@ -9,6 +9,7 @@ import {
 import type { Card } from '@/tracker/model'
 import type { ConstraintGroup } from '../constraint/ConstraintGroup'
 import type { Room } from '../Room'
+import type { DirtyCardCursor } from './DirtyCardLog'
 import type { CardID, SeatID } from '../types'
 import { getPublicCandidateLabel } from '../candidate/publicCandidate'
 
@@ -33,15 +34,16 @@ export function isAmbiguousKnownCard(card: Card): boolean {
 export class AmbiguousKnownIndex {
   declare room: Room
   declare items: Map<CardID, AmbiguousKnownItem>
+  private indexedCardIDs = new WeakMap<Card, CardID>()
   // 已消费的 dirtyCardEvents 游标；用于判断本次是否还能增量追上。
-  declare lastConsumedSeq: number
+  private cursor: DirtyCardCursor | null = null
   // 带装备容器候选的明牌描述依赖装备当前座位，装备移动时需被动重算。
   declare containerDependentCards: Set<Card>
 
   constructor(room: Room) {
     this.room = room
     this.items = new Map()
-    this.lastConsumedSeq = 0
+
     this.containerDependentCards = new Set()
   }
 
@@ -54,16 +56,21 @@ export class AmbiguousKnownIndex {
     if (import.meta.env.DEV && record) {
       recordTraversal('ambiguousKnownIndex:rebuild', this.room.trackedCards.length)
     }
+    this.room.publicViewRevision += 1
     this.items.clear()
+    this.indexedCardIDs = new WeakMap()
     this.containerDependentCards.clear()
 
     this.room.trackedCards.forEach((card) => {
       const item = this.buildItem(card, this.getRelatedGroups(card, groups))
-      if (item) this.items.set(card.id, item)
+      if (item) {
+        this.items.set(card.id, item)
+        this.indexedCardIDs.set(card, card.id)
+      }
       if (this.hasContainerLocationCandidates(card)) this.containerDependentCards.add(card)
     })
 
-    this.lastConsumedSeq = this.room.dirtyCardSeq
+    this.cursor = this.room.dirtyCardLog.cursor
   }
 
   /**
@@ -71,18 +78,15 @@ export class AmbiguousKnownIndex {
    * @returns 是否走了增量路径；false 表示检测到断档并已全量重建。
    */
   applyDirtyCardEvents(groups: ConstraintGroup[] = []): boolean {
-    const events = this.room.dirtyCardEvents
+    const changes = this.room.dirtyCardLog.consume(this.cursor)
 
     // 事件日志有长度上限；如果下一条应消费事件已被裁掉，只能全量重建兜底。
-    if (events.length > 0 && events[0].seq > this.lastConsumedSeq + 1) {
+    if (changes.overflowed) {
       this.rebuild(groups)
       return false
     }
 
-    const affectedCards = new Set<Card>()
-    for (const event of events) {
-      if (event.seq > this.lastConsumedSeq) affectedCards.add(event.card)
-    }
+    const affectedCards = changes.cards
 
     affectedCards.forEach((card) => this.applyCardChange(card, groups))
 
@@ -96,7 +100,7 @@ export class AmbiguousKnownIndex {
     if (import.meta.env.DEV) {
       recordTraversal('ambiguousKnownIndex:applyDirty', affectedCards.size)
     }
-    this.lastConsumedSeq = this.room.dirtyCardSeq
+    this.cursor = changes.cursor
     return true
   }
 
@@ -110,18 +114,51 @@ export class AmbiguousKnownIndex {
     for (const item of this.items.values()) {
       const relatedGroups = this.getRelatedGroups(item.card, groups)
       item.groups = relatedGroups
-      item.description = this.formatCardDescription(item.card, relatedGroups)
+      const description = this.formatCardDescription(item.card, relatedGroups)
+      if (description !== item.description) this.room.publicViewRevision += 1
+      item.description = description
     }
   }
 
-  /**
-   * 单牌更新：先删除旧条目，再按当前状态重新判定是否应进入索引。
-   */
+  /** 移动管线可读取稳定索引和尚未消费的后缀，不提前推进其他投影消费者。 */
+  getPublicCandidateCards(): Card[] {
+    const changes = this.room.dirtyCardLog.consume(this.cursor)
+    if (changes.overflowed) this.rebuild([...this.room.constraintGroups.values()])
+    const cards = new Set(Array.from(this.items.values(), ({ card }) => card))
+    changes.cards.forEach((card) => cards.add(card))
+    return [...cards]
+      .filter(
+        (card) =>
+          card.isKnown && card.locationCandidates.some((candidate) => candidate.type === 'public')
+      )
+      .sort((left, right) => this.room.getCardOrder(left) - this.room.getCardOrder(right))
+  }
+
+  getPublicFieldCandidateCards(): Card[] {
+    const cardsByID = new Map<number, Card>()
+    for (const { card } of this.items.values()) {
+      if (isAmbiguousKnownCard(card) && card.id > 0) cardsByID.set(card.id, card)
+    }
+    for (const card of this.room.suspendedKnownCards) {
+      if (card.id > 0 && card.isKnown) cardsByID.set(card.id, card)
+    }
+    return [...cardsByID.values()]
+  }
+
+  /** 单牌更新：先删除旧身份条目，再按当前状态判定索引成员。 */
   applyCardChange(card: Card, groups: ConstraintGroup[] = []): void {
-    this.items.delete(card.id)
+    const previousID = this.indexedCardIDs.get(card) ?? card.id
+    const indexedItem = this.items.get(previousID)
+    const previous = indexedItem?.card === card ? indexedItem : undefined
+    if (previous) this.items.delete(previousID)
+    this.indexedCardIDs.delete(card)
 
     const item = this.buildItem(card, this.getRelatedGroups(card, groups))
-    if (item) this.items.set(card.id, item)
+    if (item) {
+      this.items.set(card.id, item)
+      this.indexedCardIDs.set(card, card.id)
+    }
+    if (previous || item) this.room.publicViewRevision += 1
 
     if (this.hasContainerLocationCandidates(card)) this.containerDependentCards.add(card)
     else this.containerDependentCards.delete(card)

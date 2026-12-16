@@ -2,6 +2,7 @@ import { createLocationCandidateKey } from '@/tracker/candidate/locationCandidat
 import type { Card } from '@/tracker/model/Card'
 import type { ConstraintGroup, SlotCountRange } from '@/tracker/constraint/ConstraintGroup'
 import type { Room } from '@/tracker/Room'
+import { getCardLocationDescription } from '@/tracker/helper/cardDescription'
 import { NOOP_REPLAY_METRICS, type ReplayMetricsSink } from './metrics'
 import { normalizePositive } from './normalize'
 import { snapshotLocationSlots } from './constraintSlots'
@@ -357,7 +358,7 @@ export function createWatchedCardState(card: Card, room: Room): ReplayWatchedCar
       .sort(),
     isKnown: card.isKnown,
     suspended: card.suspended,
-    description: card.getLocationDescription(),
+    description: getCardLocationDescription(card, room),
     constraintGroupIDs: constraintGroupIDs.sort()
   }
 }

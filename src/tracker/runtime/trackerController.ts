@@ -111,6 +111,8 @@ export class TrackerController {
   >
   private trackerRoom: Room | null = null
   private awaitingReconnectSeats = false
+  private readonly mainHandListeners = new Set<() => void>()
+  private unsubscribeMainHand: (() => void) | null = null
 
   constructor({
     view = noopView,
@@ -182,6 +184,26 @@ export class TrackerController {
     return this.getReadyTrackerRoom()?.getPlayerHandCardIDs(seatID) ?? []
   }
 
+  updateTrackerSeatLabel(seatID: SeatID): void {
+    if (this.trackerRoom) this.controllerView.updateSeatLabel?.(this.trackerRoom, seatID)
+  }
+
+  getMainHandCardIDs(): readonly CardID[] | null {
+    return this.trackerRoom?.mainHand.snapshot ?? null
+  }
+
+  subscribeMainHandCardIDs(listener: () => void): () => void {
+    this.mainHandListeners.add(listener)
+    return () => this.mainHandListeners.delete(listener)
+  }
+
+  private bindMainHandProjection(room: Room): void {
+    this.unsubscribeMainHand?.()
+    this.unsubscribeMainHand = room.mainHand.subscribe(() => {
+      this.mainHandListeners.forEach((listener) => listener())
+    })
+  }
+
   /**
    * 座位开局协议到达后创建单局 Room；重连时复用版本通知已提前创建的 Room。
    * 旧 Room 必须先销毁，避免断线/重进导致上一局约束组继续影响新牌局。
@@ -196,6 +218,7 @@ export class TrackerController {
       this.gameState.beginPlayback()
       const room = new Room({ gameState: this.gameState })
       this.trackerRoom = room
+      this.bindMainHandProjection(room)
       if (import.meta.env.DEV && this.controllerLogger.enabled !== false) {
         this.controllerLogger.info('Room 初始化')
       }
@@ -262,6 +285,7 @@ export class TrackerController {
 
     this.trackerRoom.setMySeatID(normalizedSeatID)
     this.trackerRoom.updateFixedViewIds()
+    this.trackerRoom.mainHand.refresh()
     this.getSeatUIs()
     this.controllerView.scheduleRender()
   }
@@ -819,6 +843,8 @@ export class TrackerController {
       } else {
         this.gameState.bindRoom(null)
       }
+      this.unsubscribeMainHand?.()
+      this.unsubscribeMainHand = null
       if (import.meta.env.DEV && this.controllerLogger.enabled !== false) {
         this.controllerLogger.info('Room 销毁')
       }

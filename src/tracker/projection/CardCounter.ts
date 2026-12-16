@@ -1,6 +1,7 @@
 import { BaseCard } from '../model/BaseCard'
 import { recordTraversal } from '../traversalStats'
 import type { Room } from '../Room'
+import type { DirtyCardCursor } from './DirtyCardLog'
 import type { CardID } from '../types'
 import type { Card } from '../model/Card'
 
@@ -62,8 +63,9 @@ export class CardCounter {
   private cardsByStatusCache: Set<Card>[]
   private cardInstancesCache: CardInstance[]
   private registeredCards: Set<Card>
-  // 计数器自己的增量队列；不要复用 Room.dirtyCards，后者是本局级累积集合。
-  private dirtyCards: Set<Card>
+  private cursor: DirtyCardCursor | null = null
+  revision = 0
+  private readonly cardStatuses = new WeakMap<Card, { id: CardID; status: CardInstanceStatus }>()
   // room.cards 只追加实体牌；游标用于发现未显式 addCard 的新增牌并补建倒排索引。
   private roomCardCursor: number
   declare currentQuery: CardQuery | null
@@ -86,11 +88,11 @@ export class CardCounter {
     this.currentQuery = null
     this.cardInstancesCache = [] // 以 ID 为索引的 CardInstance 实例数组
     this.registeredCards = new Set()
-    this.dirtyCards = new Set()
     this.roomCardCursor = 0
 
     this.initInstances()
     this.roomCardCursor = this.room.cards.length
+    this.cursor = room.dirtyCardLog.cursor
   }
 
   // 公开读面统一在读取时刷新，避免视图或事件处理器读到卡牌移动后的旧状态桶。
@@ -150,24 +152,15 @@ export class CardCounter {
     if (card.id > 0) this.registerIdentity(card.id)
 
     this.syncCardStatus(card)
-    this.dirtyCards.delete(card)
     this.advanceRoomCardCursor()
-  }
-
-  /**
-   * 标记单张牌状态需要同步。只影响 CardCounter 自己的缓存生命周期，
-   * 不消费 Room.dirtyCards / dirtyCardEvents。
-   */
-  markDirty(card: Card | null | undefined): void {
-    if (!card) return
-    this.dirtyCards.add(card)
   }
 
   /** 回收范围载体，身份回到 UNKNOWN，后续物化仍复用同一份索引。 */
   removeCard(card: Card): void {
     this.removeCardStatus(card)
     this.registeredCards.delete(card)
-    this.dirtyCards.delete(card)
+    this.cardStatuses.delete(card)
+    this.revision += 1
     if (this.room.unlocatedIdentities.has(card.id)) {
       this.registerIdentity(card.id).status = CARD_INSTANCE_STATUS.UNKNOWN
       this.statusIndexCache[CARD_INSTANCE_STATUS.UNKNOWN].add(card.id)
@@ -178,25 +171,55 @@ export class CardCounter {
    * 触发更新：只同步新增实体与状态发生变化的牌。
    */
   update(): void {
+    if (
+      this.room.dirtyCardLog.isCurrent(this.cursor) &&
+      this.roomCardCursor === this.room.cards.length
+    )
+      return
+    const changes = this.room.dirtyCardLog.consume(this.cursor)
     const newRoomCards = this.collectNewRoomCards()
-    const newRoomCardSet = new Set(newRoomCards)
-    const dirtyCards = Array.from(this.dirtyCards).filter((card) => !newRoomCardSet.has(card))
-    if (newRoomCards.length === 0 && dirtyCards.length === 0) return
+    const affectedCards = changes.overflowed ? new Set(this.room.trackedCards) : changes.statusCards
+    newRoomCards.forEach((card) => affectedCards.add(card))
 
-    if (import.meta.env.DEV) {
-      recordTraversal('cardCounter:update', newRoomCards.length + dirtyCards.length)
-    }
-
-    // 先注册新牌：正 ID 需要补建 name/color/number/type 倒排索引，匿名牌只进入状态桶。
-    newRoomCards.forEach((card) => this.addCard(card))
-    dirtyCards.forEach((card) => {
-      if (this.registeredCards.has(card)) {
-        this.syncCardStatus(card)
-      } else {
-        this.addCard(card)
+    // 身份匿名化后，旧 ID 从全部状态桶退出，回到未定位身份桶。
+    for (const event of changes.events) {
+      const previousCardID = event.detail.previousCardID
+      if (typeof previousCardID === 'number' && this.room.unlocatedIdentities.has(previousCardID)) {
+        this.restoreUnknownIdentity(previousCardID)
       }
-      this.dirtyCards.delete(card)
+    }
+    if (changes.overflowed) {
+      this.room.unlocatedIdentities.forEach((cardID) => this.restoreUnknownIdentity(cardID))
+    }
+    if (!changes.overflowed) {
+      affectedCards.forEach((card) => {
+        const previous = this.cardStatuses.get(card)
+        if (previous?.id === card.id && previous.status === this.getCardStatus(card))
+          affectedCards.delete(card)
+      })
+    }
+    if (import.meta.env.DEV && affectedCards.size > 0) {
+      recordTraversal('cardCounter:update', affectedCards.size)
+    }
+    affectedCards.forEach((card) => {
+      if (!this.registeredCards.has(card) && !this.room.hasCardEntity(card)) return
+      if (
+        card.id > 0 &&
+        this.room.cardIndex.get(card.id) !== card &&
+        this.room.unlocatedIdentities.has(card.id)
+      )
+        return
+      this.addCard(card)
     })
+    this.cursor = changes.cursor
+  }
+
+  private restoreUnknownIdentity(cardID: CardID): void {
+    if (this.cardInstancesCache[cardID]?.status === CARD_INSTANCE_STATUS.UNKNOWN) return
+    this.revision += 1
+    this.statusIndexCache.forEach((set) => set.delete(cardID))
+    this.registerIdentity(cardID).status = CARD_INSTANCE_STATUS.UNKNOWN
+    this.statusIndexCache[CARD_INSTANCE_STATUS.UNKNOWN].add(cardID)
   }
 
   private registerCard(card: Card): boolean {
@@ -212,6 +235,7 @@ export class CardCounter {
     const existing = this.cardInstancesCache[cardID]
     if (existing) return existing
 
+    this.revision += 1
     const instance = new CardInstance(cardID)
     this.cardInstancesCache[cardID] = instance
 
@@ -302,8 +326,13 @@ export class CardCounter {
   }
 
   syncCardStatus(card: Card): void {
+    const previous = this.cardStatuses.get(card)
+    const status = this.getCardStatus(card)
+    if (previous?.id === card.id && previous.status === status) return
+    this.revision += 1
     this.removeCardStatus(card)
     this.addCardStatus(card)
+    this.cardStatuses.set(card, { id: card.id, status })
   }
 
   private addCardStatus(card: Card): void {
@@ -325,24 +354,6 @@ export class CardCounter {
     if (card.id > 0) {
       this.statusIndexCache.forEach((set) => set.delete(card.id))
     }
-  }
-
-  /**
-   * 手气卡等路径把已定位正 ID 槽匿名化后：实体离开 identity 索引，身份回到 UNKNOWN 未定位桶。
-   */
-  releaseLocatedIdentityToUnknown(card: Card, previousCardID: CardID): void {
-    if (!(previousCardID > 0) || !card) return
-
-    this.cardsByStatusCache.forEach((set) => set.delete(card))
-    this.statusIndexCache.forEach((set) => set.delete(previousCardID))
-
-    const instance = this.cardInstancesCache[previousCardID]
-    if (instance) {
-      instance.status = CARD_INSTANCE_STATUS.UNKNOWN
-    }
-    this.statusIndexCache[CARD_INSTANCE_STATUS.UNKNOWN].add(previousCardID)
-    this.cardsByStatusCache[CARD_INSTANCE_STATUS.UNKNOWN].add(card)
-    this.dirtyCards.delete(card)
   }
 
   /**

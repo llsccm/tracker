@@ -3,48 +3,11 @@ import type { Card, Player } from '@/tracker/model'
 import { getPanelContentInner } from '@/ui/frameContent'
 import { checkEllipsisOverflow, invalidateEllipsisOverflow } from '@/ui/overflowEllipsis'
 import { formatPlayerSeatLabel, getDisplayIdLabel } from '../helper/seatLabel'
-import { Game } from '../index'
 import type { Room } from '../Room'
-import { createCardButton, createUnknownButton } from './cardButton'
+import { createCardButton, createUnknownButton, getCardRenderKey } from './cardButton'
+import { MARK_SPELL_IDS } from './displayConfig'
+import { reconcileRenderedItems, type RenderItem } from './renderItems'
 import { getPileDisplayCards } from './pileOrder'
-import { getPublicFieldCandidateCards } from './publicFieldCandidates'
-
-// 这些标记仅有数量意义，数量已由游戏展示，记牌面板无需重复渲染。
-// 陷嗣 化木
-// const HIDDEN_MARK_SPELL_IDS = new Set([449, 4040, 3114])
-
-// 这些标记牌在记牌面板中有实际意义，需渲染
-// 箜声821 婉嫕3040 集运3657 卸尾3685 义舍259 金烬 3818
-const MARK_SPELL_IDS = new Set([700, 821, 3040, 3657, 3685, 259, 3818])
-
-let renderedMainHandCardIDs: number[] | null = null
-const renderedMainHandListeners = new Set<() => void>()
-
-export function getRenderedMainHandCardIDs(): number[] | null {
-  return renderedMainHandCardIDs?.slice() ?? null
-}
-
-export function subscribeRenderedMainHandCardIDs(listener: () => void): () => void {
-  renderedMainHandListeners.add(listener)
-  return () => renderedMainHandListeners.delete(listener)
-}
-
-export function clearRenderedMainHandCardIDs(): void {
-  renderedMainHandCardIDs = null
-}
-
-function updateRenderedMainHandCardIDs(cardIDs: number[]): void {
-  if (
-    renderedMainHandCardIDs !== null &&
-    renderedMainHandCardIDs.length === cardIDs.length &&
-    renderedMainHandCardIDs.every((id, index) => id === cardIDs[index])
-  ) {
-    return
-  }
-
-  renderedMainHandCardIDs = cardIDs
-  renderedMainHandListeners.forEach((listener) => listener())
-}
 
 interface CardListOptions {
   ambiguous?: boolean
@@ -52,12 +15,6 @@ interface CardListOptions {
 }
 
 type HandCardKind = 'known' | 'candidate'
-
-const RENDER_NODE_CLASS_NAMES = ['shoupai', 'markedCard'] as const
-const RENDER_NODE_SELECTOR = RENDER_NODE_CLASS_NAMES.map(
-  (className) => `:scope > .${className}`
-).join(', ')
-const RENDER_KEY_ATTRIBUTE = 'data-tracker-render-key'
 
 /**
  * 按注册人数初始化手牌容器；后续按当前顺位绑定玩家并更新动态牌节点。
@@ -101,7 +58,7 @@ export function syncPlayerHandContainers(doc: Document, room: Room): boolean {
     const seatID = player ? String(player.seatID) : ''
     const display = player ? '' : 'none'
     if (player) {
-      updateSeatLabel(
+      updatePlayerSeatLabel(
         doc,
         { fixedViewId: displayID, generals: player.generals },
         room.game.orderLabels
@@ -119,7 +76,7 @@ export function syncPlayerHandContainers(doc: Document, room: Room): boolean {
 }
 
 /** 将玩家武将名和顺位标签写入主面板手牌容器。 */
-export function updateSeatLabel(
+export function updatePlayerSeatLabel(
   doc: Document,
   player: Pick<Player, 'fixedViewId' | 'generals'>,
   orderLabels: readonly string[]
@@ -147,14 +104,14 @@ export function renderPlayerHand(doc: Document, player: Player): void {
   const body = panel?.querySelector<HTMLElement>(':scope > .order-body.No' + displayID)
   if (!body) return
 
-  const renderedNodes: Element[] = []
+  const items: RenderItem[] = []
 
   for (const card of player.knownHandCards) {
-    renderedNodes.push(createHandCardNode(doc, card, 'known'))
+    items.push(createHandCardItem(doc, card, 'known'))
   }
 
   for (const card of player.candidateHandCards) {
-    renderedNodes.push(createHandCardNode(doc, card, 'candidate', true))
+    items.push(createHandCardItem(doc, card, 'candidate', true))
   }
 
   const markSpell: Partial<Record<number, string>> = SkillsConfig.GetInstance().markSpell
@@ -162,27 +119,37 @@ export function renderPlayerHand(doc: Document, player: Player): void {
   player.markCards.forEach((cards, spellID) => {
     if (!MARK_SPELL_IDS.has(spellID)) return
     if (!cards || !cards.length) return
-    renderedNodes.push(createMarkedCardNode(doc, spellID, cards, markSpell[spellID]))
+    const label = markSpell[spellID]
+    items.push({
+      key: 'mark:' + spellID,
+      signature: JSON.stringify([
+        label,
+        cards.map((card) =>
+          getCardRenderKey(
+            card,
+            card.locationCandidates.some((candidate) => candidate.type === 'player')
+          )
+        )
+      ]),
+      create: () => createMarkedCardNode(doc, spellID, cards, label)
+    })
   })
 
-  reconcileRenderedNodes(body, renderedNodes)
+  reconcileRenderedItems(body, items)
   syncSeatOverlayHand(doc, displayID, body)
-
-  if (Number(player.seatID) === Number(player.room.mySeatID)) {
-    updateRenderedMainHandCardIDs(
-      player.knownHandCards.map((card) => Number(card.id)).filter((id) => id > 0)
-    )
-  }
 }
 
-function createHandCardNode(
+function createHandCardItem(
   doc: Document,
   card: Card,
   kind: HandCardKind,
   ambiguous = false
-): HTMLButtonElement {
-  const button = createCardButton(doc, card, { ambiguous })
-  return setRenderedNodeKey(button, `hand:${kind}:${card.id}`)
+): RenderItem {
+  return {
+    key: 'hand:' + kind + ':' + card.id,
+    signature: getCardRenderKey(card, ambiguous),
+    create: () => createCardButton(doc, card, { ambiguous })
+  }
 }
 
 function createMarkedCardNode(
@@ -207,85 +174,7 @@ function createMarkedCardNode(
     markedCard.appendChild(button)
   })
 
-  return setRenderedNodeKey(markedCard, `mark:${spellID}`)
-}
-
-function setRenderedNodeKey<T extends Element>(node: T, key: string): T {
-  node.setAttribute(RENDER_KEY_ATTRIBUTE, key)
-  return node
-}
-
-function reconcileRenderedNodes(container: Element, desiredNodes: Element[]): void {
-  const currentNodes = getDirectRenderedNodes(container)
-  const currentByKey = new Map<string, Element>()
-
-  currentNodes.forEach((node) => {
-    const key = node.getAttribute(RENDER_KEY_ATTRIBUTE)
-    if (key && !currentByKey.has(key)) currentByKey.set(key, node)
-  })
-
-  const retainedNodes = new Set<Element>()
-  const nextNodes = desiredNodes.map((desiredNode) => {
-    const key = desiredNode.getAttribute(RENDER_KEY_ATTRIBUTE)
-    const currentNode = key ? currentByKey.get(key) : undefined
-    if (key) currentByKey.delete(key)
-
-    if (currentNode && hasSameRenderedContent(currentNode, desiredNode)) {
-      retainedNodes.add(currentNode)
-      return currentNode
-    }
-
-    return desiredNode
-  })
-
-  currentNodes.forEach((node) => {
-    if (!retainedNodes.has(node)) node.remove()
-  })
-
-  let cursor: Element | null = getDirectRenderedNodes(container)[0] ?? null
-  nextNodes.forEach((node) => {
-    if (node === cursor) {
-      cursor = getNextRenderedSibling(cursor)
-      return
-    }
-
-    container.insertBefore(node, cursor)
-  })
-}
-
-/** 比较渲染器负责的内容；忽略显隐逻辑可能写入的内联 style。 */
-function hasSameRenderedContent(current: Element, desired: Element): boolean {
-  if (current.tagName !== desired.tagName) return false
-  if (current.className !== desired.className) return false
-  if (current.getAttribute('id') !== desired.getAttribute('id')) return false
-  if (current.getAttribute('title') !== desired.getAttribute('title')) return false
-  if (current.getAttribute('aria-disabled') !== desired.getAttribute('aria-disabled')) return false
-
-  const currentChildren = Array.from(current.children)
-  const desiredChildren = Array.from(desired.children)
-  if (currentChildren.length !== desiredChildren.length) return false
-
-  if (currentChildren.length === 0) {
-    return current.innerHTML === desired.innerHTML && current.textContent === desired.textContent
-  }
-
-  return currentChildren.every((child, index) =>
-    hasSameRenderedContent(child, desiredChildren[index])
-  )
-}
-
-function getDirectRenderedNodes(container: Element): Element[] {
-  return Array.from(container.querySelectorAll(RENDER_NODE_SELECTOR))
-}
-
-function getNextRenderedSibling(node: Element): Element | null {
-  let sibling = node.nextElementSibling
-  while (sibling && !isRenderedNode(sibling)) sibling = sibling.nextElementSibling
-  return sibling
-}
-
-function isRenderedNode(node: Element): boolean {
-  return RENDER_NODE_CLASS_NAMES.some((className) => node.classList.contains(className))
+  return markedCard
 }
 
 function getPlayerHandPanel(doc: Document): HTMLElement | null {
@@ -303,12 +192,13 @@ export function renderPublicZones(room: Room, doc: Document): void {
     unknownCountKnown: room.isPileCountKnown
   })
 
+  const timestamp = room.getCurrentTimestamp()
   const discardCards = (publicByZone.get('discard') ?? room.getZone('discard').cards).filter(
-    (card) => card.turn === Game.turn && card.round === Game.round
+    (card) => card.turn === timestamp.turn && card.round === timestamp.round
   )
   renderCardList(doc, 'qipaiCards', discardCards)
 
-  const fieldCards = getPublicFieldCandidateCards(room)
+  const fieldCards = room.ambiguousKnownIndex.getPublicFieldCandidateCards()
   renderCardList(doc, 'knownCards', fieldCards, { ambiguous: true })
 }
 
@@ -323,41 +213,56 @@ function renderCardList(
 ): void {
   const container = doc.getElementById(containerId)
   if (!container) return
-  container.querySelectorAll(RENDER_NODE_SELECTOR).forEach((e) => e.remove())
-
+  const items: RenderItem[] = []
   let i = 0
   while (i < cards.length) {
     const card = cards[i]
     if (card.isKnown) {
-      container.appendChild(createCardButton(doc, card, { ambiguous: options.ambiguous }))
+      items.push({
+        key: 'card:' + card.id,
+        signature: getCardRenderKey(card, options.ambiguous),
+        create: () => createCardButton(doc, card, { ambiguous: options.ambiguous })
+      })
       i++
     } else {
       let run = 1
       while (i + run < cards.length && !cards[i + run].isKnown) run++
-      container.appendChild(
-        createUnknownButton(doc, options.unknownCountKnown === false ? null : run)
-      )
+      const count = options.unknownCountKnown === false ? null : run
+      items.push({
+        key: 'unknown:' + card.entityID,
+        signature: String(count),
+        create: () => createUnknownButton(doc, count)
+      })
       i += run
     }
   }
   if (options.unknownCountKnown === false && cards.every((card) => card.isKnown)) {
-    container.appendChild(createUnknownButton(doc, null))
+    items.push({
+      key: 'unknown:unobserved',
+      signature: 'null',
+      create: () => createUnknownButton(doc, null)
+    })
   }
+  reconcileRenderedItems(container, items)
 }
 
 function syncSeatOverlayHand(doc: Document, displayID: number, body: HTMLElement): void {
   const target = doc.querySelector<HTMLElement>('#seatUI #s' + displayID)
   if (!target) return
 
-  const renderedNodes = getDirectRenderedNodes(body).map((node) => cloneRenderedNode(node))
-  reconcileRenderedNodes(target, renderedNodes)
+  const items = Array.from(body.querySelectorAll(':scope > [data-tracker-render-key]'), (node) => ({
+    key: node.getAttribute('data-tracker-render-key')!,
+    signature: node.getAttribute('data-tracker-render-signature')!,
+    create: () => cloneRenderedNode(node)
+  }))
+  reconcileRenderedItems(target, items)
   checkSeatOverlayOverflow(target)
 }
 
 /** 清空座位镜像内容，并同步清掉可能残留的省略号标记。 */
 export function clearSeatOverlayCards(orderBody: HTMLElement): void {
   invalidateEllipsisOverflow(orderBody)
-  orderBody.querySelectorAll(RENDER_NODE_SELECTOR).forEach((e) => e.remove())
+  orderBody.querySelectorAll(':scope > .shoupai, :scope > .markedCard').forEach((e) => e.remove())
 }
 
 function cloneRenderedNode(node: Element): Element {

@@ -86,6 +86,10 @@ PowerShell、编码和文件路径写法按 [`commands.md`](commands.md) 与 Ser
    `tests/replay/tracker/helpers/protocolReplay`，对最终 `Room` 或报告快照断言；不要把回放 helper
    混入普通 `tests/tracker/` 夹具。
 
+位置描述由 `src/tracker/helper/cardDescription.ts` 的 `getCardLocationDescription(card, room)`
+统一生成，watch、Room 快照和断言失败信息都显式传入当前 Room，不再调用 Card 实例方法。
+该接口迁移必须同步检查回放 helper，普通 tracker 类型检查不覆盖此目录。
+
 约束快照、watch provenance 与变化签名只记录 `expectedSlotsByLocation`，不保留已退役的
 `expectedSlotsBySeat` 运行时字段。连续转移后，因果闭包内仍存活组的位置名额应与最终快照一致。
 位置名额值为 `{ min, max }`；快照与来源追踪复制区间，变化签名同时包含上下界并按位置 key 排序，
