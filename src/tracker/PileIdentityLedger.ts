@@ -59,6 +59,7 @@ export interface PileIdentityLedgerMove {
   toPosition?: PublicPosition
   moveType?: number | null
   spellID?: number | null
+  consumeAnonymousTopRange?: boolean
   /** 协议校准后的有效回收张数；未提供时兼容读取上一条账本观测。 */
   discardCountBefore?: number
   /** Room 在洗牌前核对的回堆候选身份；提供时优先于账本的旧弃牌快照。 */
@@ -318,8 +319,7 @@ export class PileIdentityLedger {
         )
 
         if (anonymousPileConsumptionCount > 0) {
-          const isTopRangeGain =
-            move.moveType === 18 && move.spellID === 7011 && move.fromPosition !== POSITION_RANDOM
+          const isTopRangeGain = move.consumeAnonymousTopRange === true
 
           if (isTopRangeGain) {
             this.consumeAnonymousTopRangeInternal(anonymousPileConsumptionCount)

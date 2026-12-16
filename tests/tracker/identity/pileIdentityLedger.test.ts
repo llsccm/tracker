@@ -841,7 +841,8 @@ describe('PileIdentityLedger', () => {
       cardCount: 1,
       fromPosition: POSITION_TOP,
       moveType: 18,
-      spellID: 7011,
+      spellID: 8123,
+      consumeAnonymousTopRange: true,
       pileCountAfter: 2,
       discardCountAfter: 0
     })
@@ -858,7 +859,8 @@ describe('PileIdentityLedger', () => {
       cardCount: 1,
       fromPosition: POSITION_TOP,
       moveType: 18,
-      spellID: 7011,
+      spellID: 8123,
+      consumeAnonymousTopRange: true,
       pileCountAfter: 2
     })
 

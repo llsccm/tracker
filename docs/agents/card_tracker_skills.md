@@ -25,6 +25,21 @@
 
 ## 快速索引
 
+### 插件声明与录制规则
+
+- `protocol/skillRules.ts` 定义 `SkillMoveRules` 和 `SkillProtocolSubscription`。默认插件在
+  `skill/registerHandlers.ts` 声明 `positionRule`、`sameZoneShowMode` 和 `protocolSubscription`，
+  Controller 从当前 Room 取得规则后交给 `MoveEventNormalizer`，不在归一化器维护技能 ID 分支。
+- 同区展示按插件注册顺序使用首个明确结果；位置补丁按注册顺序合并，同字段由后一个补丁覆盖。
+  `protocol/protocolRules.ts` 保留天辩、特殊装备、回魂和手气卡等通用修正，技能规则先于通用修正应用。
+- `protocolSubscription` 按使用技能、目标通知、选择回复和角色数据分别声明 ID、保留字段和
+  可选 `shouldRecord` 条件。`runtime/protocolRecordingRules.ts` 从 `DEFAULT_SKILL_PLUGINS`
+  派生录制 ID 与字段集合；该声明控制录制，不替代 `dispatchSkillProtocolEvent()` 的运行时处理。
+- 仍由外围 handler 消费的协议通过 `skill/protocolSubscriptions.ts` 的元数据插件声明；
+  新增技能或录制字段时更新对应声明，避免再维护平行的录制白名单。
+- `skill/storedCardsPlugin.ts` 复用暂存牌插件的生命周期包装，技能状态仍属于当前 GameState。
+  回归入口为 `messages/moveEventNormalizer.test.ts`、`runtime/protocolRecorder.test.ts` 和相关技能测试。
+
 技能基础设施位于 `src/tracker/skill/skillState.ts` 与 `exchangeCards.ts`：
 
 - `defineSkillState` 绑定状态类型与 key，统一只读、按需创建、写入和清理；数据仍只保存在当前

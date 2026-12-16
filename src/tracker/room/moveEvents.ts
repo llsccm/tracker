@@ -8,11 +8,14 @@ import type {
   NormalizedMoveEvent,
   PatchedMoveCardFields,
   RawMoveCardEvent,
+  PileSelection,
+  SeatID,
   SpellID
 } from '../types'
 import type { PendingSkillMove, SkillProtocolEvent } from '../skill/protocolEvents'
 import { summarizeMoveEvent } from '../helper/moveSummary'
 import { trackerLogger } from '@/utils/logger'
+import type { SkillMoveRules, SkillProtocolSubscription } from '../protocol/skillRules'
 
 export type MoveEventHandler = (
   event: NormalizedMoveEvent,
@@ -24,9 +27,16 @@ export type SkillHandler = (
   context: MoveRoute & { sourceEvent?: MoveSourceEvent }
 ) => unknown
 
-export interface RoomSkillPlugin {
+export interface RoomSkillPlugin extends SkillMoveRules {
   readonly id: string
   readonly spellIDs?: readonly (SpellID | '*')[]
+  readonly protocolSubscription?: SkillProtocolSubscription
+  readonly excludesGenericHandExchange?: boolean
+  readonly pileSelectionRule?: (
+    room: Room,
+    seatID: SeatID,
+    spellID: SpellID
+  ) => PileSelection | undefined
   beforeNormalizeMove?: (
     patched: PatchedMoveCardFields,
     raw: Readonly<RawMoveCardEvent>,
@@ -79,6 +89,33 @@ export class RoomMoveEvents {
   registerSkillPlugin(plugin: RoomSkillPlugin): void {
     if (this.plugins.has(plugin.id)) throw new Error(`技能插件重复注册: ${plugin.id}`)
     this.plugins.set(plugin.id, plugin)
+  }
+
+  getSkillMoveRules(spellID: SpellID): SkillMoveRules {
+    const plugins = this.selectPlugins([spellID])
+    return {
+      positionRule: (event) =>
+        plugins.reduce(
+          (positions, plugin) => ({
+            ...positions,
+            ...plugin.positionRule?.(event)
+          }),
+          {}
+        ),
+      sameZoneShowMode: (event) => {
+        for (const plugin of plugins) {
+          const mode = plugin.sameZoneShowMode?.(event)
+          if (mode !== undefined) return mode
+        }
+      }
+    }
+  }
+
+  getPileGainSelection(spellID: SpellID, seatID: SeatID): PileSelection | undefined {
+    for (const plugin of this.selectPlugins([spellID])) {
+      const selection = plugin.pileSelectionRule?.(this.room, seatID, spellID)
+      if (selection !== undefined) return selection
+    }
   }
 
   private selectPlugins(spellIDs: readonly SpellID[]): RoomSkillPlugin[] {

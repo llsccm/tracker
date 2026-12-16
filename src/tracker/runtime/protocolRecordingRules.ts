@@ -1,4 +1,42 @@
-import { GUI_FU_ROLE_DATA_ID } from '../protocol/protocolRules'
+import { DEFAULT_SKILL_PLUGINS } from '../skill/registerHandlers'
+import type {
+  ProtocolRecordingInput,
+  ProtocolSubscription,
+  SkillProtocolSubscription
+} from '../protocol/skillRules'
+
+const SUBSCRIPTION_CLASSES = {
+  useSpell: 'PubGsCUseSpell',
+  roleOptTarget: 'GsCRoleOptTargetNtf',
+  roleSpellOpt: 'CGsRoleSpellOptRep',
+  roleDataEx: 'GsCUpdateRoleDataExNtf'
+} as const
+
+type SubscriptionKind = keyof SkillProtocolSubscription
+
+interface DerivedProtocolSubscriptions {
+  readonly subscriptions: readonly ProtocolSubscription[]
+  readonly ids: ReadonlySet<number>
+  readonly fields: ReadonlySet<string>
+}
+
+function collectSubscriptions(kind: SubscriptionKind): DerivedProtocolSubscriptions {
+  const subscriptions = DEFAULT_SKILL_PLUGINS.flatMap(
+    (plugin) => plugin.protocolSubscription?.[kind] ?? []
+  )
+  return {
+    subscriptions,
+    ids: new Set(subscriptions.flatMap((item) => item.ids)),
+    fields: new Set(subscriptions.flatMap((item) => item.fields))
+  }
+}
+
+export const SKILL_PROTOCOL_RECORDING_RULES = {
+  useSpell: collectSubscriptions('useSpell'),
+  roleOptTarget: collectSubscriptions('roleOptTarget'),
+  roleSpellOpt: collectSubscriptions('roleSpellOpt'),
+  roleDataEx: collectSubscriptions('roleDataEx')
+}
 
 export interface ProjectedTrackerProtocol {
   className: string
@@ -36,36 +74,6 @@ const ALWAYS_RECORDED_CLASSES = new Set([
 // 对局结束只作为生命周期事件回放；结算明细既不参与记牌，也不参与推断。
 const EMPTY_PAYLOAD_CLASSES = new Set(['ClientLeavetableRep', 'MsgGameOver'])
 
-// Prettier 会压缩数字列表，但项目 ESLint 要求长数组逐项换行。
-// prettier-ignore
-const ROLE_OPT_TARGET_SPELL_IDS = new Set([
-  4,
-  5,
-  357,
-  361,
-  372,
-  501,
-  774,
-  811,
-  851,
-  898,
-  921,
-  943,
-  987,
-  988,
-  2900,
-  3119,
-  3310,
-  3437,
-  3483,
-  3876,
-  3903,
-  4025
-])
-
-const TRACKER_ROLE_DATA_EX_IDS = new Set([8, 3544, 3571, GUI_FU_ROLE_DATA_ID])
-const TRACKER_USE_SPELL_IDS = new Set([3090, 3138, 3157, 3161, 3185, 3193, 3511, 3731, 3750])
-
 const CONDITIONAL_RECORDING_RULES: Record<string, ProtocolPredicate> = {
   MsgNtfUseCardType: shouldRecordCounterUseCard,
   PubGsCUseCard: shouldRecordCounterUseCard,
@@ -74,7 +82,7 @@ const CONDITIONAL_RECORDING_RULES: Record<string, ProtocolPredicate> = {
   GsCUpdateRoleDataNtf: (message) => readNumberField(message, 'StateID') === 58,
   MsgGameShowFigure: (message) => readNumberField(message, 'Figure') === 1,
   GsCUpdateRoleDataExNtf: (message) =>
-    TRACKER_ROLE_DATA_EX_IDS.has(readNumberField(message, 'DataID') ?? -1),
+    matchesSubscription('roleDataEx', readNumberField(message, 'DataID') ?? -1, message),
   GsCRoleOptTargetNtf: shouldRecordRoleOptTarget,
   CGsRoleSpellOptRep: shouldRecordRoleSpellOpt
 }
@@ -172,6 +180,14 @@ const ROOT_FIELD_ALLOWLISTS: Record<string, ReadonlySet<string>> = {
   ])
 }
 
+for (const [kind, className] of Object.entries(SUBSCRIPTION_CLASSES)) {
+  const rules = SKILL_PROTOCOL_RECORDING_RULES[kind as SubscriptionKind]
+  ROOT_FIELD_ALLOWLISTS[className] = new Set([...ROOT_FIELD_ALLOWLISTS[className], ...rules.fields])
+  const exceptions = ROOT_FIELD_EXCEPTIONS.get(className) ?? new Set<string>()
+  rules.fields.forEach((field) => exceptions.add(field))
+  ROOT_FIELD_EXCEPTIONS.set(className, exceptions)
+}
+
 const NESTED_FIELD_ALLOWLISTS: Record<string, ReadonlySet<string>> = {
   'MsgReconnectGame.SeatInfos': new Set([
     'SeatID',
@@ -228,37 +244,12 @@ function shouldRecordUseSpell(
   context: TrackerProtocolRecordingContext
 ): boolean {
   if (readProtocolField(message, 'isSend') !== 0) return false
-
-  const spellID = readNumberField(message, 'SpellID') ?? -1
-  if (!TRACKER_USE_SPELL_IDS.has(spellID)) return false
-
-  switch (spellID) {
-    case 3090:
-      if (readNumberField(message, 'EffectIndex') !== 1) return false
-      return (
-        context.currentSeatID === undefined ||
-        readNumberField(message, 'SeatID') === context.currentSeatID
-      )
-
-    case 3157:
-    case 3511:
-      return readArrayField(message, 'CardIDs').some((cardID) => Number(cardID) > 0)
-
-    case 3750:
-      return (
-        readNumberField(message, 'EffectIndex') === 2 &&
-        readArrayField(message, 'DestSeatIDs').length === 0
-      )
-
-    case 3731:
-      return (
-        readNumberField(message, 'EffectIndex') === 2 &&
-        readArrayField(message, 'DestSeatIDs').length > 0
-      )
-
-    default:
-      return true
-  }
+  return matchesSubscription(
+    'useSpell',
+    readNumberField(message, 'SpellID') ?? -1,
+    message,
+    context
+  )
 }
 
 function shouldRecordMoveCard(message: ProtocolObject): boolean {
@@ -274,89 +265,38 @@ function shouldRecordRoleSpellOpt(
   message: ProtocolObject,
   context: TrackerProtocolRecordingContext = {}
 ): boolean {
-  const datas = readArrayField(message, 'Datas')
-  if (datas.length === 0) return false
-
-  const type = readNumberField(message, 'Type')
-  if (type === 72) return true
-
-  switch (readNumberField(message, 'SpellID')) {
-    case 2022:
-    case 3659:
-      return true
-    case 3744:
-      return type !== 73
-    case 3336:
-    case 3868:
-      return type === 50
-    case 7009:
-      return type === 30
-    case 3483:
-      return (
-        type === 53 &&
-        (context.mySeatID === undefined || Number(datas[1]) === Number(context.mySeatID))
-      )
-    default:
-      return false
-  }
+  if (readArrayField(message, 'Datas').length === 0) return false
+  if (readNumberField(message, 'Type') === 72) return true
+  return matchesSubscription(
+    'roleSpellOpt',
+    readNumberField(message, 'SpellID') ?? -1,
+    message,
+    context
+  )
 }
 
 function shouldRecordRoleOptTarget(message: ProtocolObject): boolean {
-  const spellID = readNumberField(message, 'SpellID') ?? -1
-  if (!ROLE_OPT_TARGET_SPELL_IDS.has(spellID)) return false
+  return matchesSubscription('roleOptTarget', readNumberField(message, 'SpellID') ?? -1, message)
+}
 
-  const params = readArrayField(message, 'Params')
-  const param = readNumberField(message, 'Param')
-  const type = readNumberField(message, 'Type')
-  const targetSeatID = readNumberField(message, 'targetSeatID')
-  const srcSeatID = readNumberField(message, 'SrcSeatID')
-
-  switch (spellID) {
-    case 4:
-    case 5:
-    case 357:
-    case 372:
-    case 501:
-    case 811:
-    case 921:
-    case 3119:
-    case 3437:
-    case 3876:
-    case 4025:
-      return targetSeatID !== undefined && targetSeatID !== 255 && params.length > 0
-
-    case 361:
-    case 774:
-    case 851:
-    case 3310:
-      return targetSeatID !== undefined && targetSeatID !== 255 && param === 0 && params.length > 0
-
-    case 943:
-      return param === 0 && params.length === 1
-
-    case 898:
-      return srcSeatID !== undefined && srcSeatID !== 255 && param === 0 && params.length > 2
-
-    case 987:
-    case 988:
-      return targetSeatID !== undefined && param === 1 && params.length > 2
-
-    case 2900:
-      return targetSeatID !== undefined && type === 28 && params.length >= 3
-
-    case 3483:
-      return targetSeatID !== undefined && param === 1 && params.length > 0
-
-    case 3903:
-      return (
-        targetSeatID === 255 &&
-        param === 0 &&
-        ((type === 28 && params.length > 2) || (type === 29 && params.length === 4))
-      )
-
-    default:
-      return false
+function matchesSubscription(
+  kind: SubscriptionKind,
+  id: number,
+  message: ProtocolObject,
+  context: TrackerProtocolRecordingContext = {}
+): boolean {
+  const rules = SKILL_PROTOCOL_RECORDING_RULES[kind]
+  if (!rules.ids.has(id)) return false
+  const input: ProtocolRecordingInput = {
+    ...context,
+    number: (field) => readNumberField(message, field),
+    array: (field) => readArrayField(message, field),
+    value: (field) => readProtocolField(message, field)
   }
+  return rules.subscriptions.some(
+    (subscription: ProtocolSubscription) =>
+      subscription.ids.includes(id) && (subscription.shouldRecord?.(input) ?? true)
+  )
 }
 
 function readArrayField(message: ProtocolObject, key: string): unknown[] {

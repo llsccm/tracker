@@ -472,6 +472,14 @@ export class Room extends RoomBase {
     this.moveEvents.registerSkillPlugin(plugin)
   }
 
+  getSkillMoveRules(spellID: SpellID) {
+    return this.moveEvents.getSkillMoveRules(spellID)
+  }
+
+  getPileGainSelection(spellID: SpellID, seatID: SeatID) {
+    return this.moveEvents.getPileGainSelection(spellID, seatID)
+  }
+
   beforeNormalizeMove(
     patched: PatchedMoveCardFields,
     raw: Readonly<RawMoveCardEvent>
