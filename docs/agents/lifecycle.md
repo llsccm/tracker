@@ -294,7 +294,7 @@ Room 重建保留已经收到的对局 ID 和模式信息。
 ### 2. 回合与阶段 (Round & Phase)
 
 - `GsCGamephaseNtf` → `handleGamePhase` → `Game.enter(round, seat)`
-- `round === 0`：`Game.enter` 只推进动作角色、回合计数与技能状态；handler
+- `round === 0`：`Game.enter` 推进动作角色和回合计数，发布携带上一行动座位的事件；运行时规则清理技能状态，handler
   负责重置上一行动玩家的战法、清理回合结果 DOM 并更新阶段标签
 - `round > 0`：`Game.enter` 推进阶段计数；handler 根据 `SeatRoundState`
   更新顶部阶段指示
@@ -302,6 +302,8 @@ Room 重建保留已经收到的对局 ID 和模式信息。
 状态机主体与浏览器运行时实例统一在 [`Game.ts`](../../src/tracker/Game.ts)
 （`GameState` 类 + `Game` 实例），玩家阶段消息的 DOM/Laya 副作用集中在
 [`GsCGamephaseNtf.js`](../../src/handler/GsCGamephaseNtf.js)。
+
+`src/tracker/runtime/bridge.ts` 通过 `Game.setLifecycleListener()` 装配 `src/runtime/gameStateEffects.ts` 的外围规则；`beginPlayback` 额外调用 `src/appState/lifecycle.ts` 重置 `UI.seatUIs` 和 `UI.friendGeneral`。GameState 不读取应用 UI。回放器只为自身实例装配计数/技能规则，不触碰浏览器 UI 或 Game 单例。
 
 ### 3. 卡牌移动
 

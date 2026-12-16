@@ -1,4 +1,4 @@
-import { globalConfig } from '@/tracker'
+import { globalConfig } from '@/appState'
 import { Game } from '@/tracker/Game'
 import { wait } from '@/utils'
 

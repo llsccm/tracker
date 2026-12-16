@@ -64,7 +64,7 @@ import type {
   ReconnectGameHandSnapshot
 } from './types/protocol'
 import type { PublicLocationCandidate, SubZoneCandidate } from './types/endpoints'
-import type { PendingSkillMove, SkillProtocolEvent } from './skill/protocolEvents'
+import type { PendingSkillMove, SkillProtocolEvent } from './protocol/protocolEvents'
 
 interface RoomOptions {
   gameState?: GameState
@@ -611,7 +611,9 @@ export class Room extends RoomBase {
   resolveEquipmentContainerLocationCandidates(
     candidate: LocationCandidateInput
   ): SubZoneCandidate[] {
-    return this.movement.hiddenMarks.resolveEquipmentContainerLocationCandidates(candidate)
+    return this.movement.hiddenMarks.equipment.resolveEquipmentContainerLocationCandidates(
+      candidate
+    )
   }
 
   /** 获取指定玩家手牌中的物理牌 ID

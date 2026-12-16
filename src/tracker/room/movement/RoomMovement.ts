@@ -36,7 +36,7 @@ export class RoomMovement {
 
   constructor(private readonly room: RoomContext) {
     this.hiddenMarks = new RoomMovementHiddenMarks(room)
-    this.sources = new RoomMovementSources(room, this.hiddenMarks)
+    this.sources = new RoomMovementSources(room, this.hiddenMarks.placeholders)
     this.candidates = new RoomMovementCandidates(room)
     this.knownSources = new RoomMovementKnownSources(room, this.sources)
     this.knownPlacement = new RoomMovementKnownPlacement(room, this.sources, this.hiddenMarks)

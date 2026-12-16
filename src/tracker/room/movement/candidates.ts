@@ -50,7 +50,7 @@ export class RoomMovementCandidates {
     sourceEvent
   }: RandomHandTransferCheckOptions): boolean {
     // 非跨座位、无转移张数，或席位缺失时，不构成随机手牌转移。
-    if (!(count > 0) || sourceSeat === null || targetSeat === null || sourceSeat === targetSeat) {
+    if (!hasRandomHandTransferRoute(sourceSeat, targetSeat, count)) {
       return false
     }
 
@@ -73,7 +73,16 @@ export class RoomMovementCandidates {
    * 玩家间随机获得手牌时，让来源手牌的全部实体共同参与来源/目标位置约束。
    * 返回参与建模的实体；空数组表示未建立候选模型，调用方仍可执行默认暗牌移动。
    */
-  markRandomHandTransferCandidates({
+  markRandomHandTransferCandidates(options: RandomHandTransferOptions): Card[] {
+    const source = this.prepareRandomHandTransfer(options)
+    if (!source) return []
+    const sourceCandidateCards = this.allocateRandomHandTransferSource(source)
+    if (sourceCandidateCards.length === 0) return []
+    this.createRandomHandTransferConstraint(sourceCandidateCards, source)
+    return sourceCandidateCards
+  }
+
+  private prepareRandomHandTransfer({
     fromSeat,
     targetSeat,
     count,
@@ -82,9 +91,13 @@ export class RoomMovementCandidates {
     sourceUnknownCount,
     sourceEvent,
     force = false
-  }: RandomHandTransferOptions): Card[] {
-    if (!(count > 0) || fromSeat === null || targetSeat === null || fromSeat === targetSeat) {
-      return []
+  }: RandomHandTransferOptions): RandomHandTransferSource | null {
+    if (
+      fromSeat === null ||
+      targetSeat === null ||
+      !hasRandomHandTransferRoute(fromSeat, targetSeat, count)
+    ) {
+      return null
     }
 
     const sourcePlayer = this.room.getPlayer(fromSeat)
@@ -102,7 +115,7 @@ export class RoomMovementCandidates {
       typeof observedUnknownCount === 'number' &&
       observedSourceTotal <= observedUnknownCount
     ) {
-      return []
+      return null
     }
 
     const existingSourceCards = getPlayerHandCardsBySeat(this.room, fromSeat)
@@ -112,7 +125,7 @@ export class RoomMovementCandidates {
       !(sourceHandTotalObserved || sourcePlayer?.hasObservedHandCount) &&
       !existingSourceCards.some((card) => card.isKnown === true)
     ) {
-      return []
+      return null
     }
 
     if (
@@ -142,7 +155,7 @@ export class RoomMovementCandidates {
           sourceEvent: sourceEvent ?? { type: 'randomHandTransferCandidates' }
         })
       }
-      return []
+      return null
     }
 
     // 唯一归属实体才按 1 实体 = 1 手牌槽计；多座位候选只表示“可能在该手牌”。
@@ -174,7 +187,7 @@ export class RoomMovementCandidates {
         })
       }
 
-      return []
+      return null
     }
 
     if (exclusiveSourceCards.length > sourceTotal) {
@@ -191,9 +204,27 @@ export class RoomMovementCandidates {
         })
       }
 
-      return []
+      return null
     }
 
+    return {
+      existingSourceCards,
+      exclusiveSourceCards,
+      sourceTotal,
+      fromSeat,
+      targetSeat,
+      count,
+      sourceEvent
+    }
+  }
+
+  private allocateRandomHandTransferSource({
+    existingSourceCards,
+    exclusiveSourceCards,
+    sourceTotal,
+    fromSeat,
+    targetSeat
+  }: RandomHandTransferSource): Card[] {
     // 唯一归属实体已完整覆盖手牌时，优先只用它们建模，避免把上一次随机转移的
     // 跨座位残留候选再次并入本次 N 选 K，造成 existingEntityCount > sourceTotal。
     const seedSourceCards =
@@ -218,11 +249,6 @@ export class RoomMovementCandidates {
       return []
     }
 
-    // 保留实体原有的其他席位候选，再加入本次目标席位，避免覆盖前序不确定性。
-    const candidateSeats = Array.from(
-      new Set(sourceCandidateCards.flatMap((card) => Array.from(card.seats)).concat(targetSeat))
-    )
-
     // addSeat 会在已有完整位置候选时真正追加目标手牌候选，不再只过滤旧候选。
     sourceCandidateCards.forEach((card) => {
       card.addSeat(targetSeat, 'randomHandTransferCandidates')
@@ -232,6 +258,32 @@ export class RoomMovementCandidates {
     // 期望数量只适用于上一事件，必须先失效，否则旧组的 `target=0`
     // 会在收敛时删除本次新加入的目标候选。
     this.invalidateHandTransferConstraintsForCards(sourceCandidateCards, fromSeat, targetSeat)
+
+    return sourceCandidateCards
+  }
+
+  private createRandomHandTransferConstraint(
+    sourceCandidateCards: Card[],
+    {
+      sourceTotal,
+      fromSeat,
+      targetSeat,
+      count,
+      sourceEvent,
+      existingSourceCards,
+      exclusiveSourceCards
+    }: RandomHandTransferSource
+  ): void {
+    const candidateSeats = Array.from(
+      new Set(sourceCandidateCards.flatMap((card) => Array.from(card.seats)).concat(targetSeat))
+    )
+    const createdAnonymousCount = Math.max(
+      0,
+      sourceTotal -
+        (exclusiveSourceCards.length === sourceTotal
+          ? exclusiveSourceCards.length
+          : existingSourceCards.length)
+    )
     // 完整 hand 位置名额负责明暗实体的同一套数量约束。
     const fromHandKey = createLocationCandidateKey({
       type: 'player',
@@ -269,7 +321,7 @@ export class RoomMovementCandidates {
         sourceTotal,
         expectedSourceSlots: sourceTotal - count,
         expectedTargetSlots: count,
-        createdAnonymousCount: fallbackCards.length,
+        createdAnonymousCount,
         // 日志只展开已公开身份；暗实体仅输出数量，避免调试信息泄露其真实 ID。
         cards: sourceCandidateCards
           .filter((card) => card.isKnown === true)
@@ -281,8 +333,6 @@ export class RoomMovementCandidates {
         hiddenEntityCount: sourceCandidateCards.filter((card) => card.isKnown !== true).length
       })
     }
-
-    return sourceCandidateCards
   }
 
   /**
@@ -681,4 +731,22 @@ function getVisibleMarkSpaceCards(room: RoomContext, seatID: SeatID, spellID: Sp
           .getPossibleLocations()
           .some((candidate) => createLocationCandidateKey(candidate) === markKey)
     )
+}
+
+interface RandomHandTransferSource {
+  existingSourceCards: Card[]
+  exclusiveSourceCards: Card[]
+  sourceTotal: number
+  fromSeat: SeatID
+  targetSeat: SeatID
+  count: number
+  sourceEvent: RandomHandTransferOptions['sourceEvent']
+}
+
+function hasRandomHandTransferRoute(
+  sourceSeat: SeatID | null,
+  targetSeat: SeatID | null,
+  count: number
+): boolean {
+  return count > 0 && sourceSeat !== null && targetSeat !== null && sourceSeat !== targetSeat
 }

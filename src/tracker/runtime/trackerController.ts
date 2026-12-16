@@ -29,7 +29,7 @@ import type {
   ReconnectGameSnapshot
 } from '../types/protocol'
 import { registerDefaultMoveEventHandlers } from '../skill/registerHandlers'
-import type { SkillProtocolEvent } from '../skill/protocolEvents'
+import type { SkillProtocolEvent } from '../protocol/protocolEvents'
 import {
   hasMixedTrackerMoveVisibility,
   normalizeTrackerMovePosition

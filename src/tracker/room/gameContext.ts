@@ -1,6 +1,6 @@
 import type { Card } from '../model/Card'
 import type { SkillStateHost } from './cardHost'
-import type { SkillProtocolEvent, PendingSkillMove } from '../skill/protocolEvents'
+import type { SkillProtocolEvent, PendingSkillMove } from '../protocol/protocolEvents'
 import type { Player } from '../model/Player'
 import type { SeatID } from '../types/primitives'
 /** 对局状态只读取座位与玩家展示资料，不持有完整记牌器。 */

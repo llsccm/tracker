@@ -1,5 +1,6 @@
 import { SpellExtendConfig } from '@/config'
-import { Game, globalConfig } from '@/tracker'
+import { Game } from '@/tracker'
+import { globalConfig } from '@/appState'
 import { tracker } from '@/tracker/runtime/browser'
 import { renderPeiXiuMapWindow, setPeiXiuMapWindowVisible } from '@/ui/PeiXiuMapWindow'
 import { getRenderedPeiXiuHandSuitColors } from '@/ui/PeiXiuHandMirror'

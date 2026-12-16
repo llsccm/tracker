@@ -1,7 +1,7 @@
 import type { SkillRoomContext } from '../room/contracts'
 import type { CardID } from '../types/primitives'
 import type { PatchedMoveCardFields } from '../types/protocol'
-import type { SkillUseSpellMessage } from './protocolEvents'
+import type { SkillUseSpellMessage } from '../protocol/protocolEvents'
 import { defineStoredCardsPlugin } from './storedCardsPlugin'
 
 export const shengMoPlugin = defineStoredCardsPlugin({

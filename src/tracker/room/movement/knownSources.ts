@@ -152,11 +152,6 @@ export class RoomMovementKnownSources {
   ): KnownMoveResolution {
     const { knownIDs } = context
     const fromPosition = getMovePosition(context.from)
-    let missingIDs: CardID[]
-    let createdCards: Card[] = []
-    let knownCardCreationReason: KnownCardCreationReason | null = isExternalSource
-      ? 'external-source'
-      : null
     // 公共区来源按协议端点顺序物化，避免从别处搬运被提前占用的真实实体。
     const sourceZone = this.room.zones.get(fromZone)
     const endpointCount = Math.max(
@@ -169,8 +164,10 @@ export class RoomMovementKnownSources {
     const collectDetails = trackerLogger.enabled !== false
     const resolveAttempts: Record<string, unknown>[] | undefined = collectDetails ? [] : undefined
 
-    context.knownCards = knownIDs
-      .map((cardID) => {
+    return this.resolveKnownCardsFromCandidates(
+      context,
+      isExternalSource,
+      (cardID) => {
         const existing = this.room.cardIndex.get(cardID)
         const existingInSource = Boolean(
           existing && sourceZone && sourceZone.cards.lastIndexOf(existing) >= 0
@@ -216,51 +213,39 @@ export class RoomMovementKnownSources {
           afterInCardIndex: this.room.cardIndex.has(cardID)
         })
         return resolved
-      })
-      .filter((card): card is Card => Boolean(card))
-    missingIDs = knownIDs.filter((id) => !this.room.cardIndex.has(id))
-
-    // 端点无匿名槽可物化时，与 outside/exile 一致：按协议正 ID 补建外部实体，避免 knownCards 静默短少。
-    if (missingIDs.length > 0) {
-      if (trackerLogger.enabled !== false) {
-        trackerLogger.info('known 路径实体缺口，将 createExternal', {
-          knownIDs,
-          missingIDs,
-          fromZone,
-          fromPosition,
-          anonymousTargetCountBefore,
-          anonymousTargetCountAfter: availableTargets?.length,
-          sourceZoneCards: (sourceZone?.cards ?? []).map((card) => ({
-            id: card.id,
-            entityID: card.entityID,
-            isKnown: card.isKnown === true,
-            isAnonymous: card.isAnonymous
-          })),
-          endpointCards: endpointCards.map((card) => ({
-            id: card.id,
-            entityID: card.entityID,
-            isKnown: card.isKnown === true,
-            isAnonymous: card.isAnonymous
-          })),
-          resolveAttempts,
-          knownIDLedgers: knownIDs.map((cardID) => ({
-            cardID,
-            inCardIndex: this.room.cardIndex.has(cardID),
-            inUnlocated: this.room.unlocatedIdentities.has(cardID),
-            inDeckIdentities: this.room.deckIdentities.has(cardID)
-          }))
-        })
+      },
+      (missingIDs) => {
+        if (trackerLogger.enabled !== false) {
+          trackerLogger.info('known 路径实体缺口，将 createExternal', {
+            knownIDs,
+            missingIDs,
+            fromZone,
+            fromPosition,
+            anonymousTargetCountBefore,
+            anonymousTargetCountAfter: availableTargets?.length,
+            sourceZoneCards: (sourceZone?.cards ?? []).map((card) => ({
+              id: card.id,
+              entityID: card.entityID,
+              isKnown: card.isKnown === true,
+              isAnonymous: card.isAnonymous
+            })),
+            endpointCards: endpointCards.map((card) => ({
+              id: card.id,
+              entityID: card.entityID,
+              isKnown: card.isKnown === true,
+              isAnonymous: card.isAnonymous
+            })),
+            resolveAttempts,
+            knownIDLedgers: knownIDs.map((cardID) => ({
+              cardID,
+              inCardIndex: this.room.cardIndex.has(cardID),
+              inUnlocated: this.room.unlocatedIdentities.has(cardID),
+              inDeckIdentities: this.room.deckIdentities.has(cardID)
+            }))
+          })
+        }
       }
-      knownCardCreationReason = isExternalSource ? 'external-source' : 'known-fallback'
-      createdCards = this.room.createExternalCards(missingIDs, missingIDs.length)
-      const cardMap = new Map(context.knownCards.map((card) => [card.id, card]))
-      createdCards.forEach((card) => cardMap.set(card.id, card))
-      context.knownCards = knownIDs
-        .map((id) => cardMap.get(id))
-        .filter((card): card is Card => Boolean(card))
-      missingIDs = knownIDs.filter((id) => !cardMap.has(id))
-    }
-    return { missingIDs, createdCards, knownCardCreationReason, isExternalSource }
+    )
   }
 
   private getMaterializationEndpoints(
@@ -292,11 +277,6 @@ export class RoomMovementKnownSources {
   ): KnownMoveResolution {
     const { knownIDs, sourceCards } = context
     const fromSubZone = getMoveSubZone(context.from)
-    let missingIDs: CardID[]
-    let createdCards: Card[] = []
-    let knownCardCreationReason: KnownCardCreationReason | null = isExternalSource
-      ? 'external-source'
-      : null
     // 玩家/mark 通用模型允许本机已知身份暂时保持暗状态，两类实体统一由 materialize 收口。
     // 手牌 known 禁止消费 mark:700 等占位；木马身份只在 mark 收敛/快照路径 materialize。
     const markSpellID = getMoveMarkSpellID(context.from)
@@ -342,8 +322,10 @@ export class RoomMovementKnownSources {
 
     const collectDetails = trackerLogger.enabled !== false
     const resolveAttempts: Record<string, unknown>[] | undefined = collectDetails ? [] : undefined
-    context.knownCards = knownIDs
-      .map((cardID) => {
+    return this.resolveKnownCardsFromCandidates(
+      context,
+      isExternalSource,
+      (cardID) => {
         const existing = this.room.cardIndex.get(cardID)
         const existingInSource = Boolean(
           existing &&
@@ -373,40 +355,61 @@ export class RoomMovementKnownSources {
           afterInCardIndex: this.room.cardIndex.has(cardID)
         })
         return resolved
-      })
-      .filter((card): card is Card => Boolean(card))
-    missingIDs = knownIDs.filter((id) => !this.room.cardIndex.has(id))
-
-    // 协议 known 声明的正 ID 必须落地实体：座位存在时也不能再静默丢牌。
-    // 手牌缺口只 createExternal，绝不消费木马/标记匿名占位。
-    if (missingIDs.length > 0) {
-      if (trackerLogger.enabled !== false) {
-        trackerLogger.warn('玩家来源 known 路径实体缺口，将 createExternal', {
-          knownIDs,
-          missingIDs,
-          fromSeat,
-          fromSubZone,
-          markSpellID,
-          sourceAnonymousCountBefore,
-          remainingAnonymousTargets: availableTargets.length,
-          resolveAttempts,
-          knownIDLedgers: knownIDs.map((cardID) => ({
-            cardID,
-            inCardIndex: this.room.cardIndex.has(cardID),
-            inUnlocated: this.room.unlocatedIdentities.has(cardID),
-            inDeckIdentities: this.room.deckIdentities.has(cardID)
-          }))
-        })
+      },
+      (missingIDs) => {
+        if (trackerLogger.enabled !== false) {
+          trackerLogger.warn('玩家来源 known 路径实体缺口，将 createExternal', {
+            knownIDs,
+            missingIDs,
+            fromSeat,
+            fromSubZone,
+            markSpellID,
+            sourceAnonymousCountBefore,
+            remainingAnonymousTargets: availableTargets.length,
+            resolveAttempts,
+            knownIDLedgers: knownIDs.map((cardID) => ({
+              cardID,
+              inCardIndex: this.room.cardIndex.has(cardID),
+              inUnlocated: this.room.unlocatedIdentities.has(cardID),
+              inDeckIdentities: this.room.deckIdentities.has(cardID)
+            }))
+          })
+        }
       }
-      knownCardCreationReason = 'known-fallback'
-      createdCards = this.room.createExternalCards(missingIDs, missingIDs.length)
-      const cardMap = new Map(context.knownCards.map((card) => [card.id, card]))
-      createdCards.forEach((card) => cardMap.set(card.id, card))
-      context.knownCards = knownIDs
-        .map((id) => cardMap.get(id))
-        .filter((card): card is Card => Boolean(card))
-      missingIDs = knownIDs.filter((id) => !cardMap.has(id))
+    )
+  }
+
+  /** 端点选择保留来源语义，批次物化、缺口补建与协议顺序只维护一份。 */
+  private resolveKnownCardsFromCandidates(
+    context: RoomMoveContext,
+    isExternalSource: boolean,
+    resolveCard: (cardID: CardID) => Card | null | undefined,
+    reportMissing: (missingIDs: CardID[]) => void
+  ): KnownMoveResolution {
+    const { knownIDs } = context
+    context.knownCards = knownIDs.map(resolveCard).filter((card): card is Card => Boolean(card))
+    const missingIDs = knownIDs.filter((id) => !this.room.cardIndex.has(id))
+    if (missingIDs.length === 0) {
+      return {
+        missingIDs,
+        createdCards: [],
+        knownCardCreationReason: isExternalSource ? 'external-source' : null,
+        isExternalSource
+      }
     }
-    return { missingIDs, createdCards, knownCardCreationReason, isExternalSource }
+
+    reportMissing(missingIDs)
+    const createdCards = this.room.createExternalCards(missingIDs, missingIDs.length)
+    const cardMap = new Map(context.knownCards.map((card) => [card.id, card]))
+    createdCards.forEach((card) => cardMap.set(card.id, card))
+    context.knownCards = knownIDs
+      .map((id) => cardMap.get(id))
+      .filter((card): card is Card => Boolean(card))
+    return {
+      missingIDs: knownIDs.filter((id) => !cardMap.has(id)),
+      createdCards,
+      knownCardCreationReason: isExternalSource ? 'external-source' : 'known-fallback',
+      isExternalSource
+    }
   }
 }

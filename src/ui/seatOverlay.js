@@ -1,6 +1,7 @@
 import { clearZoneMirrors } from '@/draw'
 import { laya } from '@/runtime/gameAdapter'
-import { Game, UI } from '@/tracker'
+import { Game } from '@/tracker'
+import { UI } from '@/appState'
 import { createDeckEdgeOverlay, resetDeckEdgeOverlay } from './deckEdgeOverlay'
 
 const SEAT_TOP_OFFSET = 6

@@ -151,13 +151,17 @@ Handler 不直接修改 `Card`、`Zone` 或玩家投影。
 | 组件 / 文件                                                          | 职责与依赖                                                                                                          |
 | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
 | `createMoveContext()` / `room/movement/context.ts`                   | 无状态地解析移动参数并快照移动前来源手牌事实；不持有缓存，独立于协议事件归一化                                      |
-| `RoomMovementSources` / `room/movement/sources.ts`                   | 来源定位、取牌、占位置换和手牌差量；仅通过 `HiddenMarkPlaceholderAccess` 调用标记占位查找、移除与替换               |
+| `RoomMovementSources` / `room/movement/sources.ts`                   | 来源定位、取牌、占位置换和手牌差量；直接依赖 `HiddenMarkPlaceholders` 的占位维护能力 |
 | `RoomMovementUnknownPlacement` / `room/movement/unknownPlacement.ts` | 未知身份移动阶段；保留玩家目标与公共目标各自的缺口处理语义，不假设未知来源实体必为匿名牌                            |
 | `RoomMovementKnownSources` / `room/movement/knownSources.ts`         | outside、公共端点、玩家子区三路已知牌解析与整批身份确认；复用 Room 身份原语与来源查询                               |
 | `RoomMovementKnownPlacement` / `room/movement/knownPlacement.ts`     | 已知牌来源校正、逐牌技能/落区与旧公共槽回补；复用来源置换和标记组件，不复制规则                                     |
 | `RoomMovementCandidates` / `room/movement/candidates.ts`             | 随机手牌转移、公共候选传播和局部约束维护；不持有来源或标记组件                                                      |
-| `RoomMovementHiddenMarks` / `room/movement/hiddenMarks.ts`           | 暗置标记、装备容器位置解析、木牛与标记槽守恒；通过共享查询取得来源占位，不反向依赖来源组件                          |
-| `room/movement/equipmentMarks.ts`                                    | 装备容器座位投影、目标/迁座识别、稳定记录键与全明快照判定；只读传入的实体索引、观测座位和移动上下文，不访问标记账本 |
+| `RoomMovementHiddenMarks` / `room/movement/hiddenMarks.ts`           | 暗置移动阶段入口与组件装配，不反向依赖来源组件 |
+| `room/movement/hiddenMarkStore.ts` | 唯一账本读取、记录创建、互斥确认集合、约束删除与结清 |
+| `room/movement/hiddenMarkPlaceholders.ts` | 占位移动、物化、反向引用、来源手牌回收与全明快照清理 |
+| `room/movement/hiddenMarkResolver.ts` | 三类揭示共享记录遍历、剩余成员/额度重建与结清；容器候选一次写入 |
+| `room/movement/equipmentMarks.ts` | 纯装备规则与 `EquipmentMarks` 观测/迁座组件，共用 `HiddenMarkState` |
+| `room/movement/publicSourceSlots.ts` | 已知牌置换与公共残留修复的统一槽位回补 |
 | `room/movement/sourceQueries.ts`                                     | 无状态的候选读取、手牌查询与未知来源筛选；精确来源优先，同类实体保持原有顺序                                        |
 
 所有组件仍写入同一个 Room；标记账本仍通过 `Room.ensureSkillState()` 保存在按局隔离的 GameState 中。
@@ -169,11 +173,12 @@ Handler 不直接修改 `Card`、`Zone` 或玩家投影。
 公共目标先修复旧公共槽再批量插入，同批已知牌不可互相充当回补占位。
 
 `Room.resolveEquipmentContainerLocationCandidates()` 保留为索引使用的公开入口，直接委托给
-`movement.hiddenMarks`。该组件读取 `HiddenMarkState.muniuMarkSeat` 并交给 `equipmentMarks.ts`
-计算位置；Room 不依赖标记账本内部结构，规则模块也不读取或初始化账本。
+`movement.hiddenMarks.equipment`。该组件读取 `HiddenMarkState.muniuMarkSeat` 并交给纯装备规则
+计算位置；只读查询不初始化账本，Room 不依赖账本内部结构。
 装备映射和 container 候选构造仍在 `candidate/equipmentMarkContainer.ts`，没有增加第二套注册表。
-`hiddenMarks.ts` 保留迁座、记录结算、占位维护和约束重建的协调顺序，单向调用装备规则；
-规则只返回判定结果，不回调暗置标记组件，不另建木牛状态仓库。
+`EquipmentMarks` 在明确迁座后通过注入回调刷新记录投影，不依赖揭示解析器类型或另建木牛状态。
+三类揭示在确认集合变更后统一重建剩余成员约束；通用建组会合并成员，因此旧记录约束先删除再重建。
+全手揭示仍在已知牌物化前执行，有来源手牌背书的溢出占位回到来源手牌。
 
 Room 保留原有移动阶段顺序与最终收敛边界。RoomMovement 本身只实现移动阶段，不为组件或查询
 增加同名转发方法。细分行为直接通过只读组件引用调用：
@@ -287,7 +292,7 @@ cohort 身份到匿名实体的投影，并协调洗回身份匿名化和物理�
 | 重连残局快照恢复与初始化前暂存                         | `room/reconnect.ts`                                     | 不补造移动协议，不把重连计数当作洗牌 |
 | 座位/视角字段与查询、GameState 上下文、技能状态访问      | `room/RoomBase.ts`                                      | 单层基础类，不依赖完整 Room；不创建独立技能状态仓库                           |
 | 玩家区快照、事件游标、实体创建顺序                       | `projection/playerSnapshot.ts`                          | 唯一派生缓存，独立函数提供只读查询，Room 保留刷新入口                          |
-| 插件注册、阶段分发及输入类型                             | `room/moveEvents.ts`、`skill/protocolEvents.ts`         | 注册表按局隔离，移动与非移动事实使用各自的类型契约                            |
+| 插件注册、阶段分发及输入类型                             | `room/moveEvents.ts`、`protocol/protocolEvents.ts`         | 注册表按局隔离，移动与非移动事实使用各自的类型契约                            |
 | 身份物化、匿名化、外部/suspended 实体创建与世代身份投影  | `room/identity.ts`                                      | Room 保留状态所有权、账本事务协调、公开原语及成功解绑后的诊断；不复制身份账本 |
 | DEV 身份/槽位守恒、玩家快照、影子索引断言与收敛告警      | `room/diagnostics.ts`                                   | 只读检查；测试直接调用独立断言函数，Room 原型不保留诊断包装；抽样计数随初始化/销毁重置 |
 | 稳定且高频的单局公开入口                                 | `Room.ts` 的薄门面                                      | 便于调用方检索与引用追踪                                                      |

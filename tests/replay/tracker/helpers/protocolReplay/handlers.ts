@@ -1,5 +1,6 @@
 import { POSITION_BOTTOM, POSITION_RANDOM, POSITION_TOP } from '@/tracker/candidate/cardPositions'
 import type { GameState } from '@/tracker/Game'
+import { shaCounter, useCounter, drawCounter } from '@/runtime/gameStateEffects'
 import type { Room } from '@/tracker/Room'
 import { normalizeMoveEvent } from '@/tracker/protocol/MoveEventNormalizer'
 import type { RecordedTrackerProtocol } from '@/tracker/runtime/protocolRecorder'
@@ -355,8 +356,8 @@ function applyUseCardState(
   const useType = readNumber(payload.useType)
   const spellID = readNumber(payload.spellID ?? payload.SpellID)
   if (useType === 1 && !isTruthyProtocol(payload.isSend)) {
-    if (spellID === 1) gameState.shaCounter()
-    if (spellID) gameState.useCounter()
+    if (spellID === 1) shaCounter(gameState)
+    if (spellID) useCounter(gameState)
     return applied()
   }
 
@@ -939,7 +940,7 @@ function applyGameFlowState(
   }
 
   if (game.myID !== undefined && context.ToID === game.myID && game.turn > 0) {
-    game.drawCounter(context.CardCount)
+    drawCounter(game, context.CardCount)
   }
 }
 

@@ -65,6 +65,8 @@
   在外部直接修改。
 - `seats` 返回缓存的 `ReadonlySet<SeatID>`；候选写入使缓存失效，owner 或 location 变化会重新投影。
   UI 位置文案由 `helper/cardDescription.ts` 的 `getCardLocationDescription(card, context)` 生成。
+
+装备容器位置通过 Room 直接委托 `movement.hiddenMarks.equipment` 解析；`muniuMarkSeat` 仍属于单局暗置账本。暗置确认与物理占位分工在 `hiddenMarkResolver.ts` 和 `hiddenMarkPlaceholders.ts`；部分确认按剩余明牌重建约束，溢出的来源占位返回来源手牌，不能写成 `outside`。
 - `storeLocationCandidates()` 同步维护候选 Key 集合，成员查询与集合相等性比较不重新格式化
   旧候选；冻结候选的 Key 通过弱引用缓存，可变输入不缓存。`getPossibleLocations()` 对确定位置
   复用冻结快照，并按 location、owner、subZone、spellID、popupSpaceID 字段变化刷新。

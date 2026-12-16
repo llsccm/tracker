@@ -127,7 +127,7 @@
 
 装备容器规则集中在 `src/tracker/room/movement/equipmentMarks.ts`：区分目标座位观测与真实空间迁移，
 解析容器位置、生成稳定装备记录键并识别完整可见快照。规则只读上下文与显式传入的观测座位，
-不读取 `HiddenMarkState`；`hiddenMarks.ts` 仍独占 `muniuMarkSeat` 的写入及通用记录/占位/约束协调。
+不读取 `HiddenMarkState`；同文件的 `EquipmentMarks` 组件负责 `muniuMarkSeat` 观测与迁座，`hiddenMarkStore.ts` 保存唯一账本，`hiddenMarkPlaceholders.ts` 维护占位，`hiddenMarkResolver.ts` 刷新确认集合与剩余额度。
 零张通知不建立座位观测，普通手牌暗置可以更新观测但不接管空间迁移；现有
 `sourceSeat:muniu:161` 记录键与 `hidden_mark_` 约束组前缀保持不变。
 

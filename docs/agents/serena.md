@@ -19,7 +19,7 @@
 - 当前记忆状态需与项目实际进展同步：
   - `mem:core`：应反映保留范围为记牌器、山河图信息展示、斗地主记牌（`src/handler/doudizhu.js`）、聊天基础过滤、本地设置与裴秀路线/地图辅助；主动记牌器与运行时状态核心为 `src/tracker/`，`Room` 含 `CardLocationIndex` 区域投影；界面 HTML 为 `html/iframe.html`。记忆只写当前事实，不写已完成里程碑、已删除模块或改名历史。
   - `mem:tech_stack`：应反映 JavaScript/TypeScript ESM、ESLint flat config（`eslint.config.js`）、`@` 路径别名、`src/config/` 配置系统、`src/tracker/` 当前状态与记牌器核心、`pnpm-lock.yaml` 是仓库跟踪文件、`typecheck` / `typecheck:tracker` / `test:tracker` 脚本，以及界面 HTML（`html/iframe.html`）通过运行时加载且无转译逻辑，`.env` 不在版本控制内。
-  - `mem:conventions`：应反映默认中文、LF、pnpm、工具优先级（自带工具 → MCP → Shell）、Serena REPL facade 用法（`s.mem` / `s.lsp` / `s.fs` / `s.edit`）、`pnpm-lock.yaml` 为仓库跟踪文件且不要无关改动，`.env` 不在版本控制内；同时保持 `globalConfig` 位于 `src/tracker/state.ts`，活跃配置项以 `src/tracker/state.ts` 的 `ACTIVE_CONFIG_ENTRIES` 为准，`src/tracker/index.ts` 仅聚合共享状态入口、界面 HTML 为 `html/iframe.html` 且由外部加载、配置通过 `ConfigManager` 单例分发。
+  - `mem:conventions`：应反映默认中文、LF、pnpm、工具优先级（自带工具 → MCP → Shell）、Serena REPL facade 用法（`s.mem` / `s.lsp` / `s.fs` / `s.edit`）、`pnpm-lock.yaml` 为仓库跟踪文件且不要无关改动，`.env` 不在版本控制内；同时保持 `globalConfig` 位于 `src/appState/state.ts`，活跃配置项以 `src/appState/configStore.ts` 的 `ACTIVE_CONFIG_ENTRIES` 为准，`src/tracker/index.ts` 仅导出 Game、应用状态从 `src/appState/` 导入、界面 HTML 为 `html/iframe.html` 且由外部加载、配置通过 `ConfigManager` 单例分发。
   - `mem:local_environment`：只负责要求执行命令前识别当前 Shell，并将 PowerShell 路由到 `mem:commands/powershell`、将 Bash 路由到 `mem:commands/bash`、将 Command Prompt（`cmd.exe`）路由到 `mem:commands/cmd`；不得按操作系统、默认配置或历史会话推断当前终端。
   - `mem:commands/powershell`：应保存 PowerShell 专用的执行、编码和原生命令回退规范，以及 `apply_patch`、Serena REPL 编辑工具（`s.edit.*` / `s.lsp.*`）、其他方式依次降级的编辑优先级。
   - `mem:commands/bash`：应保存 Bash 专用的执行与原生命令回退规范。

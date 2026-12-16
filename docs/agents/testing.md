@@ -61,6 +61,7 @@
 - 模型与投影：`projection/locationIndex.test.ts`、`projection/cardLocationIndexIncremental.test.ts`、`projection/playerSnapshot.test.ts`、`projection/cardCounter.test.ts`
 - 运行时与诊断：`runtime/roomStateReset.test.ts`、`runtime/moveEventLogging.test.ts`、`runtime/protocolRecorder.test.ts`、`runtime/shadowIndexAssertions.test.ts`
 - 导入边界：`runtime/room.import.test.ts`、`runtime/state-user.import.test.ts`
+- 架构守卫：`runtime/architectureBoundary.test.ts` 使用静态 AST 检查 tracker 运行时/全量类型依赖无环、层间依赖方向、应用状态目录与插件录制字段覆盖；不使用 DOM。外围计数与生命周期由 `runtime/gameStateEffects.test.ts` 验证。
 - 牌堆身份模型：`tests/contracts/pile-identity/pileGenerationPool.test.ts`（仓库相对路径）、`identity/pileIdentityLedger.test.ts`、`identity/pileIdentityLedgerIntegration.test.ts`
 - 身份守恒与移动：`identity/anonymousIdentity.test.ts`、`identity/identityConservation.test.ts`、`identity/roomIdentityTransactions.test.ts`、`identity/discardGain.test.ts`、`identity/pileReturnPosition.test.ts`
 - 视图与展示：`view/viewDirtyRender.test.ts`、`view/pileDisplayOrder.test.ts`、`view/publicFieldCandidates.test.ts`、`view/playerHandMirror.test.ts`、`view/suitGlyph.test.ts`
