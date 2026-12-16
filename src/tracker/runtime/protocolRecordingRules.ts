@@ -68,8 +68,7 @@ const ALWAYS_RECORDED_CLASSES = new Set([
   'GsCGamephaseNtf',
   'MsgGameRoundNtf',
   'MsgGameOver',
-  'ClientLeavetableRep',
-  'MsgGamePlayerShowStatusNtf'
+  'ClientLeavetableRep'
 ])
 
 // 对局结束只作为生命周期事件回放；结算明细既不参与记牌，也不参与推断。
@@ -140,7 +139,6 @@ const ROOT_FIELD_ALLOWLISTS: Record<string, ReadonlySet<string>> = {
   MsgGameRoundNtf: new Set(['isPassed']),
   MsgGameShowFigure: new Set(['Figure', 'SeatID']),
   MsgGameTurnNtf: new Set(['TurnCnt']),
-  MsgGamePlayerShowStatusNtf: new Set(['Count', 'SeatData']),
   MsgNtfUseCardType: new Set(['castSeatId', 'isSend', 'spellID', 'spellId', 'useType']),
   PubGsCMoveCard: new Set([
     'CardCount',

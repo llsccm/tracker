@@ -279,26 +279,32 @@ describe('tracker protocol recording rules', () => {
       dest_Count: 1
     })
   })
-  it('下书选择保留 data_count，择行目标通知与玩家显隐进入录制', () => {
+  it('下书选择保留 data_count，择行目标通知进入录制且玩家显隐不录制', () => {
     const choice = {
       className: 'CGsRoleSpellOptRep',
       SpellID: 361,
-      Type: 7,
-      Datas: [1, 2],
+      Type: 22,
+      Datas: [2, 1],
       data_count: 2
     }
     expect(shouldRecordTrackerProtocol(choice)).toBe(true)
     expect(projectTrackerProtocol(choice)?.payload.data_count).toBe(2)
     expect(
+      shouldRecordTrackerProtocol({
+        ...choice,
+        Type: 7
+      })
+    ).toBe(false)
+    expect(
       shouldRecordTrackerProtocol({ className: 'GsCRoleOptTargetNtf', SpellID: 3854, Params: [1] })
     ).toBe(true)
     expect(
-      projectTrackerProtocol({
+      shouldRecordTrackerProtocol({
         className: 'MsgGamePlayerShowStatusNtf',
         Count: 1,
         SeatData: [[0, 1]]
-      })?.payload
-    ).toEqual({ Count: 1, SeatData: [[0, 1]] })
+      })
+    ).toBe(false)
   })
 })
 
