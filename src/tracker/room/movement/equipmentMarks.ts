@@ -113,3 +113,121 @@ export function getObservedEquipmentMarkSnapshot(
 
   return { markSpellID: container.markSpellID, observedSeat }
 }
+
+import type { RoomContext } from '../contracts'
+import type { HiddenMarkRecord, HiddenMarkState } from './types'
+import { HIDDEN_MARK_STATE_KEY } from './types'
+import { trackerLogger } from '@/utils/logger'
+
+/** 装备空间观测与迁座；回调只刷新账本投影，不创建第二份状态。 */
+export class EquipmentMarks {
+  constructor(
+    private readonly room: RoomContext,
+    private readonly readState: () => HiddenMarkState,
+    private readonly refreshProjection: (record: HiddenMarkRecord) => void
+  ) {}
+
+  resolveEquipmentContainerLocationCandidates(
+    candidate: LocationCandidateInput
+  ): SubZoneCandidate[] {
+    return resolveEquipmentContainerLocationCandidates(
+      candidate,
+      this.room.cardIndex,
+      this.room.readSkillState<HiddenMarkState>(HIDDEN_MARK_STATE_KEY)?.muniuMarkSeat
+    )
+  }
+
+  /** 以实际 mark700 协议更新空间座位；跨座位时接管内部牌迁移。 */
+  handleMuniuMarkMove(context: RoomMoveContext): boolean {
+    if (context.cardCount <= 0) return false
+    const seatChange = getEquipmentMarkSeatChange(context)
+    if (!seatChange) return false
+
+    const { markSpellID, targetSeat, transferFromSeat } = seatChange
+    const state = this.readState()
+    if (state.muniuMarkSeat !== targetSeat) {
+      state.muniuMarkSeat = targetSeat
+      this.room.markConstraintGroupsDirty('muniu:markSeat')
+    }
+
+    if (transferFromSeat === null) return false
+
+    this.moveMuniuMarkSpace(markSpellID, transferFromSeat, targetSeat)
+    // 同一容器换座不会改变牌面可见性或身份；不能再按普通暗牌移动搬一次。
+    context.skipUnknownMovement = true
+    return true
+  }
+
+  /**
+   * 收到 mark700 跨座位协议后，迁移该空间的实体与候选账本。
+   */
+  moveMuniuMarkSpace(spellID: SpellID, fromSeat: SeatID, targetSeat: SeatID): void {
+    const records = Array.from(this.readState().records.values()).filter(
+      (record) => record.spellID === spellID && record.targetSeat === fromSeat
+    )
+    records.forEach((record) => this.retargetMuniuRecord(record, targetSeat))
+
+    const movedMarkCardIDs: CardID[] = []
+    this.room.refreshPlayerSnapshot().forEach((card) => {
+      if (
+        card.subZone !== 'mark' ||
+        card.spellID !== spellID ||
+        !card.seats.has(fromSeat) ||
+        card.hasLocationCandidates()
+      ) {
+        return
+      }
+
+      // 迁移空间不改变牌面可见性；已知牌与匿名占位都保留原实体。
+      card.setSeats([targetSeat], 'moveMuniuMarkSpace')
+      movedMarkCardIDs.push(card.id)
+    })
+
+    if (records.length > 0 || movedMarkCardIDs.length > 0) {
+      if (trackerLogger.enabled !== false) {
+        trackerLogger.info('木牛流马内部牌按标记空间协议迁移', {
+          spellID,
+          fromSeat,
+          targetSeat,
+          movedMarkCardIDs,
+          retargetedRecordIDs: records.map((record) => record.id)
+        })
+      }
+    }
+  }
+
+  /**
+   * 更新木牛流马账本的承载座位，保留稳定的账本与约束组 ID。
+   */
+  retargetMuniuRecord(record: HiddenMarkRecord, targetSeat: SeatID): boolean {
+    if (record.spellID === null) return false
+    if (!getEquipmentMarkContainerByMarkSpellID(record.spellID)) return false
+    if (targetSeat === record.targetSeat) return false
+
+    const previousTargetSeat = record.targetSeat
+    // 只有木牛流马会迁座；账本和约束组身份固定，只更新承载座位与投影。
+    record.targetSeat = targetSeat
+    record.placeholderCards.forEach((card) => {
+      if (
+        card.location === 'player' &&
+        card.subZone === 'mark' &&
+        card.spellID === record.spellID
+      ) {
+        card.bindCandidates([targetSeat], 'mark', record.spellID, { known: false })
+      }
+    })
+    // 完整容器位置 key 不变，但约束的 candidateSeats 仍需要同步。
+    this.refreshProjection(record)
+    if (trackerLogger.enabled !== false) {
+      trackerLogger.info('木牛流马暗标记账本更新承载座位', {
+        recordID: record.id,
+        sourceSeat: record.sourceSeat,
+        previousTargetSeat,
+        targetSeat,
+        candidateCardIDs: Array.from(record.cards, (card) => card.id)
+      })
+    }
+
+    return true
+  }
+}

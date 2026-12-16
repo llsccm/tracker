@@ -2,7 +2,7 @@ import type { SkillRoomContext } from '../room/contracts'
 import type { CardID } from '../types/primitives'
 import type { PatchedMoveCardFields } from '../types/protocol'
 import { POSITION_TOP } from '../candidate/cardPositions'
-import type { SkillUseSpellMessage } from './protocolEvents'
+import type { SkillUseSpellMessage } from '../protocol/protocolEvents'
 import { defineStoredCardsPlugin } from './storedCardsPlugin'
 
 interface ZhenHuanOrder {

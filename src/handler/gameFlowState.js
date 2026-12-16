@@ -1,3 +1,4 @@
+import { drawCounter } from '@/runtime/gameStateEffects'
 import { CardConfig } from '../config'
 import { tracker } from '../tracker/runtime/browser'
 import { POSITION_RANDOM } from '../tracker/candidate/cardPositions'
@@ -94,7 +95,7 @@ export function handleGameFlowState(context) {
 
     // 正常摸牌时，仅累计主视角的战法摸牌计数。
     if (game.myID !== undefined && patched.ToID === game.myID && game.turn > 0) {
-      game.drawCounter(patched.CardCount)
+      drawCounter(game, patched.CardCount)
       laya.drawCounter()
     }
   }

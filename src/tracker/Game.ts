@@ -1,4 +1,3 @@
-import { UI } from './state'
 import { trackerLogger } from '@/utils/logger'
 import { ORDER_LABELS } from './helper/seatLabel'
 import type { Player } from './model/Player'
@@ -6,6 +5,11 @@ import type { GameRoomContext } from './room/gameContext'
 import type { SeatID } from './types/primitives'
 
 export { ORDER_LABELS } from './helper/seatLabel'
+
+export type GameLifecycleEvent =
+  | { type: 'beginPlayback' }
+  | { type: 'enter'; round: number; previousSeatID: SeatID | undefined }
+  | { type: 'turn' }
 
 type GeneralChangeListener = (player: Player, orderLabels: readonly string[]) => void
 
@@ -74,6 +78,7 @@ export class GameState {
   camps: number[] = []
   // 目前没用 打算这里存筛选后的战法
   zhanfaSet = new Set()
+  private lifecycleListener: ((event: GameLifecycleEvent) => void) | null = null
   private generalChangeListener: GeneralChangeListener | null = null
 
   constructor({ orderLabels = ORDER_LABELS }: { orderLabels?: string[] } = {}) {
@@ -175,6 +180,11 @@ export class GameState {
   /** 注册武将更新后的运行时展示回调。 */
   setGeneralChangeListener(listener: GeneralChangeListener | null): void {
     this.generalChangeListener = listener
+  }
+
+  /** 运行时装配外围规则；纯 GameState 只发布生命周期事实。 */
+  setLifecycleListener(listener: ((event: GameLifecycleEvent) => void) | null): void {
+    this.lifecycleListener = listener
   }
 
   /** 只读获取当前一局状态；不存在时不创建。 */
@@ -289,8 +299,7 @@ export class GameState {
       trackerLogger.info('GameState 游戏已重置并开始')
     }
 
-    UI.seatUIs = []
-    UI.friendGeneral = 0
+    this.lifecycleListener?.({ type: 'beginPlayback' })
   }
 
   end(): void {
@@ -324,26 +333,20 @@ export class GameState {
 
   /** 个人阶段 */
   enter(round: number, seat: SeatID): void {
+    const previousSeatID = this.currentID
     // round 是当前角色的阶段 4是出牌阶段
     // 0是回合开始时
     if (round === 0) {
       // 主公一号位开始阶段 此时turn还是0
       if (!this.turn) this.start()
 
-      if (this.currentID === this.myID) {
-        this.setSpellState('手到擒来', 0)
-        this.setSpellState('多多益善', 0)
-      }
-
       this.currentID = seat
       this.round++
       this.phase = 0
-      // 国战乱击
-      this.deleteSpellState(2143)
-      // 畜鸣 3271
     } else {
       this.phase++
     }
+    this.lifecycleListener?.({ type: 'enter', round, previousSeatID })
   }
 
   /** 每轮 */
@@ -353,25 +356,7 @@ export class GameState {
     // 这里重置成0 或许不是很对
     this.round = 0
 
-    // 博图
-    this.deleteSpellState(3090)
-  }
-
-  shaCounter(): void {
-    const count = this.getSpellState<number>('三板斧') || 0
-    this.setSpellState('三板斧', count + 1)
-  }
-
-  useCounter(): void {
-    const count = this.getSpellState<number>('手到擒来') || 0
-    this.setSpellState('手到擒来', count + 1)
-  }
-
-  drawCounter(count: number): void {
-    const drawCount = this.getSpellState<number>('神龙摆尾') || 0
-    const drawTimes = this.getSpellState<number>('多多益善') || 0
-    this.setSpellState('神龙摆尾', drawCount + count)
-    this.setSpellState('多多益善', drawTimes + 1)
+    this.lifecycleListener?.({ type: 'turn' })
   }
 
   reset(): void {
@@ -417,4 +402,4 @@ export function getSpellStateSnapshot(game: GameState): Record<string, unknown> 
   return snapshot
 }
 
-export const Game = new GameState({ orderLabels: UI.ORDER_LABELS })
+export const Game = new GameState()

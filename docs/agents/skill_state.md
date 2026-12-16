@@ -120,7 +120,7 @@ tracker 状态；所需事实应由后续协议重新建立。
 
 | Key                    | 技能 / 协议                                                          | 保存内容与用途                                                                                   | 实现与清理                                                                                                     |
 | ---------------------- | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------- |
-| `hiddenMarkCandidates` | 区域 `4` 的通用暗置标记推断，含 `414` 存储与木牛流马容器 `700`       | 明牌候选、匿名占位、来源/目标座位、标记空间、数量范围、约束组关系与 `muniuMarkSeat` 显式空间座位 | `src/tracker/room/movement/hiddenMarks.ts`；随候选结算维护，统一生命周期兜底清空                               |
+| `hiddenMarkCandidates` | 区域 `4` 的通用暗置标记推断，含 `414` 存储与木牛流马容器 `700` | 明牌候选、匿名占位、来源/目标座位、数量范围、约束组与 `muniuMarkSeat` | `hiddenMarkStore.ts` 保存唯一账本，`hiddenMarkResolver.ts` 确认并重建剩余额度，`hiddenMarkPlaceholders.ts` 维护占位，`equipmentMarks.ts` 更新空间座位；统一生命周期清空 |
 | `popupSpaces`          | 区域 `8` 的临时弹窗空间                                              | `spaceID -> Card[]` 明牌、暗槽与未决弹窗候选引用                                                 | `src/tracker/room/movement/popupSpaces.ts`；移动和收敛清理旧引用，空空间释放，统一生命周期兜底清空             |
 | `chengLieDiscardQueue` | 马承【骋烈】                                                         | 待近似弃置的牌顶展示 ID；暗标记不绑定身份，每条标记弃置按张数消费队列，显式 ID 优先              | `src/tracker/skill/ChengLie.ts`；队列耗尽后删除                                                                |
 | `duoQi`                | 【狂魔】`3730` 与【夺炁】`3731` 共享                                 | 初始手牌归属、`Card` 实体归属、未决 CardID、发动记录及随机获得候选组                             | `src/tracker/skill/DuoQi.ts`；初始化替换旧状态，统一生命周期兜底清空                                           |
@@ -152,13 +152,15 @@ tracker 状态；所需事实应由后续协议重新建立。
 | `手到擒来`     | 战法【手到擒来】               | 当前己方回合内用牌次数                          | `GameRuntime.useCounter()`（`src/runtime/gameAdapter.js`）；`GameState` 读写计数状态，己方回合结束时归零      |
 | `神龙摆尾`     | 战法【神龙摆尾】               | 累计摸牌张数                                    | `GameRuntime.drawCounter()`（`src/runtime/gameAdapter.js`）；`GameState` 读写计数状态，统一生命周期清空       |
 | `多多益善`     | 战法【多多益善】               | 当前己方回合内摸牌事件次数                      | `GameRuntime.drawCounter()`（`src/runtime/gameAdapter.js`）；`GameState` 读写计数状态，己方回合结束时归零     |
-| `3090`         | 【博图】                       | 当前轮次的发动计数                              | `src/handler/PubGsCUseSpell.js`；`GameState.setTurn()` 删除                                                   |
+| `3090`         | 【博图】                       | 当前轮次的发动计数                              | `src/handler/PubGsCUseSpell.js`；`src/runtime/gameStateEffects.ts` 消费轮次事件后删除 |
 | `2143`         | 国战【乱击】                   | 本阶段已使用牌的花色集合，用于花色提示          | `src/handler/PubGsCUseSpell.js`；进入新的个人回合时删除                                                       |
 | `441` / `3492` | 【称象】/【界称象】            | 处理区展示的 CardID，供后续目标通知绘制点数组合 | `src/handler/skills/ChengXiang.ts`、`src/handler/GsCRoleOptTargetNtf.js`；消费后删除                          |
 | `4022`         | 裴秀【尽览】及地图/手牌镜像 UI | 地图协议、路线求解、预设路径和手牌花色镜像状态  | `src/handler/GsCUpdateRoleDataExNtf.js`、`src/ui/PeiXiuHandMirror.js`；进入裴秀选技能阶段或统一生命周期时删除 |
 
 非国战宴戏由 `src/tracker/skill/YanXi.ts` 使用 `tracker` scope 维护，国战跳过技能推断，旧 handler 已删除。
 `src/logic.js` 中注释掉的 `hpColor` 旧逻辑不计入主动运行清单。
+
+战法计数的状态写入和乱击/博图的清理由 `src/runtime/gameStateEffects.ts` 负责；`GameState` 只提供状态仓库和生命周期事件。浏览器 `bridge.ts` 与独立回放器分别装配规则。应用全局配置、山河图、UI 和用户数据属于 `src/appState/`，不进入单局仓库。
 
 ## 新增状态检查清单
 

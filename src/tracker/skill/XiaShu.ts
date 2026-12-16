@@ -2,7 +2,7 @@ import type { SkillRoomContext } from '../room/contracts'
 import type { RoomSkillPlugin } from '../room/moveEvents'
 import type { CardID, SeatID } from '../types/primitives'
 import type { NormalizedMoveEvent } from '../types/contracts'
-import type { SkillChoiceMessage, SkillTargetNotice } from './protocolEvents'
+import type { SkillChoiceMessage, SkillTargetNotice } from '../protocol/protocolEvents'
 
 interface XiaShuState {
   shownCardIDs: CardID[]

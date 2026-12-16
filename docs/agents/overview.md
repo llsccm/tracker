@@ -46,14 +46,14 @@
     - `RogueLike.js`：山河图消息与提示。
     - `index.js`：主动导出入口。
   - `src/tracker/`：当前主动记牌器与运行时状态核心；详细边界见 [`card_tracker.md`](card_tracker.md)：
-    - `index.ts`：仅导出 `globalConfig`、`globalState`、`rogueMap`、`UI`、`user`、`Game`。
-    - `state.ts` / `configStore.ts` / `user.ts` / `userModel.ts` / `Game.ts` / `types.ts` / `traversalStats.ts`：配置代理、全局 UI、用户态、对局状态（`GameState` + `Game` 实例）、遍历插桩。
+    - `index.ts`：仅导出 `Game`；应用状态从 `src/appState/` 导入。
+    - `Game.ts` / `types.ts` / `traversalStats.ts`：纯对局状态（`GameState` + `Game` 实例）、类型兼容入口与遍历插桩。
     - `Room.ts`：单局记牌器领域状态源；状态所有权、生命周期与行为模块边界见 [`room.md`](room.md)，
       GameState 统一临时状态仓库与清单见 [`skill_state.md`](skill_state.md)。
     - `model/Card.ts` / `model/BaseCard.ts` / `model/Player.ts` / `model/Zone.ts`：牌/玩家/公共区模型；字段与不变量见 [`card_player_model.md`](card_player_model.md)。
     - `constraint/`：`ConstraintGroup.ts`、`constraintSlots.ts`、`handSlotCounts.ts`、`handSlotUsage.ts`，集中维护约束模型与手牌槽位计算；Room 求解编排仍在 `room/constraints.ts`。
     - `projection/`：`DirtyCardLog.ts`、`MainHandProjection.ts`、`AmbiguousKnownIndex.ts`、`CardLocationIndex.ts`、`CardCounter.ts`、`playerSnapshot.ts`，维护统一事件游标、主视角手牌、派生索引与计数查询。
-    - `protocol/`：`MoveEventNormalizer.ts`、`protocolZones.ts`、`protocolRules.ts`、`skillRules.ts`，负责移动归一化、协议区映射、通用修正与技能声明契约。
+    - `protocol/`：移动归一化、协议区映射、通用修正与技能声明契约；`protocolEvents.ts` 保存技能协议事件类型，`jieLiNotice.ts` 提供诫厉通知的纯解析。
     - `room/constraints.ts` / `room/publicZones.ts` / `room/movement/RoomMovement.ts` + `room/movement/*`：Room 行为拆分。
     - `candidate/*`：完整位置、子区、公共区、牌序位置、装备容器与标记身份等候选基础规则；暗置移动判定在 `room/movement/hiddenMarkMove.ts`。
     - `runtime/`（`bridge.ts` / `browser.ts` / `trackerController.ts`）：可注入控制器与浏览器桥接；协议录制由 `protocolRecorder.ts` / `protocolRecordingRules.ts` 负责。
@@ -70,6 +70,8 @@
   - `src/draw.js`：界面绘制、记牌器输出、山河图展示、聊天输出与剪贴板辅助；统一 re-export `src/draw/` 中的保留小抄函数。
   - `src/draw/`：按技能拆分的 `drawMiZhu.js`、`drawYanJiao.js`、`drawChengXiang.js`、`drawYiCheng.js` 及共用的 `drawHelpers.js`。
   - `src/runtime/gameAdapter.js`：安全读取 Laya/游戏对象的最小适配层。
+  - `src/runtime/gameStateEffects.ts`：外围战法计数、乱击和博图的生命周期规则；浏览器与回放实例分别装配。
+  - `src/appState/`：`state.ts` 保存配置、应用状态、山河图和 UI 状态，`configStore.ts` 定义配置 Proxy，`user.ts` 保存纯用户模型；`lifecycle.ts` 重置开局 UI 状态。
   - `src/types/global.d.ts`：宿主与全局类型声明。
   - `src/utils/`：
     - `BackgroundWorker.js`：后台定时器
@@ -86,3 +88,5 @@
 ---
 
 记牌器类型层按 `src/tracker/types/` 分层，`types.ts` 保留兼容导出。身份写入门面为 `room/identity.ts`，洗牌为 `room/shuffle.ts`，玩家投影同步为 `projection/playerViewSync.ts`；账本快照与诊断位于 `identity/`。模型、投影、求解器和技能分别依赖窄协作契约，完整 Room 类型不进入底层模块。
+
+暗置标记由 `hiddenMarks.ts` 保留阶段入口，`hiddenMarkStore.ts` 维护账本，`hiddenMarkPlaceholders.ts` 维护物理槽，`hiddenMarkResolver.ts` 处理揭示与剩余额度，`equipmentMarks.ts` 维护装备空间观测和迁座。公共槽回补统一在 `publicSourceSlots.ts`。架构边界由 `tests/tracker/runtime/architectureBoundary.test.ts` 静态守护。

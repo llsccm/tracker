@@ -17,6 +17,7 @@ export interface SkillUseSpellMessage {
 
 export interface SkillTargetNotice {
   SpellID: SpellID
+  SrcSeatID?: SeatID
   Type?: number
   Param?: number
   Params: CardID[]

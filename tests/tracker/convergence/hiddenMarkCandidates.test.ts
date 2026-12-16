@@ -26,6 +26,99 @@ import { moveHiddenHandToMark, moveKnownCardsToHand } from '../helpers/hiddenMar
 afterEach(() => vi.restoreAllMocks())
 
 describe('隐藏标记区候选', () => {
+  it('部分确认立即重算未结清记录的剩余额度，全部确认后清理约束', () => {
+    const { room } = createTestRoom({ cardIDs: [1, 2, 3, 4, 5, 6, 7, 8] })
+    moveKnownCardsToHand(room, [1, 2, 3, 4], 1)
+    moveHiddenHandToMark(room, { seatID: 1, count: 1, spellID: 500 })
+    const record = room
+      .readSkillState<HiddenMarkState>(HIDDEN_MARK_STATE_KEY)!
+      .records.get('1:1:500')!
+    const handKey = createLocationCandidateKey(playerLocation(1, 'hand'))
+    const markKey = createLocationCandidateKey(playerLocation(1, 'mark', 500))
+
+    const confirmFromHand = (id: number) => {
+      const context = room.movement.createMoveContext([id], {
+        from: { type: 'player', seatID: 1, subZone: 'hand' },
+        to: { type: 'public', zone: 'discard', position: POSITION_TOP },
+        cardCount: 1
+      })
+      room.movement.hiddenMarks.resolveHiddenMarkCandidateFromMove(getCard(room, id)!, context)
+    }
+    confirmFromHand(1)
+    const group = room.constraintGroups.get(record.groupID)!
+    expect([...group.cards].map((card) => card.id).sort()).toEqual([2, 3, 4])
+    expect(group.expectedSlotsByLocation.get(handKey)).toEqual({ min: 2, max: 2 })
+    expect(group.expectedSlotsByLocation.get(markKey)).toEqual({ min: 1, max: 1 })
+    expect(
+      room.readSkillState<HiddenMarkState>(HIDDEN_MARK_STATE_KEY)!.records.has(record.id)
+    ).toBe(true)
+
+    confirmFromHand(2)
+    confirmFromHand(3)
+    const context = room.movement.createMoveContext([4], {
+      from: { type: 'player', seatID: 1, subZone: 'mark', markSpellID: 500 },
+      to: { type: 'public', zone: 'discard', position: POSITION_TOP },
+      cardCount: 1
+    })
+    room.movement.hiddenMarks.resolveHiddenMarkCandidateFromMove(getCard(room, 4)!, context)
+    expect(
+      room.readSkillState<HiddenMarkState>(HIDDEN_MARK_STATE_KEY)!.records.has(record.id)
+    ).toBe(false)
+    expect(room.constraintGroups.has(record.groupID)).toBe(false)
+  })
+
+  it('标记明牌回手后再弃置不释放已消耗名额，剩余牌确认后结清账本', () => {
+    const { room } = createTestRoom({ cardIDs: [1, 2, 3, 4, 5, 6, 7, 8] })
+    moveKnownCardsToHand(room, [1, 2, 3, 4], 1)
+    moveHiddenHandToMark(room, { seatID: 1, count: 1, spellID: 500 })
+    const record = room
+      .readSkillState<HiddenMarkState>(HIDDEN_MARK_STATE_KEY)!
+      .records.get('1:1:500')!
+    const markCandidate = playerLocation(1, 'mark', 500)
+    const markKey = createLocationCandidateKey(markCandidate)
+    const first = getCard(room, 1)!
+
+    room.moveCards([1], {
+      from: { type: 'player', seatID: 1, subZone: 'mark', markSpellID: 500 },
+      to: { type: 'player', seatID: 1, subZone: 'hand' },
+      cardCount: 1
+    })
+    expect(record.confirmedMarkCards.has(first)).toBe(true)
+    expect(room.constraintGroups.get(record.groupID)!.expectedSlotsByLocation.get(markKey)).toEqual(
+      { min: 0, max: 0 }
+    )
+
+    const discardFromHand = (id: number) =>
+      room.moveCards([id], {
+        from: { type: 'player', seatID: 1, subZone: 'hand' },
+        to: { type: 'public', zone: 'discard', position: POSITION_TOP },
+        cardCount: 1
+      })
+    discardFromHand(1)
+    expect(first.location).toBe('discard')
+    expect(record.confirmedMarkCards.has(first)).toBe(true)
+    expect(record.confirmedHandCards.has(first)).toBe(false)
+    expect(room.constraintGroups.get(record.groupID)!.expectedSlotsByLocation.get(markKey)).toEqual(
+      { min: 0, max: 0 }
+    )
+    expect(
+      room.readSkillState<HiddenMarkState>(HIDDEN_MARK_STATE_KEY)!.records.has(record.id)
+    ).toBe(true)
+
+    for (const id of [2, 3, 4]) {
+      const card = getCard(room, id)!
+      expect(card.location).toBe('player')
+      expect(card.subZone).toBe('hand')
+      expect(card.seats.has(1)).toBe(true)
+      expect(card.hasLocationCandidate(markCandidate)).toBe(false)
+      discardFromHand(id)
+    }
+    expect(
+      room.readSkillState<HiddenMarkState>(HIDDEN_MARK_STATE_KEY)!.records.has(record.id)
+    ).toBe(false)
+    expect(room.constraintGroups.has(record.groupID)).toBe(false)
+  })
+
   it('暗置查询纳入刚入手明牌和含公共候选的手牌候选，不全量过滤牌池', () => {
     const { room } = createTestRoom({ cardIDs: [1, 2, 3, 4] })
     const first = getCard(room, 1)!

@@ -251,8 +251,8 @@ describe('tracker protocol recording rules', () => {
   })
   it('全部默认插件声明与录制器技能允许集合、字段并集一致', () => {
     for (const kind of ['useSpell', 'roleOptTarget', 'roleSpellOpt', 'roleDataEx'] as const) {
-      const declared = DEFAULT_SKILL_PLUGINS.flatMap(
-        (plugin) => plugin.protocolSubscription?.[kind] ?? []
+      const declared = DEFAULT_SKILL_PLUGINS.flatMap((plugin) =>
+        (plugin.protocolSubscription?.[kind] ?? []).map(({ ids, fields }) => ({ ids, fields }))
       )
       expect(SKILL_PROTOCOL_RECORDING_RULES[kind].ids).toEqual(
         new Set(declared.flatMap((item) => item.ids))

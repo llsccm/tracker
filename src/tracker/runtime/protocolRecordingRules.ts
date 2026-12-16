@@ -1,6 +1,7 @@
 import { DEFAULT_SKILL_PLUGINS } from '../skill/registerHandlers'
 import type {
-  ProtocolRecordingInput,
+  ProtocolRecordingContext,
+  ProtocolRecordingMessageMap,
   ProtocolSubscription,
   SkillProtocolSubscription
 } from '../protocol/skillRules'
@@ -14,16 +15,20 @@ const SUBSCRIPTION_CLASSES = {
 
 type SubscriptionKind = keyof SkillProtocolSubscription
 
-interface DerivedProtocolSubscriptions {
-  readonly subscriptions: readonly ProtocolSubscription[]
+interface DerivedProtocolSubscriptions<Kind extends SubscriptionKind> {
+  readonly subscriptions: readonly ProtocolSubscription<ProtocolRecordingMessageMap[Kind]>[]
   readonly ids: ReadonlySet<number>
   readonly fields: ReadonlySet<string>
 }
 
-function collectSubscriptions(kind: SubscriptionKind): DerivedProtocolSubscriptions {
-  const subscriptions = DEFAULT_SKILL_PLUGINS.flatMap(
-    (plugin) => plugin.protocolSubscription?.[kind] ?? []
-  )
+function collectSubscriptions<Kind extends SubscriptionKind>(
+  kind: Kind
+): DerivedProtocolSubscriptions<Kind> {
+  const subscriptions: ProtocolSubscription<ProtocolRecordingMessageMap[Kind]>[] = []
+  for (const plugin of DEFAULT_SKILL_PLUGINS) {
+    const declared = plugin.protocolSubscription?.[kind]
+    if (declared) subscriptions.push(...declared)
+  }
   return {
     subscriptions,
     ids: new Set(subscriptions.flatMap((item) => item.ids)),
@@ -31,22 +36,25 @@ function collectSubscriptions(kind: SubscriptionKind): DerivedProtocolSubscripti
   }
 }
 
-export const SKILL_PROTOCOL_RECORDING_RULES = {
-  useSpell: collectSubscriptions('useSpell'),
-  roleOptTarget: collectSubscriptions('roleOptTarget'),
-  roleSpellOpt: collectSubscriptions('roleSpellOpt'),
-  roleDataEx: collectSubscriptions('roleDataEx')
-}
+export const SKILL_PROTOCOL_RECORDING_RULES:
+  | {
+      readonly [Kind in SubscriptionKind]: DerivedProtocolSubscriptions<Kind>
+    }
+  | undefined = import.meta.env.DEV
+  ? {
+      useSpell: collectSubscriptions('useSpell'),
+      roleOptTarget: collectSubscriptions('roleOptTarget'),
+      roleSpellOpt: collectSubscriptions('roleSpellOpt'),
+      roleDataEx: collectSubscriptions('roleDataEx')
+    }
+  : undefined
 
 export interface ProjectedTrackerProtocol {
   className: string
   payload: Record<string, unknown>
 }
 
-export interface TrackerProtocolRecordingContext {
-  mySeatID?: number
-  currentSeatID?: number
-}
+export type TrackerProtocolRecordingContext = ProtocolRecordingContext
 
 type ProtocolObject = Record<string, unknown>
 type ProtocolPredicate = (
@@ -180,12 +188,17 @@ const ROOT_FIELD_ALLOWLISTS: Record<string, ReadonlySet<string>> = {
   ])
 }
 
-for (const [kind, className] of Object.entries(SUBSCRIPTION_CLASSES)) {
-  const rules = SKILL_PROTOCOL_RECORDING_RULES[kind as SubscriptionKind]
-  ROOT_FIELD_ALLOWLISTS[className] = new Set([...ROOT_FIELD_ALLOWLISTS[className], ...rules.fields])
-  const exceptions = ROOT_FIELD_EXCEPTIONS.get(className) ?? new Set<string>()
-  rules.fields.forEach((field) => exceptions.add(field))
-  ROOT_FIELD_EXCEPTIONS.set(className, exceptions)
+if (SKILL_PROTOCOL_RECORDING_RULES) {
+  for (const [kind, className] of Object.entries(SUBSCRIPTION_CLASSES)) {
+    const rules = SKILL_PROTOCOL_RECORDING_RULES[kind as SubscriptionKind]
+    ROOT_FIELD_ALLOWLISTS[className] = new Set([
+      ...ROOT_FIELD_ALLOWLISTS[className],
+      ...rules.fields
+    ])
+    const exceptions = ROOT_FIELD_EXCEPTIONS.get(className) ?? new Set<string>()
+    rules.fields.forEach((field) => exceptions.add(field))
+    ROOT_FIELD_EXCEPTIONS.set(className, exceptions)
+  }
 }
 
 const NESTED_FIELD_ALLOWLISTS: Record<string, ReadonlySet<string>> = {
@@ -279,23 +292,18 @@ function shouldRecordRoleOptTarget(message: ProtocolObject): boolean {
   return matchesSubscription('roleOptTarget', readNumberField(message, 'SpellID') ?? -1, message)
 }
 
-function matchesSubscription(
-  kind: SubscriptionKind,
+function matchesSubscription<Kind extends SubscriptionKind>(
+  kind: Kind,
   id: number,
   message: ProtocolObject,
   context: TrackerProtocolRecordingContext = {}
 ): boolean {
-  const rules = SKILL_PROTOCOL_RECORDING_RULES[kind]
-  if (!rules.ids.has(id)) return false
-  const input: ProtocolRecordingInput = {
-    ...context,
-    number: (field) => readNumberField(message, field),
-    array: (field) => readArrayField(message, field),
-    value: (field) => readProtocolField(message, field)
-  }
+  const rules = SKILL_PROTOCOL_RECORDING_RULES?.[kind]
+  if (!rules?.ids.has(id)) return false
+  const input = message as unknown as Readonly<ProtocolRecordingMessageMap[Kind]>
   return rules.subscriptions.some(
-    (subscription: ProtocolSubscription) =>
-      subscription.ids.includes(id) && (subscription.shouldRecord?.(input) ?? true)
+    (subscription) =>
+      subscription.ids.includes(id) && (subscription.shouldRecord?.(input, context) ?? true)
   )
 }
 

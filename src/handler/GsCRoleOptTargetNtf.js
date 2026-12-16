@@ -8,7 +8,7 @@ import {
   FULL_HAND_ROLE_OPT_SPELL_IDS,
   PARTIAL_HAND_ROLE_OPT_SPELL_IDS
 } from '../tracker/protocol/protocolRules'
-import { parseJieLiNotice } from '../tracker/skill/JieLi'
+import { parseJieLiNotice } from '../tracker/protocol/jieLiNotice'
 import { laya } from '@/runtime/gameAdapter'
 import { wait } from '@/utils'
 

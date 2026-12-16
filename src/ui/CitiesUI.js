@@ -1,5 +1,5 @@
 import { RoguelikeConfig, SkillsConfig } from '@/config'
-import { rogueMap } from '@/tracker'
+import { rogueMap } from '@/appState'
 import { laya } from '@/runtime/gameAdapter'
 import { wait } from '@/utils'
 

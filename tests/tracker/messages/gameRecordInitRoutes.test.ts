@@ -25,8 +25,9 @@ vi.mock('@/utils/notification', () => ({}))
 vi.mock('@/tracker/runtime/protocolRecorder', () => ({ recordTrackerProtocol: vi.fn() }))
 vi.mock('@/tracker', async () => {
   const { GameState } = await import('@/tracker/Game')
-  return { Game: new GameState(), user: { userID: 100 }, globalConfig: { showNameSwitch: false } }
+  return { Game: new GameState() }
 })
+vi.mock('@/appState', () => ({ user: { userID: 100 }, globalConfig: { showNameSwitch: false } }))
 
 import { logic } from '@/logic'
 import { Game } from '@/tracker'

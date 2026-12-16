@@ -1,5 +1,6 @@
 import { vi } from 'vitest'
 import { GameState } from '@/tracker/Game'
+import { applyGameStateEffects } from '@/runtime/gameStateEffects'
 import type { RecordedTrackerProtocol } from '@/tracker/runtime/protocolRecorder'
 import { TrackerController } from '@/tracker/runtime/trackerController'
 import { trackerLogger } from '@/utils/logger'
@@ -77,6 +78,7 @@ export class TrackerProtocolReplayer {
 
   constructor(options: TrackerProtocolReplayOptions = {}) {
     this.gameState = new GameState()
+    this.gameState.setLifecycleListener((event) => applyGameStateEffects(this.gameState, event))
     this.controller = new TrackerController({
       ...options.controllerOptions,
       gameState: this.gameState

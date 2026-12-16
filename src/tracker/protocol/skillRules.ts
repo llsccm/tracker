@@ -1,25 +1,37 @@
 import type { RawMoveCardEvent } from '../types/protocol'
 import type { SpellID } from '../types/primitives'
+import type {
+  SkillChoiceMessage,
+  SkillRoleDataMessage,
+  SkillTargetNotice,
+  SkillUseSpellMessage
+} from './protocolEvents'
 
-export interface ProtocolRecordingInput {
-  number(field: string): number | undefined
-  array(field: string): readonly unknown[]
-  value(field: string): unknown
+export interface ProtocolRecordingContext {
   readonly mySeatID?: number
   readonly currentSeatID?: number
 }
 
-export interface ProtocolSubscription {
-  readonly ids: readonly SpellID[]
-  readonly fields: readonly string[]
-  readonly shouldRecord?: (input: ProtocolRecordingInput) => boolean
+export interface ProtocolRecordingMessageMap {
+  useSpell: SkillUseSpellMessage
+  roleOptTarget: SkillTargetNotice
+  roleSpellOpt: SkillChoiceMessage
+  roleDataEx: SkillRoleDataMessage
 }
 
-export interface SkillProtocolSubscription {
-  readonly useSpell?: readonly ProtocolSubscription[]
-  readonly roleOptTarget?: readonly ProtocolSubscription[]
-  readonly roleSpellOpt?: readonly ProtocolSubscription[]
-  readonly roleDataEx?: readonly ProtocolSubscription[]
+export interface ProtocolSubscription<TMessage> {
+  readonly ids: readonly SpellID[]
+  readonly fields: readonly string[]
+  readonly shouldRecord?: (
+    message: Readonly<TMessage>,
+    context: ProtocolRecordingContext
+  ) => boolean
+}
+
+export type SkillProtocolSubscription = {
+  readonly [Kind in keyof ProtocolRecordingMessageMap]?: readonly ProtocolSubscription<
+    ProtocolRecordingMessageMap[Kind]
+  >[]
 }
 
 export type SameZoneShowMode = 'ignore' | 'plugin'

@@ -1,5 +1,5 @@
 import { CharacterConfig, RoguelikeConfig } from '@/config'
-import { globalConfig, rogueMap, UI } from '@/tracker'
+import { globalConfig, rogueMap, UI } from '@/appState'
 import { laya } from '@/runtime/gameAdapter'
 import { drawCitiesUI, drawRogueBossInfo, drawStore } from '@/ui/CitiesUI'
 import { addTooltip } from '@/utils/notification'

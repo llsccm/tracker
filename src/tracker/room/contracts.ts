@@ -49,7 +49,7 @@ import type {
 } from '../identity/types'
 import type { SkillHandler } from '../protocol/skillPlugin'
 import type { SkillMoveRules } from '../protocol/skillRules'
-import type { SkillProtocolEvent, PendingSkillMove } from '../skill/protocolEvents'
+import type { SkillProtocolEvent, PendingSkillMove } from '../protocol/protocolEvents'
 import type {
   RoomMoveContext,
   TakeSourceCardsOptions,
@@ -160,7 +160,11 @@ export interface RoomContext extends GameRoomContext {
       ): PlayerLocationCandidate | null
       createPlayerSourcePlaceholderForKnownCard(card: Card, context: RoomMoveContext): Card | null
       alignVisibleSubZoneTransfer(card: Card, context: RoomMoveContext): boolean
-      swapKnownCardWithPlayerSourcePlaceholder(card: Card, context: RoomMoveContext): Card | null
+      swapKnownCardWithPlayerSourcePlaceholder(
+        card: Card,
+        context: RoomMoveContext,
+        sourcePlaceholder?: Card
+      ): Card | null
       hasPublicCandidateAt(card: Card, zoneID: PublicZoneName | 'suspended'): boolean
       insertUnknownPlaceholderIntoPile(zone: Zone, placeholder: Card): void
       swapKnownCardWithPublicSourcePlaceholder(card: Card, context: RoomMoveContext): Card | null
@@ -169,9 +173,11 @@ export interface RoomContext extends GameRoomContext {
     }
 
     hiddenMarks: {
-      resolveEquipmentContainerLocationCandidates(
-        candidate: LocationCandidateInput
-      ): SubZoneCandidate[]
+      equipment: {
+        resolveEquipmentContainerLocationCandidates(
+          candidate: LocationCandidateInput
+        ): SubZoneCandidate[]
+      }
       handleMuniuMarkMove(context: RoomMoveContext): boolean
       handleHiddenMarkMove(context: RoomMoveContext): boolean
       findHiddenMarkSourcePlaceholder(card: Card, sourceCards: Card[]): Card | null

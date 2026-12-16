@@ -1,6 +1,6 @@
 import { clearElement } from '@/draw/drawHelpers'
 import { laya } from '@/runtime/gameAdapter'
-import { UI } from '@/tracker'
+import { UI } from '@/appState'
 import { checkEllipsisOverflow } from './overflowEllipsis'
 
 let deckEdgeButtons = []

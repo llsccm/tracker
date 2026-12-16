@@ -22,7 +22,7 @@
 - `src/tracker/` 是当前主动运行的记牌器与运行时状态核心；`Room` 是单局状态源，`src/tracker/view/` 直接渲染主面板节点，并通过 `CardLocationIndex` 读取公共区与玩家区域投影。
 - 旧链表记牌器及其 `legacyMoveCard` 辅助已删除；没有并行的旧记牌器运行路径。
 - `src/handler/PubGsCMoveCard.js` 以只读 `raw` 与独立 `patched` 分离原始协议和修正；入口过滤、位置归一化、局流及技能补丁完成后统一提交，仅允许修正 `CardIDs`、`FromPosition`、`ToPosition`。最终事件归一化留在 Controller；真正的卡牌状态移动通过 `src/tracker/runtime/browser.ts`（再导出 `bridge.ts`）提供的 `tracker`（实现位于 `runtime/trackerController.ts`）同步到当前 `Room`。
-- `src/tracker/index.ts` 仅导出共享运行时状态（`globalConfig`、`globalState`、`rogueMap`、`UI`）、`user` 与 `Game`；底层核心对象从各自子模块直接导入。
+- `src/tracker/index.ts` 仅导出 `Game`；`globalConfig`、`globalState`、`rogueMap`、`UI` 和 `user` 从 `src/appState/` 导入，底层核心对象从各自子模块直接导入。
 
 ---
 
@@ -57,7 +57,8 @@
 - `RoomMovement` 位于 `src/tracker/room/movement/RoomMovement.ts`，通过组合 `RoomMovementSources`、`RoomMovementCandidates`、`RoomMovementHiddenMarks` 实现移动阶段；共享读取集中在 `room/movement/sourceQueries.ts`，不再使用纵向多层继承。Room 保留阶段顺序与收敛边界，详见 [`room.md`](room.md)。
 - 已知牌三路来源解析与统一确认在 `room/movement/knownSources.ts`，逐牌来源校正、落区和旧公共槽回补在 `room/movement/knownPlacement.ts`；RoomMovement 的两个已知牌入口仅保留阶段编排，不缓存批次状态或重复实现来源置换。
 - 移动上下文快照由无状态的 `room/movement/context.ts` 构造；未知身份的来源取牌与目标落区阶段由 `room/movement/unknownPlacement.ts` 实现，RoomMovement 保留调用入口与阶段顺序。
-- 装备容器座位、迁座、稳定记录键和完整快照规则在 `room/movement/equipmentMarks.ts`；该模块只读输入，暗置标记组件继续负责唯一账本、占位与收敛协调，不建立独立木牛状态。
+- 暗置标记的唯一账本由 `hiddenMarkStore.ts` 维护，物理占位与反向引用由 `hiddenMarkPlaceholders.ts` 维护，三类揭示由 `hiddenMarkResolver.ts` 统一刷新剩余成员和位置名额。`hiddenMarks.ts` 保留移动阶段入口。
+- 装备容器座位、迁座、稳定记录键和完整快照规则在 `room/movement/equipmentMarks.ts`；`EquipmentMarks` 写入同一账本的 `muniuMarkSeat` 并协调迁座，不建立独立木牛状态。Room 容器查询直接委托该组件。置换与残留修复共用 `publicSourceSlots.ts`。
 - `RoomConstraints` 位于 `src/tracker/room/constraints.ts`，集中实现不动点收敛、手牌分配缓存、受影响座位筛选、匿名手牌实体对账、约束组维护、实体牌解析及稳定态的索引/视图组/计数器同步。Room 保留 `resolveConstraints()` 公开入口和状态所有权，DEV 诊断按需传入。
 - `RoomPublicZones` 位于 `src/tracker/room/publicZones.ts`，负责洗牌槽位校准及玩家手牌 ID 查询；公共区一致性检查作为同文件的独立函数导出。公共区牌序直接读取 `Room.getPublicZone()` 返回的 `Zone.cards`。
 - `RoomDiagnostics` 位于 `src/tracker/room/diagnostics.ts`，只维护 DEV 抽样状态并报告收敛轮数异常。身份/槽位与身份账本守恒、玩家快照和影子索引检查由同文件的独立断言函数执行；Room 与行为模块在 DEV 分支直接调用这些函数，诊断对象不保留转发包装。
@@ -93,7 +94,7 @@
 - `CardLocationIndex`：提供确定手牌、候选手牌、装备、判定、标记与公共区分组；`syncPlayerViewGroups()` 和公共区视图读取该索引，避免渲染阶段现场高频分类。已改为增量维护：消费 `dirtyCardEvents` 事件流游标进行投影增量更新，公共区变化通过 `Room.dirtyPublicZones` 变更集局部重算。在游标断档时自动回退全量 `rebuild()`。装备容器候选会先投影成当前承载座位的标记区，再进入玩家视图。
 - `CardCounter`：维护身份静态索引与四类状态桶，使用同一 `DirtyCardLog` 游标，匿名化事件携带旧身份，溢出时按当前身份分区恢复。状态未变化时保留桶成员与查询版本，干净 getter 直接复用缓存；外部实体仍可显式注册。
 - `MoveEventNormalizer`：将原始 `PubGsCMoveCard` 字段归一为标准事件包，依赖 `protocol/protocolZones.ts` 处理 `FromZone`、`ToZone`、玩家子区与 `CardIDs` 等字段；`MoveType=18` 按来源标记“从牌堆获取牌”或“从弃牌堆获取牌”。
-- `Game.ts`：`GameState` 承载纯对局状态与生命周期，`Game` 是浏览器运行时单例实例。
+- `Game.ts`：`GameState` 承载纯对局状态并发布生命周期事实，`Game` 是浏览器运行时单例实例。外围计数和技能清理由 `src/runtime/gameStateEffects.ts` 实现；浏览器 bridge 与回放器分别注入，UI 重置由 `src/appState/lifecycle.ts` 负责。
 - `src/tracker/runtime/bridge.ts` + `browser.ts`：装配并导出 `tracker` 单例（`TrackerController`）；浏览器代码通常从 `runtime/browser` 导入。单局构建、移动同步（`syncTrackerMove`）、明牌输入（`revealTrackerCards`，含界强识 `fullHand`）与视图调度的实现位于 `runtime/trackerController.ts`；随机手牌转移等候选构建位于 `room/movement/candidates.ts`。
 - `src/tracker/view/`：统计、公共区和查询面板分别决定刷新，`renderItems.ts` 先比较数据签名再创建变化节点，用 fragment 批量插入。`MainHandProjection` 在领域稳定尾部发布主视角确定手牌，裴秀经 Controller 订阅，不依赖视图缓存；`trackerVisibility` 控制显隐。
 

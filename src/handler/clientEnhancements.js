@@ -1,5 +1,6 @@
 import { laya } from '../runtime/gameAdapter'
-import { Game, globalConfig, user } from '../tracker'
+import { Game } from '../tracker'
+import { globalConfig, user } from '@/appState'
 import { showStatusTip } from '../ui/statusTip'
 import { wait } from '../utils'
 

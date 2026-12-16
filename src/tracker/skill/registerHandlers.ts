@@ -60,23 +60,26 @@ export function decorateGenericMove(event: MoveEventDraft, room: SkillRoomContex
 export const DEFAULT_SKILL_PLUGINS: readonly RoomSkillPlugin[] = Object.freeze<RoomSkillPlugin[]>([
   {
     ...guiFuPlugin,
-    protocolSubscription: { roleDataEx: [{ ids: [GUI_FU_ROLE_DATA_ID], fields: ROLE_DATA_FIELDS }] }
+    protocolSubscription: import.meta.env.DEV
+      ? { roleDataEx: [{ ids: [GUI_FU_ROLE_DATA_ID], fields: ROLE_DATA_FIELDS }] }
+      : undefined
   },
   quanBianPlugin,
   { id: 'genericMove', decorateMove: decorateGenericMove },
   { id: 'duoQiEntitySafety', decorateMove: decorateDuoQiEntitySafety },
   {
-    protocolSubscription: {
-      useSpell: [
-        {
-          ids: [3731],
-          fields: USE_SPELL_FIELDS,
-          shouldRecord: (input) =>
-            input.number('EffectIndex') === 2 && input.array('DestSeatIDs').length > 0
+    protocolSubscription: import.meta.env.DEV
+      ? {
+          useSpell: [
+            {
+              ids: [3731],
+              fields: USE_SPELL_FIELDS,
+              shouldRecord: (input) => input.EffectIndex === 2 && Boolean(input.DestSeatIDs?.length)
+            }
+          ],
+          roleDataEx: [{ ids: [8], fields: ROLE_DATA_FIELDS }]
         }
-      ],
-      roleDataEx: [{ ids: [8], fields: ROLE_DATA_FIELDS }]
-    },
+      : undefined,
     id: 'duoQi',
     decorateMove: decorateDuoQiKnownMove,
     afterMoveCommitted(event, currentRoom) {
@@ -112,17 +115,17 @@ export const DEFAULT_SKILL_PLUGINS: readonly RoomSkillPlugin[] = Object.freeze<R
   },
   {
     excludesGenericHandExchange: true,
-    protocolSubscription: {
-      roleOptTarget: [
-        roleOptSubscription(
-          [987, 988],
-          (input) =>
-            input.number('targetSeatID') !== undefined &&
-            input.number('Param') === 1 &&
-            input.array('Params').length > 2
-        )
-      ]
-    },
+    protocolSubscription: import.meta.env.DEV
+      ? {
+          roleOptTarget: [
+            roleOptSubscription(
+              [987, 988],
+              (input) =>
+                input.targetSeatID !== undefined && input.Param === 1 && input.Params.length > 2
+            )
+          ]
+        }
+      : undefined,
     id: 'guanXu',
     spellIDs: [987, 988],
     decorateMove: decorateGuanXu
@@ -130,18 +133,20 @@ export const DEFAULT_SKILL_PLUGINS: readonly RoomSkillPlugin[] = Object.freeze<R
   {
     excludesGenericHandExchange: true,
     sameZoneShowMode: (event) => (isPileSingleCardShow(event) ? 'plugin' : undefined),
-    protocolSubscription: {
-      roleOptTarget: [
-        roleOptSubscription(
-          [3903],
-          (input) =>
-            input.number('targetSeatID') === 255 &&
-            input.number('Param') === 0 &&
-            ((input.number('Type') === 28 && input.array('Params').length > 2) ||
-              (input.number('Type') === 29 && input.array('Params').length === 4))
-        )
-      ]
-    },
+    protocolSubscription: import.meta.env.DEV
+      ? {
+          roleOptTarget: [
+            roleOptSubscription(
+              [3903],
+              (input) =>
+                input.targetSeatID === 255 &&
+                input.Param === 0 &&
+                ((input.Type === 28 && input.Params.length > 2) ||
+                  (input.Type === 29 && input.Params.length === 4))
+            )
+          ]
+        }
+      : undefined,
     id: 'tianHou',
     spellIDs: [3903],
     decorateMove: decorateTianHou
@@ -172,26 +177,26 @@ export const DEFAULT_SKILL_PLUGINS: readonly RoomSkillPlugin[] = Object.freeze<R
   {
     ...jieLiPlugin,
     excludesGenericHandExchange: true,
-    protocolSubscription: {
-      roleOptTarget: [
-        roleOptSubscription(
-          [3483],
-          (input) =>
-            input.number('targetSeatID') !== undefined &&
-            input.number('Param') === 1 &&
-            input.array('Params').length > 0
-        )
-      ],
-      roleSpellOpt: [
-        {
-          ids: [3483],
-          fields: ROLE_SPELL_FIELDS,
-          shouldRecord: (input) =>
-            input.number('Type') === 53 &&
-            (input.mySeatID === undefined || Number(input.array('Datas')[1]) === input.mySeatID)
+    protocolSubscription: import.meta.env.DEV
+      ? {
+          roleOptTarget: [
+            roleOptSubscription(
+              [3483],
+              (input) =>
+                input.targetSeatID !== undefined && input.Param === 1 && input.Params.length > 0
+            )
+          ],
+          roleSpellOpt: [
+            {
+              ids: [3483],
+              fields: ROLE_SPELL_FIELDS,
+              shouldRecord: (input, context) =>
+                input.Type === 53 &&
+                (context.mySeatID === undefined || input.Datas[1] === context.mySeatID)
+            }
+          ]
         }
-      ]
-    }
+      : undefined
   },
   {
     id: 'wenGua',
@@ -207,7 +212,9 @@ export const DEFAULT_SKILL_PLUGINS: readonly RoomSkillPlugin[] = Object.freeze<R
   },
   {
     ...yanXiPlugin,
-    protocolSubscription: { roleDataEx: [{ ids: [7017], fields: ROLE_DATA_FIELDS }] }
+    protocolSubscription: import.meta.env.DEV
+      ? { roleDataEx: [{ ids: [7017], fields: ROLE_DATA_FIELDS }] }
+      : undefined
   },
   qingYiLianJuPlugin,
   qianFuPlugin,
@@ -215,29 +222,32 @@ export const DEFAULT_SKILL_PLUGINS: readonly RoomSkillPlugin[] = Object.freeze<R
   shengMoPlugin,
   {
     ...zeXingPlugin,
-    protocolSubscription: {
-      ...zeXingPlugin.protocolSubscription,
-      roleOptTarget: [roleOptSubscription([3854])]
-    }
+    protocolSubscription: import.meta.env.DEV
+      ? {
+          ...zeXingPlugin.protocolSubscription,
+          roleOptTarget: [roleOptSubscription([3854])]
+        }
+      : undefined
   },
   {
     ...xiaShuPlugin,
-    protocolSubscription: {
-      roleOptTarget: [
-        roleOptSubscription(
-          [361],
-          (input) =>
-            hasTarget(input) && input.number('Param') === 0 && input.array('Params').length > 0
-        )
-      ],
-      roleSpellOpt: [
-        {
-          ids: [361],
-          fields: ROLE_SPELL_FIELDS,
-          shouldRecord: (input) => input.number('Type') === 22 && input.number('data_count') === 2
+    protocolSubscription: import.meta.env.DEV
+      ? {
+          roleOptTarget: [
+            roleOptSubscription(
+              [361],
+              (input) => hasTarget(input) && input.Param === 0 && input.Params.length > 0
+            )
+          ],
+          roleSpellOpt: [
+            {
+              ids: [361],
+              fields: ROLE_SPELL_FIELDS,
+              shouldRecord: (input) => input.Type === 22 && input.data_count === 2
+            }
+          ]
         }
-      ]
-    }
+      : undefined
   },
   { id: 'jiYuSelection', spellIDs: [7178], pileSelectionRule: () => 'random' },
   {
@@ -278,17 +288,19 @@ export const DEFAULT_SKILL_PLUGINS: readonly RoomSkillPlugin[] = Object.freeze<R
     id: 'zhiTianProtocols',
     spellIDs: [3744],
     sameZoneShowMode: (event) => (event.MoveType === 21 ? 'ignore' : undefined),
-    protocolSubscription: {
-      roleSpellOpt: [
-        {
-          ids: [3744],
-          fields: ROLE_SPELL_FIELDS,
-          shouldRecord: (input) => input.number('Type') !== 73
+    protocolSubscription: import.meta.env.DEV
+      ? {
+          roleSpellOpt: [
+            {
+              ids: [3744],
+              fields: ROLE_SPELL_FIELDS,
+              shouldRecord: (input) => input.Type !== 73
+            }
+          ]
         }
-      ]
-    }
+      : undefined
   },
-  ...protocolSubscriptionPlugins
+  ...(import.meta.env.DEV ? protocolSubscriptionPlugins : [])
 ])
 
 const HAND_EXCHANGE_EXCLUDED_SPELL_IDS: ReadonlySet<number> = new Set(

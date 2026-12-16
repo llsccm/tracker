@@ -1,3 +1,4 @@
+import { restorePublicSourceSlot } from './publicSourceSlots'
 import {
   getMoveZone,
   getMoveSubZone,
@@ -8,7 +9,6 @@ import {
   getPopupSpaceID
 } from '@/tracker/helper/moveEndpoint'
 import { trackerLogger } from '@/utils/logger'
-import { POSITION_TOP } from '@/tracker/candidate/cardPositions'
 import type { Card } from '../../model/Card'
 import type { RoomContext } from '../contracts'
 import type { CardID, PublicZoneName, SeatID } from '@/tracker/types/primitives'
@@ -24,21 +24,23 @@ interface KnownMovePlacement {
   swappedCardIDs: CardID[]
   handledSpellCardIDs: CardID[]
   resolvedSourceCardIDs: CardID[]
-  playerSourceSwapAttempts: unknown[]
+  playerSourceSwapAttempts: unknown[] | undefined
   playerSourceContext: RoomMoveContext
 }
 
 interface KnownPublicResidue {
   card: Card
-  cardID: CardID
   zoneID: PublicZoneName
-  index: number
-  zoneCardCount: number
-  cardLocation: Card['location']
-  cardSubZone: Card['subZone']
-  cardSeats: SeatID[]
-  hasLocationCandidates: boolean
-  hasPlayerLocationCandidates: boolean
+  details?: {
+    cardID: CardID
+    index: number
+    zoneCardCount: number
+    cardLocation: Card['location']
+    cardSubZone: Card['subZone']
+    cardSeats: SeatID[]
+    hasLocationCandidates: boolean
+    hasPlayerLocationCandidates: boolean
+  }
 }
 
 /** 已知牌来源校正、逐牌落区与旧公共槽回补；批次信息只随本次流水线传递。 */
@@ -66,7 +68,7 @@ export class RoomMovementKnownPlacement {
     const swappedCardIDs: CardID[] = []
     const handledSpellCardIDs: CardID[] = []
     const resolvedSourceCardIDs: CardID[] = []
-    const playerSourceSwapAttempts: unknown[] = []
+    const playerSourceSwapAttempts = trackerLogger.enabled !== false ? [] : undefined
     const observedEquipmentMarkSnapshot = getObservedEquipmentMarkSnapshot(context)
     const playerSourceContext: RoomMoveContext = observedEquipmentMarkSnapshot
       ? {
@@ -190,7 +192,8 @@ export class RoomMovementKnownPlacement {
       if (createdSourcePlaceholder) {
         fallbackPlaceholder = this.sources.swapKnownCardWithPlayerSourcePlaceholder(
           card,
-          playerSourceContext
+          playerSourceContext,
+          createdSourcePlaceholder
         )
       }
       if (!fallbackPlaceholder && createdSourcePlaceholder) {
@@ -233,7 +236,7 @@ export class RoomMovementKnownPlacement {
     }
     this.registerPopupReplacement(placeholder)
     this.registerPopupReplacement(fallbackPlaceholder)
-    playerSourceSwapAttempts.push({
+    playerSourceSwapAttempts?.push({
       knownCardID: card.id,
       locationBeforeSwap,
       locationAfterSwap: card.location,
@@ -327,6 +330,7 @@ export class RoomMovementKnownPlacement {
   }
 
   private collectPublicResidues(knownCards: Card[]): KnownPublicResidue[] {
+    const collectDetails = trackerLogger.enabled !== false
     return knownCards.flatMap((card) => {
       const residues: KnownPublicResidue[] = []
 
@@ -336,17 +340,21 @@ export class RoomMovementKnownPlacement {
 
         residues.push({
           card,
-          cardID: card.id,
           zoneID,
-          index,
-          zoneCardCount: zone.cards.length,
-          cardLocation: card.location,
-          cardSubZone: card.subZone,
-          cardSeats: Array.from(card.seats, Number),
-          hasLocationCandidates: card.hasLocationCandidates(),
-          hasPlayerLocationCandidates: card.locationCandidates.some(
-            (candidate) => candidate.type === 'player'
-          )
+          details: collectDetails
+            ? {
+                cardID: card.id,
+                index,
+                zoneCardCount: zone.cards.length,
+                cardLocation: card.location,
+                cardSubZone: card.subZone,
+                cardSeats: Array.from(card.seats, Number),
+                hasLocationCandidates: card.hasLocationCandidates(),
+                hasPlayerLocationCandidates: card.locationCandidates.some(
+                  (candidate) => candidate.type === 'player'
+                )
+              }
+            : undefined
         })
       })
 
@@ -382,14 +390,15 @@ export class RoomMovementKnownPlacement {
     const publicResidues = this.collectPublicResidues(knownCards)
 
     if (publicResidues.length > 0) {
-      const repairedResidues: unknown[] = []
-      const unrepairedResidues: unknown[] = []
+      const collectDetails = trackerLogger.enabled !== false
+      const repairedResidues: unknown[] | undefined = collectDetails ? [] : undefined
+      const unrepairedResidues: unknown[] | undefined = collectDetails ? [] : undefined
 
-      publicResidues.forEach(({ card, ...residue }) => {
-        const zone = this.room.zones.get(residue.zoneID)
+      publicResidues.forEach(({ card, zoneID, details }) => {
+        const zone = this.room.zones.get(zoneID)
 
         if (fromSubZone !== 'hand' || !zone?.cards.includes(card)) {
-          unrepairedResidues.push(residue)
+          unrepairedResidues?.push({ zoneID, ...details })
           return
         }
 
@@ -414,7 +423,7 @@ export class RoomMovementKnownPlacement {
                 reason: 'moveKnownCardsForContext:publicResidueFallback',
                 knownCardID: card.id,
                 placeholderCardID: placeholder.id,
-                residue,
+                residue: { zoneID, ...details },
                 fromSeat,
                 fromSubZone,
                 toZone,
@@ -430,7 +439,7 @@ export class RoomMovementKnownPlacement {
         }
 
         if (!placeholder) {
-          unrepairedResidues.push(residue)
+          unrepairedResidues?.push({ zoneID, ...details })
           return
         }
 
@@ -438,20 +447,12 @@ export class RoomMovementKnownPlacement {
         this.room.removeCardsFromConstraintGroups([placeholder])
         const placeholderWasKnown = placeholder.isKnown === true
         // 与 swap 路径一致：确定明牌槽不能被占位污染；公共候选槽可继续承载。
-        const keepPreviousPosition = this.sources.hasPublicCandidateAt(card, residue.zoneID)
-        if (keepPreviousPosition) {
-          placeholder.moveToPublicZone(residue.zoneID)
-          zone.replaceCard(card, placeholder)
-        } else if (residue.zoneID === 'pile') {
-          zone.removeCard(card)
-          this.sources.insertUnknownPlaceholderIntoPile(zone, placeholder)
-        } else {
-          zone.removeCard(card)
-          zone.add(placeholder, POSITION_TOP)
-        }
+        const keepPreviousPosition = this.sources.hasPublicCandidateAt(card, zoneID)
+        restorePublicSourceSlot(this.room, card, placeholder, zoneID, keepPreviousPosition)
         this.hiddenMarks.removeHiddenMarkPlaceholder(placeholder)
-        repairedResidues.push({
-          ...residue,
+        repairedResidues?.push({
+          zoneID,
+          ...details,
           placeholderCardID: placeholder.id,
           placeholderWasKnown,
           createdFallback,
