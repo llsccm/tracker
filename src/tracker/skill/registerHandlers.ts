@@ -234,7 +234,7 @@ export const DEFAULT_SKILL_PLUGINS: readonly RoomSkillPlugin[] = Object.freeze<R
         {
           ids: [361],
           fields: ROLE_SPELL_FIELDS,
-          shouldRecord: (input) => input.number('Type') === 7 && input.number('data_count') === 2
+          shouldRecord: (input) => input.number('Type') === 22 && input.number('data_count') === 2
         }
       ]
     }
