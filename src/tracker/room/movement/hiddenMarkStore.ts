@@ -57,6 +57,9 @@ export class HiddenMarkStore {
 
   /** 确认的是账本历史名额；实际位置仍由各入口按证据强度绑定。 */
   setHiddenMarkConfirmation(record: HiddenMarkRecord, card: Card, subZone: 'hand' | 'mark'): void {
+    // 已消耗的标记名额不能被后续手牌移动冲销。
+    if (subZone === 'hand' && record.confirmedMarkCards.has(card)) return
+
     const confirmed = subZone === 'hand' ? record.confirmedHandCards : record.confirmedMarkCards
     const opposite = subZone === 'hand' ? record.confirmedMarkCards : record.confirmedHandCards
     opposite.delete(card)

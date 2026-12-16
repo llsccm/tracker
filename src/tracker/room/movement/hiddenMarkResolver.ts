@@ -361,7 +361,7 @@ export class HiddenMarkResolver {
           spellID: null
         }
 
-        // 从手牌离开 = 占用 hand 名额，不能同时算 mark
+        // 只确认尚未消耗标记名额的历史手牌归属。
         this.store.setHiddenMarkConfirmation(record, card, 'hand')
 
         if (card.hasLocationCandidate(candidate)) {
