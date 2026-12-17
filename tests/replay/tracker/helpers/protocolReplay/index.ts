@@ -1,7 +1,6 @@
 import { vi } from 'vitest'
 import { GameState } from '@/tracker/Game'
 import { applyGameStateEffects } from '@/runtime/gameStateEffects'
-import type { RecordedTrackerProtocol } from '@/tracker/runtime/protocolRecorder'
 import { TrackerController } from '@/tracker/runtime/trackerController'
 import { trackerLogger } from '@/utils/logger'
 import { ReplayAssertionRunner, type ReplayAssertionViolation } from './assertions'
@@ -11,6 +10,7 @@ import { normalizeNonNegative, normalizePositive } from './normalize'
 import { parseTrackerProtocolJsonl } from './parser'
 import { assertTrackerReplayConsistency, createTrackerReplaySnapshot } from './snapshot'
 import type {
+  RecordedTrackerProtocol,
   TrackerProtocolReplayCausalClosure,
   TrackerProtocolReplayContext,
   TrackerProtocolReplayDiagnostics,

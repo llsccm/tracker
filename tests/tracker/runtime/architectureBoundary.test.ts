@@ -3,12 +3,6 @@ import { dirname, relative, resolve } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
-import { DEFAULT_SKILL_PLUGINS } from '@/tracker/skill/registerHandlers'
-import {
-  SKILL_PROTOCOL_RECORDING_RULES,
-  projectTrackerProtocol
-} from '@/tracker/runtime/protocolRecordingRules'
-import type { SkillProtocolSubscription } from '@/tracker/protocol/skillRules'
 
 const projectRoot = fileURLToPath(new URL('../../../', import.meta.url))
 
@@ -184,37 +178,5 @@ describe('记牌器架构边界', () => {
           (to.startsWith('src/appState/') || to.startsWith('src/runtime/'))
       )
     ).toEqual([])
-  })
-
-  it('所有插件协议声明的 ID 与字段进入实际录制投影', () => {
-    const classes: Record<keyof SkillProtocolSubscription, string> = {
-      useSpell: 'PubGsCUseSpell',
-      roleOptTarget: 'GsCRoleOptTargetNtf',
-      roleSpellOpt: 'CGsRoleSpellOptRep',
-      roleDataEx: 'GsCUpdateRoleDataExNtf'
-    }
-    for (const plugin of DEFAULT_SKILL_PLUGINS) {
-      for (const kind of Object.keys(classes) as (keyof SkillProtocolSubscription)[]) {
-        for (const subscription of plugin.protocolSubscription?.[kind] ?? []) {
-          expect(subscription.ids.length, plugin.id + ':' + kind).toBeGreaterThan(0)
-          for (const id of subscription.ids) {
-            expect(SKILL_PROTOCOL_RECORDING_RULES[kind].ids.has(id), plugin.id + ':' + id).toBe(
-              true
-            )
-            const fields = Object.fromEntries(subscription.fields.map((field) => [field, 1]))
-            const message = {
-              ...fields,
-              className: classes[kind],
-              [kind === 'roleDataEx' ? 'DataID' : 'SpellID']: id
-            }
-            const projected = projectTrackerProtocol(message)!
-            expect(projected.className).toBe(classes[kind])
-            for (const field of subscription.fields) {
-              expect(projected.payload[field], plugin.id + ':' + field).toEqual(message[field])
-            }
-          }
-        }
-      }
-    }
   })
 })

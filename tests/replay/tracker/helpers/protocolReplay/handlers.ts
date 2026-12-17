@@ -3,8 +3,8 @@ import type { GameState } from '@/tracker/Game'
 import { shaCounter, useCounter, drawCounter } from '@/runtime/gameStateEffects'
 import type { Room } from '@/tracker/Room'
 import { normalizeMoveEvent } from '@/tracker/protocol/MoveEventNormalizer'
-import type { RecordedTrackerProtocol } from '@/tracker/runtime/protocolRecorder'
 import type { ReconnectGameSnapshot } from '@/tracker/types'
+import type { RecordedTrackerProtocol } from './types'
 import {
   FULL_HAND_ROLE_OPT_SPELL_IDS,
   hasMixedTrackerMoveVisibility,

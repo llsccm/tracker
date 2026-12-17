@@ -22,7 +22,6 @@ vi.mock('@/ui/seatOverlay', () => ({ resetSeatOverlay: vi.fn(), updateSeatOverla
 vi.mock('@/ui/statusTip', () => ({}))
 vi.mock('@/utils', () => ({}))
 vi.mock('@/utils/notification', () => ({}))
-vi.mock('@/tracker/runtime/protocolRecorder', () => ({ recordTrackerProtocol: vi.fn() }))
 vi.mock('@/tracker', async () => {
   const { GameState } = await import('@/tracker/Game')
   return { Game: new GameState() }
@@ -32,7 +31,6 @@ vi.mock('@/appState', () => ({ user: { userID: 100 }, globalConfig: { showNameSw
 import { logic } from '@/logic'
 import { Game } from '@/tracker'
 import { tracker } from '@/tracker/runtime/browser'
-import { recordTrackerProtocol } from '@/tracker/runtime/protocolRecorder'
 import { protocolMove } from '../helpers/trackerController'
 
 const gameId = { low: -1804863040, high: 207369892, unsigned: true }
@@ -173,7 +171,7 @@ describe('初始化消息路由', () => {
     expect(Game.seatIDs).toEqual([0, 1])
   })
 
-  it('连续初始化消息仍可补充模式并完整进入录制器', () => {
+  it('连续初始化消息仍可补充模式且不重置回合状态', () => {
     logic({ className: 'decodeGameRecordInitInfo', ProtoObj: { gameId } })
     Game.setTurn(2)
     logic({
@@ -183,7 +181,6 @@ describe('初始化消息路由', () => {
 
     expect(Game.needShowName).toBe(true)
     expect(Game.turn).toBe(2)
-    expect(recordTrackerProtocol).toHaveBeenCalledTimes(2)
   })
 
   it('连续相同类名但不同 gameId 的消息只更新对局信息', () => {
@@ -212,7 +209,6 @@ describe('初始化消息路由', () => {
     expect(room.trackingMode).toBe('degraded')
     expect(Game.room).toBe(room)
     expect(Game.seatIDs).toEqual([0])
-    expect(recordTrackerProtocol).toHaveBeenCalledTimes(3)
   })
 
   it.each([0, 7])('旁观重连手牌通知以 SeatIndex=%s 确认主视角', (SeatIndex) => {

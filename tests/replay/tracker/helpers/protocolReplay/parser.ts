@@ -1,4 +1,4 @@
-import type { RecordedTrackerProtocol } from '@/tracker/runtime/protocolRecorder'
+import type { RecordedTrackerProtocol } from './types'
 
 const RECORD_FIELDS = new Set(['seq', 'className', 'payload'])
 

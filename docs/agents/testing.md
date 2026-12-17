@@ -33,7 +33,7 @@
 | `tests/tracker/identity/` | 匿名身份、身份守恒、牌堆账本及事务、弃牌获得与回堆身份 |
 | `tests/tracker/movement/` | Room 移动路线、来源查询、已知牌确认、公共端点与交换批次 |
 | `tests/tracker/projection/` | 位置索引、玩家快照、计数器与增量投影 |
-| `tests/tracker/runtime/` | 导入边界、状态重置、日志、协议录制、开发断言与遍历护栏 |
+| `tests/tracker/runtime/` | 导入边界、状态重置、日志、开发断言与遍历护栏 |
 | `tests/tracker/view/` | 既有视图、手牌镜像、牌堆展示顺序、公共候选与标签测试 |
 | `tests/tracker/helpers/` | 测试夹具与 noop runtime/view                          |
 | `tests/replay/tracker/`  | 按需加载的协议 JSONL 重建、诊断与真实录制回放入口（见 `replay.md`） |
@@ -59,9 +59,9 @@
 - 跨技能消息分发：`messages/roleOptTargetNtf.test.ts`、`messages/roleSpellOptRep.test.ts`
 - 移动与区域：`movement/moveCardRoutes.test.ts`、`movement/knownDiscardConfirm.test.ts`、`movement/knownMoveStages.test.ts`、`movement/roomMovementSourceQueries.test.ts`、`movement/publicEndpointCards.test.ts`、`movement/exchangeBatches.test.ts`、`movement/moveEventUtils.test.ts`
 - 模型与投影：`projection/locationIndex.test.ts`、`projection/cardLocationIndexIncremental.test.ts`、`projection/playerSnapshot.test.ts`、`projection/cardCounter.test.ts`
-- 运行时与诊断：`runtime/roomStateReset.test.ts`、`runtime/moveEventLogging.test.ts`、`runtime/protocolRecorder.test.ts`、`runtime/shadowIndexAssertions.test.ts`
+- 运行时与诊断：`runtime/roomStateReset.test.ts`、`runtime/moveEventLogging.test.ts`、`runtime/shadowIndexAssertions.test.ts`
 - 导入边界：`runtime/room.import.test.ts`、`runtime/state-user.import.test.ts`
-- 架构守卫：`runtime/architectureBoundary.test.ts` 使用静态 AST 检查 tracker 运行时/全量类型依赖无环、层间依赖方向、应用状态目录与插件录制字段覆盖；不使用 DOM。外围计数与生命周期由 `runtime/gameStateEffects.test.ts` 验证。
+- 架构守卫：`runtime/architectureBoundary.test.ts` 使用静态 AST 检查 tracker 运行时/全量类型依赖无环、层间依赖方向与应用状态目录；不使用 DOM。外围计数与生命周期由 `runtime/gameStateEffects.test.ts` 验证。
 - 牌堆身份模型：`tests/contracts/pile-identity/pileGenerationPool.test.ts`（仓库相对路径）、`identity/pileIdentityLedger.test.ts`、`identity/pileIdentityLedgerIntegration.test.ts`
 - 身份守恒与移动：`identity/anonymousIdentity.test.ts`、`identity/identityConservation.test.ts`、`identity/roomIdentityTransactions.test.ts`、`identity/discardGain.test.ts`、`identity/pileReturnPosition.test.ts`
 - 视图与展示：`view/viewDirtyRender.test.ts`、`view/pileDisplayOrder.test.ts`、`view/publicFieldCandidates.test.ts`、`view/playerHandMirror.test.ts`、`view/suitGlyph.test.ts`
