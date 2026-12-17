@@ -55,5 +55,14 @@ export const yanXiPlugin: RoomSkillPlugin = {
     }
     room.deleteSkillState(YAN_XI_SPELL_ID)
   },
+  onProtocolEvent(event, room) {
+    if (
+      event.type === 'roleData' &&
+      event.message.DataID === 8 &&
+      event.message.Datas?.[0] === YAN_XI_SPELL_ID
+    ) {
+      room.deleteSkillState(YAN_XI_SPELL_ID)
+    }
+  },
   onDeckInitialized: (room) => room.deleteSkillState(YAN_XI_SPELL_ID)
 }

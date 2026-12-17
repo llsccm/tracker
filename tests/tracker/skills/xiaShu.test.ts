@@ -5,16 +5,20 @@ import { xiaShuPlugin } from '@/tracker/skill/XiaShu'
 import { normalizeMoveEvent } from '@/tracker/protocol/MoveEventNormalizer'
 import { createLocationCandidateKey } from '@/tracker/candidate/locationCandidate'
 import { createTestRoom, getCard } from '../helpers/room'
+import { createReadyControllerHarness, protocolMove } from '../helpers/trackerController'
 
 describe('下书', () => {
-  it('选择回复先于移动时由通用转移收敛四张暗牌和一个候选槽', () => {
+  it('选择回复先于移动时经 Controller 标准揭示管线收敛四张暗牌和一个候选槽', () => {
     const shownCardIDs = [96, 131, 41, 55, 40]
     const hiddenCardIDs = [130, 132, 135, 136]
     const candidateCardIDs = [133, 134]
     const allCardIDs = [...shownCardIDs, ...hiddenCardIDs, ...candidateCardIDs]
-    const { room } = createTestRoom({ cardIDs: allCardIDs, seatIDs: [3, 6, 7] })
+    const { controller, room } = createReadyControllerHarness({
+      cardIDs: allCardIDs,
+      seatIDs: [3, 6, 7],
+      registerMoveEventHandlers: (targetRoom) => targetRoom.registerSkillPlugin(xiaShuPlugin)
+    })
 
-    room.registerSkillPlugin(xiaShuPlugin)
     try {
       const sourceCards = allCardIDs.map((cardID) => getCard(room, cardID))
       room.clearCardsFromPublicZones(sourceCards)
@@ -63,12 +67,12 @@ describe('下书', () => {
         known: true,
         sourceEvent: { type: 'test:xiaShu-existing-candidate-group' }
       })
-      room.getPlayer(7).syncObservedHandCount(10)
-      room.getPlayer(6).syncObservedHandCount(1)
-      room.getPlayer(3).syncObservedHandCount(0)
+      room.getPlayer(7)!.syncObservedHandCount(10)
+      room.getPlayer(6)!.syncObservedHandCount(1)
+      room.getPlayer(3)!.syncObservedHandCount(0)
       room.resolveConstraints()
 
-      room.dispatchSkillProtocolEvent({
+      controller.dispatchSkillProtocolEvent({
         type: 'targetNotice',
         message: {
           Param: 0,
@@ -79,7 +83,7 @@ describe('下书', () => {
         }
       })
       // 实测 CGsRoleSpellOptRep 先于后续取牌 PubGsCMoveCard 到达。
-      room.dispatchSkillProtocolEvent({
+      controller.dispatchSkillProtocolEvent({
         type: 'choice',
         message: {
           Datas: [2, 1],
@@ -90,8 +94,8 @@ describe('下书', () => {
         }
       })
 
-      const event = normalizeMoveEvent(
-        moveContext({
+      controller.syncTrackerMove(
+        protocolMove({
           SpellID: 361,
           CardIDs: [0, 0, 0, 0, 0],
           CardCount: 5,
@@ -100,19 +104,11 @@ describe('下书', () => {
           FromZone: 5,
           ToZone: 5,
           MoveType: 5
-        }).patched
+        })
       )
 
-      room.moveCards([], {
-        from: { type: 'player', seatID: 7, subZone: 'hand' },
-        to: { type: 'player', seatID: 3, subZone: 'hand' },
-        cardCount: 5,
-        sourceEvent: { type: 'test:xiaShu-hidden-transfer' }
-      })
-
-      expect(room.getPlayer(7).observedHandCount).toBe(5)
-      expect(room.getPlayer(3).observedHandCount).toBe(5)
-      room.afterMoveCommitted(event)
+      expect(room.getPlayer(7)!.observedHandCount).toBe(5)
+      expect(room.getPlayer(3)!.observedHandCount).toBe(5)
 
       shownCardIDs.forEach((cardID) => {
         expect(Array.from(getCard(room, cardID).seats)).toEqual([7])
@@ -139,8 +135,7 @@ describe('下书', () => {
       expect(existingGroup?.expectedSlotsByLocation.get(otherHandKey)).toEqual({ min: 1, max: 1 })
 
       const transferGroup = Array.from(room.constraintGroups.values()).find(
-        (group) =>
-          (group.sourceEvent as { type?: string } | null)?.type === 'test:xiaShu-hidden-transfer'
+        (group) => (group.sourceEvent as { type?: string } | null)?.type === 'moveUnknown'
       )
       expect(transferGroup?.expectedSlotsByLocation.get('player:7:hand:none')).toEqual({
         min: 0,
@@ -154,7 +149,7 @@ describe('下书', () => {
       expect(transferGroup?.expectedSlotsByLocation.get(actorHandKey)).toEqual({ min: 5, max: 5 })
       expect(room.readSkillState(361)).toBeUndefined()
     } finally {
-      room.destroy()
+      controller.destroyTrackerRoom()
     }
   })
 

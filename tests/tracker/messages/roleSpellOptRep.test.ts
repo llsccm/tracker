@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { POSITION_BOTTOM } from '@/tracker/candidate/cardPositions'
 
 const { revealTrackerCards, revealTrackerCardsInZone, setTrackerFirstHand, destroyPingJianWindow } =
@@ -12,7 +12,14 @@ const { revealTrackerCards, revealTrackerCardsInZone, setTrackerFirstHand, destr
 vi.mock('../../../src/tracker/runtime/browser', () => ({
   tracker: {
     dispatchSkillProtocolEvent(event) {
-      return Game.room?.dispatchSkillProtocolEvent?.(event)
+      const intents = Game.room?.dispatchSkillProtocolEvent?.(event) ?? []
+      for (const intent of intents) {
+        if (intent.type === 'reveal') revealTrackerCards(intent.target, intent.cardIDs)
+        if (intent.type === 'revealInZone') {
+          revealTrackerCardsInZone(intent.protocolZone, intent.cardIDs)
+        }
+      }
+      return intents
     },
     revealTrackerCards,
     revealTrackerCardsInZone,
@@ -51,6 +58,8 @@ function seedJieLiBatch(
 }
 
 describe('CGsRoleSpellOptRep', () => {
+  let defaultRoom: Room | null = null
+
   beforeEach(() => {
     revealTrackerCards.mockClear()
     revealTrackerCardsInZone.mockClear()
@@ -63,6 +72,14 @@ describe('CGsRoleSpellOptRep', () => {
     Game.isGameStart = false
     Game.round = 0
     Game.phase = 0
+    defaultRoom = new Room({ gameState: Game })
+    registerDefaultMoveEventHandlers(defaultRoom)
+  })
+
+  afterEach(() => {
+    defaultRoom?.destroy()
+    defaultRoom = null
+    Game.bindRoom(null)
   })
 
   it.each([

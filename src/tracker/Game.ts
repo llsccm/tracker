@@ -29,8 +29,8 @@ export interface GameRecordInitInfo {
  */
 export class GameState {
   isRecord = false
-  isGameStart = false
-  isPassed = true
+  isGameStart: boolean | null = false
+  isPassed: boolean | null = true
   private currentGameKey: string | null = null
   private recordMatchName: string | null = null
 

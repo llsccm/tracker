@@ -27,7 +27,8 @@ import type { SkillRoomContext } from '../room/contracts'
 import type { RoomSkillPlugin } from '../room/moveEvents'
 import { getPositiveIDs } from '../helper/cardIDs'
 import { getCount, getEventSourceCards, patchEvent, type MoveEventDraft } from './moveEventUtils'
-import type { SkillChoiceMessage } from '../protocol/protocolEvents'
+import type { SkillChoiceMessage, SkillProtocolIntent } from '../protocol/protocolEvents'
+import { PILE_TOP_REVEAL_TARGET } from './protocolReveals'
 import { defineSkillState } from './skillState'
 
 export const JIE_LI_SPELL_ID = 3483
@@ -204,18 +205,9 @@ function noOp(event: MoveEventDraft): MoveEventDraft {
   return patchEvent(event, { type: 'noop' })
 }
 
-/** 候选提交后用零张移动触发收敛与索引同步，不改变物理区域或手牌张数。 */
+/** 候选提交后触发一次约束收敛与索引同步，不伪造移动也不改变物理区域。 */
 function resolveOnlyMove(event: MoveEventDraft): MoveEventDraft {
-  return patchEvent(event, {
-    cardIDs: [],
-    cardCount: 0,
-    options: {
-      cardCount: 0,
-      handMoveCount: 0,
-      pileIdentityCardIDs: [],
-      sourceCards: []
-    }
-  })
+  return patchEvent(event, { type: 'resolveConstraints' })
 }
 
 function failObserverInference(event: MoveEventDraft, room: SkillRoomContext): MoveEventDraft {
@@ -627,6 +619,7 @@ export const jieLiPlugin: RoomSkillPlugin = {
 
     if (event.type === 'targetNotice') {
       const noticeMsg = event.message
+      // Params: [pileCount, handCount, ...pileTopCardIDs, ...handCardIDs]
       if (
         noticeMsg.targetSeatID !== undefined &&
         noticeMsg.Param == 1 &&
@@ -644,6 +637,19 @@ export const jieLiPlugin: RoomSkillPlugin = {
           pileCount: notice.pileCount,
           hasFullInformation: notice.hasFullInformation
         })
+        // 协议已按视角隔离：完整载荷只同步其明确声明的牌面，计数-only 不伪造牌面。
+        if (!notice.pileCardIDs) return
+        const intents: SkillProtocolIntent[] = [
+          { type: 'reveal', target: PILE_TOP_REVEAL_TARGET, cardIDs: notice.pileCardIDs }
+        ]
+        if (notice.handCardIDs && notice.handCardIDs.length > 0 && notice.targetSeat !== 255) {
+          intents.push({
+            type: 'reveal',
+            target: { type: 'player', seatID: notice.targetSeat, inferFullHand: true },
+            cardIDs: notice.handCardIDs
+          })
+        }
+        return intents
       }
       return
     }

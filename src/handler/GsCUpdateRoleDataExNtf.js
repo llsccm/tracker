@@ -12,16 +12,6 @@ export function handleUpdateRoleDataExNtf(msg) {
   const { Datas, SeatID, DataID } = msg
   tracker.dispatchSkillProtocolEvent({ type: 'roleData', message: msg })
   switch (DataID) {
-    // OPT_DATA_ADD_SPELL_EFFECT
-    case 8:
-      if (Array.isArray(Datas)) {
-        const spellID = msg.Datas[0]
-        // 清理宴戏
-        if (spellID === 7017) Game.deleteState('tracker', 7017)
-      }
-
-      break
-
     //出杀次数
     case 1:
       if (Game.currentID == SeatID && Array.isArray(Datas)) {

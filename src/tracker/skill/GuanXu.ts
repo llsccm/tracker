@@ -10,8 +10,11 @@ import { POSITION_TOP, POSITION_RANDOM } from '../candidate/cardPositions'
 import { createPublicCandidate } from '../candidate/publicCandidate'
 import { MOVE_TYPE } from '../protocol/MoveEventNormalizer'
 import type { SkillRoomContext } from '../room/contracts'
+import type { RoomSkillPlugin } from '../room/moveEvents'
+import type { SkillProtocolIntent } from '../protocol/protocolEvents'
 import { getPositiveIDs } from '../helper/cardIDs'
 import { getCount, type MoveEventDraft, patchEvent } from './moveEventUtils'
+import { PILE_TOP_REVEAL_TARGET } from './protocolReveals'
 import { defineSkillState, deleteSpellState } from './skillState'
 import {
   clearExchangeBatches,
@@ -342,4 +345,38 @@ export default function decorateGuanXu(
   if (fromZone === 10 && toZone === 5) return returnBucketToHand(event, room, spellID)
 
   return event
+}
+
+export const guanXuPlugin: RoomSkillPlugin = {
+  id: 'guanXu',
+  spellIDs: [987, 988],
+  excludesGenericHandExchange: true,
+  decorateMove: decorateGuanXu,
+  onProtocolEvent(event) {
+    if (event.type !== 'targetNotice' || !isGuanXuSpellID(event.message.SpellID)) return
+    const { Param, Params, targetSeatID } = event.message
+    // 观虚牌堆全局可知游卡已修复 无需再判断主视角
+    // 与观骨的差异：只展示牌堆，无目标角色手牌消息，所以需要在这里同步目标手牌
+    if (targetSeatID === undefined || Param !== 1 || !Params || Params.length <= 2) return
+
+    // Params: [牌堆张数, 手牌张数, ...牌堆顶, ...目标手牌]
+    const pileCount = Number(Params[0]) || 0
+    const handCount = Number(Params[1]) || 0
+    const intents: SkillProtocolIntent[] = []
+    if (pileCount > 0) {
+      intents.push({
+        type: 'reveal',
+        target: PILE_TOP_REVEAL_TARGET,
+        cardIDs: Params.slice(2, 2 + pileCount)
+      })
+    }
+    if (handCount > 0 && targetSeatID !== 255) {
+      intents.push({
+        type: 'reveal',
+        target: { type: 'player', seatID: targetSeatID },
+        cardIDs: Params.slice(2 + pileCount, 2 + pileCount + handCount)
+      })
+    }
+    return intents
+  }
 }

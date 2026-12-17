@@ -277,4 +277,17 @@ describe('宴戏成功批次与暗牌失败降级', () => {
     const next = room.decorateMoveEvent(normalizeMoveEvent(yanXiMove()))
     expect(next.options.pileSelection).toEqual({ topCount: 2 })
   })
+
+  it('角色数据通知 DataID=8 且 Datas[0]=7017 时由宴戏插件自行清理状态', () => {
+    const { room, controller } = setupYanXi()
+    controller.syncTrackerMove(successMarker())
+    expect(hasSkillState(room, 7017)).toBe(true)
+
+    controller.dispatchSkillProtocolEvent({
+      type: 'roleData',
+      message: { DataID: 8, SeatID: 7, Datas: [7017] }
+    })
+
+    expect(hasSkillState(room, 7017)).toBe(false)
+  })
 })

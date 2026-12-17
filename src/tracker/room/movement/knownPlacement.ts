@@ -22,7 +22,6 @@ import { isUnconstrainedPileToHand } from './context'
 
 interface KnownMovePlacement {
   swappedCardIDs: CardID[]
-  handledSpellCardIDs: CardID[]
   resolvedSourceCardIDs: CardID[]
   playerSourceSwapAttempts: unknown[] | undefined
   playerSourceContext: RoomMoveContext
@@ -66,7 +65,6 @@ export class RoomMovementKnownPlacement {
     removePopupSpaceCards(this.room, knownCards)
 
     const swappedCardIDs: CardID[] = []
-    const handledSpellCardIDs: CardID[] = []
     const resolvedSourceCardIDs: CardID[] = []
     const playerSourceSwapAttempts = trackerLogger.enabled !== false ? [] : undefined
     const observedEquipmentMarkSnapshot = getObservedEquipmentMarkSnapshot(context)
@@ -83,23 +81,21 @@ export class RoomMovementKnownPlacement {
       : context
     return {
       swappedCardIDs,
-      handledSpellCardIDs,
       resolvedSourceCardIDs,
       playerSourceSwapAttempts,
       playerSourceContext
     }
   }
 
-  /** 每张牌按原顺序完成来源置换、候选结算、旧约束移除、技能回调和玩家目标绑定。 */
+  /** 每张牌按原顺序完成来源置换、候选结算、旧约束移除和玩家目标绑定。 */
   moveEachCard(context: RoomMoveContext, placement: KnownMovePlacement): void {
-    const { knownCards, sourceEvent } = context
+    const { knownCards } = context
     const fromSubZone = getMoveSubZone(context.from)
     const spellID = getMoveCallbackSpellID(context, context.triggerSpellID)
     const subZone = getMoveSubZone(context.to)
     const targetSeats = getMoveTargetSeats(context.to)
     const toZone = getMoveZone(context.to)
-    const { swappedCardIDs, handledSpellCardIDs, resolvedSourceCardIDs, playerSourceContext } =
-      placement
+    const { swappedCardIDs, resolvedSourceCardIDs, playerSourceContext } = placement
     knownCards.forEach((card) => {
       // 如果协议声明该明牌来自玩家区，而本地认为它在别处，用未知占位交换来修正物理身份。
       // 木牛流马完整快照通常只给目标座位；此时把目标座位视为 mark:700 来源座位，
@@ -138,16 +134,6 @@ export class RoomMovementKnownPlacement {
 
       // 2. Remove from constraint groups
       this.room.removeCardsFromConstraintGroups([card])
-
-      if (spellID && this.room.skillHandlers.has(spellID)) {
-        const handler = this.room.skillHandlers.get(spellID)
-        handler?.(card, {
-          from: context.from,
-          to: context.to,
-          sourceEvent
-        })
-        handledSpellCardIDs.push(card.id)
-      }
 
       if (toZone === 'player') {
         this.room.clearCardsFromPublicZones([card])
@@ -266,7 +252,7 @@ export class RoomMovementKnownPlacement {
     const subZone = getMoveSubZone(context.to)
     const targetSeats = getMoveTargetSeats(context.to)
     const toZone = getMoveZone(context.to)
-    const { swappedCardIDs, handledSpellCardIDs, resolvedSourceCardIDs } = placement
+    const { swappedCardIDs, resolvedSourceCardIDs } = placement
     if (toZone === 'popup') {
       knownCards.forEach((card) =>
         card.resolveLocationCandidate({ type: 'popup', spaceID: getPopupSpaceID(context.to) })
@@ -296,7 +282,6 @@ export class RoomMovementKnownPlacement {
           spellID,
           combinationID,
           swappedCardIDs,
-          handledSpellCardIDs,
           resolvedSourceCardIDs
         })
       }
@@ -322,7 +307,6 @@ export class RoomMovementKnownPlacement {
         position,
         spellID,
         swappedCardIDs,
-        handledSpellCardIDs,
         resolvedSourceCardIDs,
         targetZoneExists: Boolean(targetZone)
       })

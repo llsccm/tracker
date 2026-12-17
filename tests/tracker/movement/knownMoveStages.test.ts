@@ -1,7 +1,8 @@
 import { POSITION_BOTTOM, POSITION_TOP } from '@/tracker/candidate/cardPositions'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { createTestRoom, getCard } from '../helpers/room'
 import { normalizeMoveEvent } from '@/tracker/protocol/MoveEventNormalizer'
+import { getMoveCallbackSpellID } from '@/tracker/helper/moveEndpoint'
 import { protocolMove } from '../helpers/trackerController'
 import { getPlayerCardsSnapshot } from '@/tracker/projection/playerSnapshot'
 
@@ -54,16 +55,13 @@ describe('已知牌来源与落区阶段顺序', () => {
   it.each([
     { toZone: 5, selected: 3389 },
     { toZone: 3, selected: 414 }
-  ])('标记回调按目标类型 $toZone 选择，普通手牌不保留标记技能', ({ toZone, selected }) => {
+  ])('标记技能按目标类型 $toZone 选择，普通手牌不保留标记技能', ({ toZone, selected }) => {
     const { room } = createTestRoom({ cardIDs: [1], seatIDs: [0] })
     room.moveCards([1], {
       from: { type: 'public', zone: 'pile', position: POSITION_TOP },
       to: { type: 'player', seatID: 0, subZone: 'mark', markSpellID: 414 },
       triggerSpellID: 414
     })
-    const calls: number[] = []
-    room.registerSkillHandler(414, () => calls.push(414))
-    room.registerSkillHandler(3389, () => calls.push(3389))
     const event = normalizeMoveEvent(
       protocolMove({
         FromID: 0,
@@ -76,19 +74,19 @@ describe('已知牌来源与落区阶段顺序', () => {
         CardCount: 1
       })
     )
+    expect(getMoveCallbackSpellID(event, event.protocol.SpellID)).toBe(selected)
     room.moveCards(event.cardIDs, {
       ...event.options,
       from: event.from,
       to: event.to,
       triggerSpellID: event.protocol.SpellID
     })
-    expect(calls).toEqual([selected])
     const card = room.cardIndex.get(1)!
     expect(card.spellID).toBeNull()
   })
 
   it.each(['outside', 'pile', 'player'] as const)(
-    '%s 来源先按协议顺序解析并确认整批身份，再逐牌执行技能与落区',
+    '%s 来源先按协议顺序解析并确认整批身份，再逐牌落区',
     (source) => {
       const { room } = createTestRoom({
         cardIDs: source === 'outside' ? [60] : [50, 51, 60],
@@ -105,11 +103,15 @@ describe('已知牌来源与落区阶段顺序', () => {
 
       const cardIDs = [51, 50]
       const calls: { cardID: number; confirmed: boolean[] }[] = []
-      room.registerSkillHandler(9000, (card) => {
-        calls.push({
-          cardID: card.id,
-          confirmed: cardIDs.map((cardID) => room.cardIndex.get(cardID)?.isKnown === true)
-        })
+      const originalRemove = room.removeCardsFromConstraintGroups.bind(room)
+      vi.spyOn(room, 'removeCardsFromConstraintGroups').mockImplementation((cards) => {
+        if (cards.length === 1 && cardIDs.includes(cards[0].id)) {
+          calls.push({
+            cardID: cards[0].id,
+            confirmed: cardIDs.map((cardID) => room.cardIndex.get(cardID)?.isKnown === true)
+          })
+        }
+        return originalRemove(cards)
       })
 
       room.moveCards(cardIDs, {
@@ -133,7 +135,7 @@ describe('已知牌来源与落区阶段顺序', () => {
     }
   )
 
-  it('玩家目标保持逐牌的来源处理、技能回调与绑定顺序，不整批提前落区', () => {
+  it('玩家目标保持逐牌的来源处理与绑定顺序，不整批提前落区', () => {
     const { room } = createTestRoom({ cardIDs: [1, 2], seatIDs: [1, 2] })
     room.moveCards([1, 2], {
       from: { type: 'public', zone: 'pile', position: POSITION_TOP },
@@ -141,11 +143,15 @@ describe('已知牌来源与落区阶段顺序', () => {
       cardCount: 2
     })
     const calls: { cardID: number; seats: (number | null)[] }[] = []
-    room.registerSkillHandler(9000, (card) => {
-      calls.push({
-        cardID: card.id,
-        seats: [1, 2].map((cardID) => room.cardIndex.get(cardID)!.resolvedSeat)
-      })
+    const originalRemove = room.removeCardsFromConstraintGroups.bind(room)
+    vi.spyOn(room, 'removeCardsFromConstraintGroups').mockImplementation((cards) => {
+      if (cards.length === 1 && (cards[0].id === 1 || cards[0].id === 2)) {
+        calls.push({
+          cardID: cards[0].id,
+          seats: [1, 2].map((cardID) => room.cardIndex.get(cardID)!.resolvedSeat)
+        })
+      }
+      return originalRemove(cards)
     })
 
     room.moveCards([1, 2], {

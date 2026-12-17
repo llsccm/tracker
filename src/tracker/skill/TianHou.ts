@@ -17,10 +17,12 @@ import { createLocationCandidateKey } from '../candidate/locationCandidate'
 import { createPublicCandidate } from '../candidate/publicCandidate'
 import { isPileSingleCardShow, MOVE_TYPE } from '../protocol/MoveEventNormalizer'
 import type { SkillRoomContext } from '../room/contracts'
+import type { RoomSkillPlugin } from '../room/moveEvents'
 import { recordTraversal } from '../traversalStats'
 import type { PlayerLocationCandidate } from '../types/endpoints'
 import type { SeatID } from '../types/primitives'
 import { getCount, hasPositiveID, type MoveEventDraft, patchEvent } from './moveEventUtils'
+import { PILE_TOP_REVEAL_TARGET } from './protocolReveals'
 import { defineSkillState } from './skillState'
 import { clearExchangeBatches, splitExchangeCards } from './exchangeCards'
 
@@ -395,4 +397,35 @@ export default function decorateTianHou(
   }
 
   return event
+}
+
+export const tianHouPlugin: RoomSkillPlugin = {
+  id: 'tianHou',
+  spellIDs: [TIAN_HOU_SPELL_ID],
+  excludesGenericHandExchange: true,
+  sameZoneShowMode: (event) => (isPileSingleCardShow(event) ? 'plugin' : undefined),
+  decorateMove: decorateTianHou,
+  onProtocolEvent(event) {
+    if (event.type !== 'targetNotice' || event.message.SpellID !== TIAN_HOU_SPELL_ID) return
+    const { Param, Params, targetSeatID, Type } = event.message
+    // Type 28/29 的有效牌面只下发给发动者；其他角色只会收到 Params 为空数组的消息。
+    if (targetSeatID !== 255 || Param !== 0 || !Params) return
+
+    // Params: [牌堆观看数, 手牌数, ...牌堆顶, ...主视角手牌]
+    if (Type === 28 && Params.length > 2) {
+      const pileCount = Number(Params[0]) || 0
+      const pileCardIDs = Params.slice(2, 2 + pileCount)
+      if (pileCount > 0 && pileCardIDs.length === pileCount) {
+        return { type: 'reveal', target: PILE_TOP_REVEAL_TARGET, cardIDs: pileCardIDs }
+      }
+      return
+    }
+
+    // 发动者私有消息，Params: [展示者座位号, ...牌堆顶三牌]
+    if (Type === 29 && Params.length === 4) {
+      return { type: 'reveal', target: PILE_TOP_REVEAL_TARGET, cardIDs: Params.slice(1) }
+    }
+
+    // OPT_SKILL_FLAG3 (Type === 30) 可能用于选择角色获得技能，此处占位。
+  }
 }

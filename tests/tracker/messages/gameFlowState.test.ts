@@ -29,6 +29,8 @@ vi.mock('@/config', () => ({
 }))
 
 import { handleGameFlowState } from '@/handler/gameFlowState'
+import { POSITION_RANDOM, POSITION_TOP } from '@/tracker/candidate/cardPositions'
+import { applyOpeningMoveFlow } from '@/tracker/protocol/openingFlowRules'
 
 function createRecordGame() {
   const room = {
@@ -113,5 +115,40 @@ describe('handleGameFlowState 录像主视角', () => {
       expect(setTrackerMySeatID).toHaveBeenCalledWith(expectedSeat)
     }
     expect(ctx.room.mySeatID).toBe(expectedRoomSeat)
+  })
+
+  it('协议开局流归一化下沉到 TS：开局明摸修正随机位置并识别录像主视角', () => {
+    const game = {
+      isRecord: true,
+      isGameStart: false as boolean | null,
+      isPassed: false as boolean | null,
+      myID: undefined as number | undefined
+    }
+    const initialAdd = moveContext({
+      FromZone: 0,
+      ToZone: 1,
+      ToPosition: POSITION_TOP,
+      MoveType: 19,
+      CardIDs: [1, 2],
+      CardCount: 2
+    }).patched
+    expect(applyOpeningMoveFlow(initialAdd, game)).toEqual({ isSpecialZone: true })
+    expect(game.isGameStart).toBeNull()
+
+    const openingDraw = moveContext({
+      FromZone: 1,
+      FromPosition: POSITION_TOP,
+      ToZone: 5,
+      ToID: 3,
+      MoveType: 1,
+      CardIDs: [101, 102],
+      CardCount: 2
+    }).patched
+    expect(applyOpeningMoveFlow(openingDraw, game)).toEqual({
+      isSpecialZone: false,
+      inferredRecordSeatID: 3
+    })
+    expect(game.isGameStart).toBe(false)
+    expect(openingDraw.FromPosition).toBe(POSITION_RANDOM)
   })
 })

@@ -1,9 +1,8 @@
-import type { Card } from '../model/Card'
 import type { CardID, SeatID, SpellID } from '../types/primitives'
-import type { MoveRoute, PileSelection } from '../types/endpoints'
-import type { MoveSourceEvent, PatchedMoveCardFields, RawMoveCardEvent } from '../types/protocol'
+import type { PileSelection } from '../types/endpoints'
+import type { PatchedMoveCardFields, RawMoveCardEvent } from '../types/protocol'
 import type { NormalizedMoveEvent } from '../types/contracts'
-import type { PendingSkillMove, SkillProtocolEvent } from './protocolEvents'
+import type { SkillIntentResult, SkillProtocolEvent } from './protocolEvents'
 import type { SkillMoveRules } from './skillRules'
 
 export type SkillMoveEventHandler<TRoom> = (
@@ -11,14 +10,11 @@ export type SkillMoveEventHandler<TRoom> = (
   room: TRoom
 ) => NormalizedMoveEvent | null | undefined | void
 
-export type SkillHandler = (
-  card: Card,
-  context: MoveRoute & { sourceEvent?: MoveSourceEvent }
-) => unknown
-
 export interface SkillPluginDefinition<TRoom> extends SkillMoveRules {
   readonly id: string
   readonly spellIDs?: readonly (SpellID | '*')[]
+  /** 显式执行优先级，数值越小越先执行；默认 0，同优先级保持通配优先与注册顺序。 */
+  readonly priority?: number
   readonly excludesGenericHandExchange?: boolean
   readonly pileSelectionRule?: (
     room: TRoom,
@@ -31,8 +27,8 @@ export interface SkillPluginDefinition<TRoom> extends SkillMoveRules {
     room: TRoom
   ) => 'defer' | void
   decorateMove?: SkillMoveEventHandler<TRoom>
-  afterMoveCommitted?: (event: NormalizedMoveEvent, room: TRoom) => void
+  afterMoveCommitted?: (event: NormalizedMoveEvent, room: TRoom) => SkillIntentResult
   onCardsRevealed?: (cardIDs: readonly CardID[], room: TRoom) => void
-  onProtocolEvent?: (event: SkillProtocolEvent, room: TRoom) => PendingSkillMove | void
+  onProtocolEvent?: (event: SkillProtocolEvent, room: TRoom) => SkillIntentResult
   onDeckInitialized?: (room: TRoom) => void
 }

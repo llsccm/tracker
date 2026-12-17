@@ -2,7 +2,11 @@ import type { SkillRoomContext } from '../room/contracts'
 import type { RoomSkillPlugin } from '../room/moveEvents'
 import type { CardID, SeatID } from '../types/primitives'
 import type { NormalizedMoveEvent } from '../types/contracts'
-import type { SkillChoiceMessage, SkillTargetNotice } from '../protocol/protocolEvents'
+import type {
+  SkillChoiceMessage,
+  SkillIntentResult,
+  SkillTargetNotice
+} from '../protocol/protocolEvents'
 
 interface XiaShuState {
   shownCardIDs: CardID[]
@@ -31,7 +35,10 @@ export function handleXiaShuChoice(room: SkillRoomContext, msg: SkillChoiceMessa
   return true
 }
 
-export function settleXiaShuAfterMove(event: NormalizedMoveEvent, room: SkillRoomContext): void {
+export function settleXiaShuAfterMove(
+  event: NormalizedMoveEvent,
+  room: SkillRoomContext
+): SkillIntentResult {
   const state = room.readSkillState<XiaShuState>(XIA_SHU_SPELL_ID)
   if (!state || (state.choice !== 1 && state.choice !== 2)) return
   const { from, to } = event
@@ -49,23 +56,27 @@ export function settleXiaShuAfterMove(event: NormalizedMoveEvent, room: SkillRoo
   )
     return
 
-  if (state.choice === 2) {
-    // 通用转移已建立 N 选 K 约束；零增量确认展示牌留在目标手中，再让约束收敛。
-    const completed = room.moveCards(state.shownCardIDs, {
-      from: { type: 'player', seatID: state.targetSeatID, subZone: 'hand' },
-      to: { type: 'player', seatID: state.targetSeatID, subZone: 'hand' },
-      cardCount: state.shownCardIDs.length,
-      handMoveCount: 0,
-      sourceEvent: {
-        type: 'xiaShu:hidden-choice',
-        label: '下书选择暗牌，展示牌留在原目标手牌'
-      }
-    })
-    if (!completed) return
-    room.applyPileIdentityReveal(state.shownCardIDs)
-    room.notifyCardsRevealed(state.shownCardIDs)
-  }
   room.deleteSkillState(XIA_SHU_SPELL_ID)
+  if (state.choice === 2) {
+    // 通用转移已建立 N 选 K 约束；由 Controller 沿标准揭示管线零增量确认展示牌留在原目标手中。
+    return {
+      type: 'reveal',
+      target: {
+        type: 'player',
+        seatID: state.targetSeatID,
+        fromSeatID: state.targetSeatID,
+        fromZone: null,
+        fromSubZone: 'hand',
+        subZone: 'hand',
+        handMoveCount: 0,
+        sourceEvent: {
+          type: 'xiaShu:hidden-choice',
+          label: '下书选择暗牌，展示牌留在原目标手牌'
+        }
+      },
+      cardIDs: state.shownCardIDs
+    }
+  }
 }
 
 export const xiaShuPlugin: RoomSkillPlugin = {

@@ -47,9 +47,8 @@ import type {
   PileIdentityLedgerReveal,
   PileIdentityRevealLocation
 } from '../identity/types'
-import type { SkillHandler } from '../protocol/skillPlugin'
 import type { SkillMoveRules } from '../protocol/skillRules'
-import type { SkillProtocolEvent, PendingSkillMove } from '../protocol/protocolEvents'
+import type { SkillProtocolEvent, SkillProtocolIntent } from '../protocol/protocolEvents'
 import type {
   RoomMoveContext,
   TakeSourceCardsOptions,
@@ -311,7 +310,6 @@ export interface RoomContext extends GameRoomContext {
     observePile(ids: readonly CardID[]): boolean
     observeRange(ids: readonly CardID[], start: number, end: number): void
   }
-  readonly skillHandlers: ReadonlyMap<number, SkillHandler>
   readonly moveEventHandlers: ReadonlyMap<number | '*', readonly MoveEventHandler[]>
   degradeTracking(snapshot?: ReconnectGameSnapshot): void
   restoreReconnectHand(snapshot: ReconnectGameHandSnapshot): void
@@ -323,7 +321,6 @@ export interface RoomContext extends GameRoomContext {
   applyPileIdentityReveal(cardIDs: readonly CardID[], location?: PileIdentityRevealLocation): void
   registerPlayers(infos: SeatInfo[], currentUserID?: number): void
   setPlayerShowStatuses(statuses: readonly (readonly [SeatID, number])[]): boolean
-  registerSkillHandler(spellID: SpellID, handler: SkillHandler): void
   registerMoveEventHandler(spellID: SpellID | '*', handler: MoveEventHandler): void
   registerSkillPlugin(plugin: RoomSkillPlugin): void
   getSkillMoveRules(spellID: SpellID): SkillMoveRules
@@ -332,9 +329,9 @@ export interface RoomContext extends GameRoomContext {
     patched: PatchedMoveCardFields,
     raw: Readonly<RawMoveCardEvent>
   ): 'defer' | void
-  afterMoveCommitted(event: NormalizedMoveEvent): void
+  afterMoveCommitted(event: NormalizedMoveEvent): SkillProtocolIntent[]
   notifyCardsRevealed(cardIDs: readonly CardID[]): void
-  dispatchSkillProtocolEvent(event: SkillProtocolEvent): PendingSkillMove[]
+  dispatchSkillProtocolEvent(event: SkillProtocolEvent): SkillProtocolIntent[]
   decorateMoveEvent(event: NormalizedMoveEvent): NormalizedMoveEvent
   mergeCandidateSeats(
     currentSeats: Set<SeatID> | null | undefined,

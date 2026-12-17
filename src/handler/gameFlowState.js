@@ -1,7 +1,6 @@
 import { drawCounter } from '@/runtime/gameStateEffects'
 import { CardConfig } from '../config'
 import { tracker } from '../tracker/runtime/browser'
-import { POSITION_RANDOM } from '../tracker/candidate/cardPositions'
 import { laya } from '@/runtime/gameAdapter'
 
 const excludeNames = new Set(['乐', '兵', '闪电'])
@@ -52,45 +51,22 @@ function updateQuanDaoDisplay(context) {
   if (quanDao) quanDao.textContent = `【权道】杀：${countSha} 普通锦囊：${countType2}`
 }
 
+/**
+ * 牌局移动的外围局流副作用（战法摸牌计数、权道手牌统计及录像主视角即时同步）。
+ * 纯协议开局位置修正已下沉至 tracker/protocol/openingFlowRules.ts，由 Controller 统一执行。
+ */
 export function handleGameFlowState(context) {
   const { game, patched } = context
 
-  // 初始发牌阶段：明牌发牌不应按牌堆固定位置处理。
-  if (
-    patched.FromZone == 1 &&
-    patched.MoveType == 19 &&
-    patched.SpellID == 0 &&
-    !game.isGameStart &&
-    !game.isPassed
-  ) {
-    if (game.isPassed === false) {
-      game.isPassed = null
-    }
-
-    if (game.isGameStart !== null && patched.FromZone == 1) {
-      patched.FromPosition = POSITION_RANDOM
-    }
-  }
-
-  // 牌堆摸牌阶段：处理录像主视角识别、开局状态兼容和正常对局战法计数。
   if (patched.FromZone == 1 && patched.ToZone == 5 && patched.MoveType == 1) {
-    const isFaceUpDraw = patched.CardIDs.filter((id) => id > 0).length == patched.CardCount
+    const isFaceUpDraw =
+      patched.CardCount > 0 && patched.CardIDs.filter((id) => id > 0).length == patched.CardCount
 
     // 录像无法依赖用户 UUID 确定主视角；首次摸到明牌的座位即为录像主视角。
     // 22 使用其他方式确认主视角
+    // 在 UI 副作用与同步前即时确认录像主视角，保证后续计数与权道展示读取一致的 myID。
     if (game.isRecord && game.myID === undefined && isFaceUpDraw) {
       tracker.setTrackerMySeatID(patched.ToID)
-    }
-
-    // 兼容开局状态尚未稳定时收到的摸牌协议。
-    if (!game.isGameStart && !game.isPassed) {
-      if (game.isGameStart === null) {
-        game.isGameStart = false
-      }
-
-      if (isFaceUpDraw) {
-        patched.FromPosition = POSITION_RANDOM
-      }
     }
 
     // 正常摸牌时，仅累计主视角的战法摸牌计数。
@@ -117,8 +93,8 @@ export function handleGameFlowState(context) {
   //       ? patched.FromID
   //       : null
   //   const fromSeatName = fromSeatID !== null ? game.name(fromSeatID, false) : ''
-  //   laya.mark(patched.CardIDs, `\u200B${name}${fromSeatName || ''}`, (t) =>
-  //     t.startsWith('\u200B')
+  //   laya.mark(patched.CardIDs, `\\u200B${name}${fromSeatName || ''}`, (t) =>
+  //     t.startsWith('\\u200B')
   //   )
   // }
 

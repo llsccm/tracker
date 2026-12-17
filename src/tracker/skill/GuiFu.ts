@@ -121,7 +121,8 @@ export const guiFuPlugin: RoomSkillPlugin = {
     const { SeatID, Datas } = event.message
     if (SeatID == null || SeatID === 255 || room.mySeatID == null || SeatID === room.mySeatID)
       return
-    return completeGuiFuMove(room, SeatID, parseGuiFuCardIDs(Datas)) ?? undefined
+    const move = completeGuiFuMove(room, SeatID, parseGuiFuCardIDs(Datas))
+    if (move) return { type: 'move', move }
   },
   onDeckInitialized: (room) => room.deleteSkillState(GUI_FU_ROLE_DATA_ID)
 }
