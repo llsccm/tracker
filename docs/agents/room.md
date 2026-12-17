@@ -307,10 +307,10 @@ Room 继续负责相应的 `PileIdentityLedger` 事务和阶段顺序。
 新增内部辅助方法时，先判断它是在维护 Room 的权威状态，还是某个行为阶段的实现细节。后者优先放入
 对应行为模块，再由 Room 暴露必要的薄入口。
 
-新实体统一通过 `Room.registerCardEntity()` 追加到 `cards`，由 RoomIdentity 单独登记创建顺序，
+新实体统一通过 `RoomIdentity.registerCardEntity()` 追加到 `cards` 并登记创建顺序，
 `PlayerSnapshot` 与 `CardLocationIndex` 通过 `getCardOrder()` 共享只读顺序；该原语不移动牌、不发脏事件，也不写身份分区。
 初始化牌堆、外部实体创建及历史 detached suspended 实体均使用此入口，避免首次入手时扫描全牌池找顺序。
-公共范围揭示使用 `revealPublicCandidates()` / `ensureDetachedKnownIdentity()`，通过
+公共范围揭示使用 `revealPublicCandidates()` / `RoomIdentity.ensureDetachedKnownIdentity()`，通过
 `registerDetachedKnownCard()` 登记于独立集合及同一顺序表，不追加物理实体。
 `trackedCards` 无范围载体时直接返回 `cards`，有载体时复用缓存数组；注册、回收与重建时失效。后续有精确匿名来源时，
 `materialize()` 在原匿名槽上物化并回收载体、迁移约束引用；匿名手牌对账会保留范围身份需要的物理槽，
@@ -368,7 +368,7 @@ Room 继续负责相应的 `PileIdentityLedger` 事务和阶段顺序。
 - `src/tracker/room/identity.ts`：物化、匿名化、已有身份接管及外部实体创建。
 - `src/tracker/runtime/trackerController.ts`：Room 创建、协议同步、揭示、渲染调度与销毁。
 - `src/tracker/model/Card.ts`、`model/Player.ts`、`model/Zone.ts`：Room 持有的核心领域模型。
-- `src/tracker/PileIdentityLedger.ts`：匿名牌堆身份事务权威，状态由内部快照对象控制；快照与诊断分别位于 `identity/pileIdentitySnapshot.ts`、`identity/pileIdentityDiagnostics.ts`。
+- `src/tracker/PileIdentityLedger.ts`：匿名牌堆身份事务权威，对外通过 `PileIdentityLedgerView` 暴露只读视图；快照与诊断分别位于 `identity/pileIdentitySnapshot.ts`、`identity/pileIdentityDiagnostics.ts`。
 
 修改 Room 或其行为模块后，按 [`testing.md`](testing.md) 运行 tracker 回归、类型检查、lint 与 build；
 仅修改本文档及阅读路由无需构建。

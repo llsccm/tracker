@@ -1,25 +1,21 @@
 import { getMoveTargetSeats, getMoveMarkSpellID } from '@/tracker/helper/moveEndpoint'
 import { trackerLogger } from '@/utils/logger'
-import type { Card } from '../../model/Card'
+import type { Card } from '@/tracker/model/Card'
 import type { RoomContext } from '../contracts'
 import type { SeatID } from '@/tracker/types/primitives'
 import { isHiddenMarkMove } from './hiddenMarkMove'
-import {
-  EquipmentMarks,
-  getEquipmentMarkRecordKey,
-  type ObservedEquipmentMarkSnapshot
-} from './equipmentMarks'
+import { EquipmentMarks, getEquipmentMarkRecordKey } from './equipmentMarks'
 import { HiddenMarkStore } from './hiddenMarkStore'
 import { HiddenMarkPlaceholders } from './hiddenMarkPlaceholders'
 import { HiddenMarkResolver } from './hiddenMarkResolver'
-import type { HiddenMarkRecord, RoomMoveContext } from './types'
+import type { RoomMoveContext } from './types'
 
 /** 保留移动阶段的稳定入口，账本、占位、揭示与装备迁座各有单一实现。 */
 export class RoomMovementHiddenMarks {
   private readonly store: HiddenMarkStore
   readonly placeholders: HiddenMarkPlaceholders
   readonly equipment: EquipmentMarks
-  private readonly resolver: HiddenMarkResolver
+  readonly resolver: HiddenMarkResolver
 
   constructor(private readonly room: RoomContext) {
     this.store = new HiddenMarkStore(room)
@@ -108,7 +104,7 @@ export class RoomMovementHiddenMarks {
     this.resolver.applyHiddenMarkProjection(record)
     this.placeholders.moveHiddenMarkPlaceholders(context, record)
 
-    if (trackerLogger.enabled !== false) {
+    if (import.meta.env.DEV && trackerLogger.enabled !== false) {
       trackerLogger.info('手牌暗置标记区候选记录', {
         sourceSeat,
         targetSeat,
@@ -122,35 +118,5 @@ export class RoomMovementHiddenMarks {
     }
 
     return true
-  }
-  handleMuniuMarkMove(context: RoomMoveContext): boolean {
-    return this.equipment.handleMuniuMarkMove(context)
-  }
-  findHiddenMarkSourcePlaceholder(card: Card, sourceCards: Card[]): Card | null {
-    return this.placeholders.findHiddenMarkSourcePlaceholder(card, sourceCards)
-  }
-  removeHiddenMarkPlaceholder(card: Card): void {
-    return this.placeholders.removeHiddenMarkPlaceholder(card)
-  }
-  replaceHiddenMarkPlaceholder(previousCard: Card, nextCard: Card): void {
-    return this.placeholders.replaceHiddenMarkPlaceholder(previousCard, nextCard)
-  }
-  reconcileMarkSpace(record: HiddenMarkRecord, reason: string): boolean {
-    return this.placeholders.reconcileMarkSpace(record, reason)
-  }
-  bindConfirmedMarkCardToMarkSpace(record: HiddenMarkRecord, card: Card, reason: string): boolean {
-    return this.resolver.bindConfirmedMarkCardToMarkSpace(record, card, reason)
-  }
-  resolveHiddenMarkCandidatesFromFullHandReveal(context: RoomMoveContext): boolean {
-    return this.resolver.resolveHiddenMarkCandidatesFromFullHandReveal(context)
-  }
-  resolveHiddenMarkCandidateFromMove(card: Card, context: RoomMoveContext): boolean {
-    return this.resolver.resolveHiddenMarkCandidateFromMove(card, context)
-  }
-  getObservedEquipmentMarkSnapshot(context: RoomMoveContext): ObservedEquipmentMarkSnapshot | null {
-    return this.resolver.getObservedEquipmentMarkSnapshot(context)
-  }
-  resolveHiddenMarkCandidatesFromObservedMarkSnapshot(context: RoomMoveContext): boolean {
-    return this.resolver.resolveHiddenMarkCandidatesFromObservedMarkSnapshot(context)
   }
 }

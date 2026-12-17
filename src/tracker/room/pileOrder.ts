@@ -59,7 +59,7 @@ export class RoomPileOrder {
 
   private clearSlots(): void {
     if (!this.slots) return
-    this.room.deleteConstraintGroup(this.slots.id!)
+    this.room.constraintGroups.delete(this.slots.id!)
     this.room.markConstraintGroupsDirty('pileSelection')
     this.slots = undefined
   }
@@ -78,7 +78,7 @@ export class RoomPileOrder {
       if (observed.includes(id)) continue
       const card = this.room.cardIndex.get(id)
       if (card && this.room.detachedKnownCards.has(card)) {
-        this.room.releaseDetachedKnownCard(card)
+        this.room.identity.releaseDetachedKnownCard(card)
         released.push(id)
       }
     }
@@ -303,7 +303,7 @@ export class RoomPileOrder {
     for (const group of sources) {
       group.ids.forEach((id, column) => {
         if (move.knownIDs.includes(id)) return
-        const card = this.room.ensureDetachedKnownIdentity(id)
+        const card = this.room.identity.ensureDetachedKnownIdentity(id)
         if (!card || !this.room.detachedKnownCards.has(card)) return
         const positions = new Set<number>()
         for (const row of group.rows) {
@@ -383,7 +383,7 @@ export class RoomPileOrder {
         if (inPile) retained.push(index)
         continue
       }
-      const card = this.room.ensureDetachedKnownIdentity(id)
+      const card = this.room.identity.ensureDetachedKnownIdentity(id)
       if (!card || !this.room.detachedKnownCards.has(card)) continue
       card.setLocationCandidates(getLocationCandidates(positions, pile.length), 'pileSelection')
       if ([...positions].every((p) => p >= 0) && !ledger.knownPileIdentityIDs.has(id))

@@ -7,7 +7,7 @@ import {
   getMoveTargetSeats
 } from '@/tracker/helper/moveEndpoint'
 import { trackerLogger } from '@/utils/logger'
-import type { Card } from '../../model/Card'
+import type { Card } from '@/tracker/model/Card'
 import { normalizePublicPosition } from '@/tracker/candidate/publicCandidate'
 import type { RoomContext } from '../contracts'
 import type { CardID, PublicPosition, PublicZoneName, SeatID } from '@/tracker/types/primitives'
@@ -66,13 +66,13 @@ export class RoomMovementKnownSources {
     context.knownCards.forEach((card) => {
       // 来源没有合法匿名槽时沿用 known 缺口补建语义；范围载体只在此刻成为物理实体。
       if (this.room.detachedKnownCards.has(card)) {
-        this.room.registerCardEntity(card)
+        this.room.identity.registerCardEntity(card)
         if (trackerLogger.enabled !== false) {
           trackerLogger.warn('已知移动缺少匿名来源槽，范围身份转为物理实体', { cardID: card.id })
         }
       }
       const wasSuspended = card.suspended === true || this.room.suspendedKnownCards.has(card)
-      this.room.resumeSuspendedKnownCard(card)
+      this.room.identity.resumeSuspendedKnownCard(card)
       if (wasSuspended) resumedCardIDs.push(card.id)
 
       // knownIDs 路径的语义是“协议声明这些正 ID 已公开”。
@@ -87,7 +87,7 @@ export class RoomMovementKnownSources {
     })
 
     if (confirmedFromUnknownIDs.length > 0) {
-      if (trackerLogger.enabled !== false) {
+      if (import.meta.env.DEV && trackerLogger.enabled !== false) {
         trackerLogger.info('已知牌解析后补确认明牌', {
           knownIDs,
           confirmedFromUnknownIDs,
@@ -102,7 +102,7 @@ export class RoomMovementKnownSources {
       }
     }
 
-    if (trackerLogger.enabled !== false) {
+    if (import.meta.env.DEV && trackerLogger.enabled !== false) {
       trackerLogger.debug('已知牌解析完成', {
         knownIDs,
         resolvedCardIDs: context.knownCards.map((card) => card.id),
@@ -161,7 +161,7 @@ export class RoomMovementKnownSources {
     let endpointCards: Card[] = []
     let availableTargets: Card[] | undefined
     let anonymousTargetCountBefore = 0
-    const collectDetails = trackerLogger.enabled !== false
+    const collectDetails = import.meta.env.DEV && trackerLogger.enabled !== false
     const resolveAttempts: Record<string, unknown>[] | undefined = collectDetails ? [] : undefined
 
     return this.resolveKnownCardsFromCandidates(
@@ -215,7 +215,7 @@ export class RoomMovementKnownSources {
         return resolved
       },
       (missingIDs) => {
-        if (trackerLogger.enabled !== false) {
+        if (import.meta.env.DEV && trackerLogger.enabled !== false) {
           trackerLogger.info('known 路径实体缺口，将 createExternal', {
             knownIDs,
             missingIDs,

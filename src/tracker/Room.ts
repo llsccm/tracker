@@ -18,7 +18,7 @@ import { ExchangeZone } from './model/ExchangeZone'
 import { Card } from './model/Card'
 import { Player } from './model/Player'
 import { Zone } from './model/Zone'
-import type { PileIdentityLedgerMove, PileIdentityRevealLocation } from './identity/types'
+import type { PileIdentityRevealLocation } from './identity/types'
 import { AmbiguousKnownIndex } from './projection/AmbiguousKnownIndex'
 import { CardCounter } from './projection/CardCounter'
 import { CardLocationIndex } from './projection/CardLocationIndex'
@@ -43,7 +43,6 @@ import type {
   AnonymizeLocatedIdentityOptions,
   MoveEventHandler,
   PlayerHandCardIDOptions,
-  PublicRevealPlacementOptions,
   RoomSkillPlugin
 } from './room/index'
 import type {
@@ -55,7 +54,7 @@ import type {
   SpellID,
   TrackingMode
 } from './types/primitives'
-import type { RoomMoveRequest, NormalizedMoveEvent, TrackerLogger } from './types/contracts'
+import type { RoomMoveRequest, NormalizedMoveEvent } from './types/contracts'
 import type {
   PatchedMoveCardFields,
   RawMoveCardEvent,
@@ -247,7 +246,7 @@ export class Room extends RoomBase {
     const deckCards: Card[] = []
     for (let i = 0; i < cardIDs.length; i += 1) {
       const card = new Card(0, this)
-      this.registerCardEntity(card)
+      this.identity.registerCardEntity(card)
       deckCards.push(card)
     }
 
@@ -275,12 +274,6 @@ export class Room extends RoomBase {
     }
     this.moveEvents.onDeckInitialized()
     this.reconnection.onDeckInitialized()
-  }
-
-  applyPileIdentityMove(
-    move: Omit<PileIdentityLedgerMove, 'pileCountAfter' | 'discardCountAfter'>
-  ): void {
-    return this.identity.applyPileIdentityMove(move)
   }
 
   /**
@@ -477,18 +470,6 @@ export class Room extends RoomBase {
   }
 
   /**
-   * 移除不再承担位置数量的暗占位，同时保住它携带的真实身份。
-   *
-   * 玩家手牌或 mark 中的正 ID 暗实体只表示本机掌握身份，并不表示其具体位置已经公开。
-   * 若直接把它移到 outside，cardIndex 仍会认为该身份已定位，但 CardCounter 会把它归为
-   * REMOVED，下一次洗牌便无法从“未定位身份”或“暗位置身份”中重新找到它。
-   * 因此先把身份退回 unlocatedIdentities，再移出已经多余的匿名物理槽。
-   */
-  releaseUnknownPlaceholderToOutside(card: Card, reason: string): CardID | null {
-    return this.identity.releaseUnknownPlaceholderToOutside(card, reason)
-  }
-
-  /**
    * 只读预测 materialize() 会返回的实体，不确认牌面，也不修改身份账本或物理位置。
    *
    * 返回已有实体表示本次调用会命中已定位身份；返回 target 表示新身份可占用该匿名槽。
@@ -518,39 +499,6 @@ export class Room extends RoomBase {
     position: PublicPosition
   ): Card[] {
     return this.identity.materializeAtPublicEndpoint(cardIDs, zoneID, position)
-  }
-
-  /**
-   * 按物理 ID 取得公共区展示所需的 Card 实体，优先在指定端点匿名槽物化。
-   */
-  resolvePublicKnownCards(
-    ids: CardID[],
-    target: { zoneName: PublicZoneName; position: PublicPosition } | null = null,
-    logger?: Pick<TrackerLogger, 'warn' | 'enabled'>
-  ): Card[] {
-    return this.identity.resolvePublicKnownCards(ids, target, logger)
-  }
-
-  /**
-   * 公共区明牌落点与按需端点重排。
-   */
-  placePublicRevealCards(
-    knownCards: Card[],
-    zoneName: PublicZoneName,
-    options: PublicRevealPlacementOptions = {},
-    logger?: Pick<TrackerLogger, 'info' | 'enabled'>
-  ): void {
-    this.publicZones.placePublicRevealCards(knownCards, zoneName, options, logger)
-  }
-
-  /** 所有新实体统一追加并登记顺序；不触发脏事件或改变牌的位置。 */
-  registerCardEntity(card: Card): void {
-    return this.identity.registerCardEntity(card)
-  }
-
-  /** 范围身份失去位置依据或被物理槽接管时，归还同一个 CardID。 */
-  releaseDetachedKnownCard(card: Card): void {
-    return this.identity.releaseDetachedKnownCard(card)
   }
 
   getCardOrder(card: Card): number {
@@ -647,10 +595,6 @@ export class Room extends RoomBase {
     this.dirtyCardLog.append(card, { type: 'card-status-changed' }, true)
   }
 
-  ensureDetachedKnownIdentity(cardID: CardID): Card | null {
-    return this.identity.ensureDetachedKnownIdentity(cardID)
-  }
-
   revealPublicCandidates(cardIDs: readonly CardID[], candidate: PublicLocationCandidate): Card[] {
     return this.identity.revealPublicCandidates(cardIDs, candidate)
   }
@@ -679,10 +623,6 @@ export class Room extends RoomBase {
 
   markConstraintGroupsDirty(_reason = 'constraint-groups-dirty'): void {
     this.constraintGroupsDirty = true
-  }
-
-  deleteConstraintGroup(groupID: string | number): boolean {
-    return this.constraintGroups.delete(groupID)
   }
 
   /**
@@ -722,10 +662,6 @@ export class Room extends RoomBase {
    */
   refreshPlayerSnapshot(): Card[] {
     return this.playerSnapshot.refresh()
-  }
-
-  resumeSuspendedKnownCard(card: Card) {
-    return this.identity.resumeSuspendedKnownCard(card)
   }
 
   /**
@@ -776,7 +712,7 @@ export class Room extends RoomBase {
     )
     // 整手完整揭示时先把木马/标记弱候选反向收敛（并挤回被占用的手牌占位），
     // 必须早于 resolveKnownMoveCards，否则匿名槽数量已错、明牌会被 createExternal。
-    this.movement.hiddenMarks.resolveHiddenMarkCandidatesFromFullHandReveal(context)
+    this.movement.hiddenMarks.resolver.resolveHiddenMarkCandidatesFromFullHandReveal(context)
     this.movement.resolveKnownMoveCards(context)
     this.movement.applyMoveCandidatePropagation(context)
     this.movement.moveUnknownCardsForContext(context)

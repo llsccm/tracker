@@ -1,4 +1,4 @@
-import { restorePublicSourceSlot, insertUnknownPlaceholderIntoPile } from './publicSourceSlots'
+import { restorePublicSourceSlot } from './publicSourceSlots'
 import {
   getMoveMarkSpellID,
   getMoveSeat,
@@ -8,8 +8,7 @@ import {
   getMovePosition
 } from '@/tracker/helper/moveEndpoint'
 import { POSITION_BOTTOM, POSITION_TOP } from '@/tracker/candidate/cardPositions'
-import type { Card } from '../../model/Card'
-import type { Zone } from '../../model/Zone'
+import type { Card } from '@/tracker/model/Card'
 import { MOVE_TYPE } from '@/tracker/protocol/MoveEventNormalizer'
 import type { RoomContext } from '../contracts'
 import type { PlayerLocationCandidate } from '@/tracker/types/endpoints'
@@ -20,8 +19,8 @@ import type {
   SpellID,
   SubZone
 } from '@/tracker/types/primitives'
-import { isPublicZoneName } from '../../types/primitives'
-import type { CardLocation } from '../../types/primitives'
+import { isPublicZoneName } from '@/tracker/types/primitives'
+import type { CardLocation } from '@/tracker/types/primitives'
 import { trackerLogger } from '@/utils/logger'
 import type { HiddenMarkPlaceholders } from './hiddenMarkPlaceholders'
 import {
@@ -310,7 +309,7 @@ export class RoomMovementSources {
     if (!placeholder) return null
 
     placeholder.bindCandidates([fromSeat], 'hand', null, { known: false })
-    if (trackerLogger.enabled !== false) {
+    if (import.meta.env.DEV && trackerLogger.enabled !== false) {
       trackerLogger.info('玩家来源明牌缺少可置换实体，已创建瞬时匿名占位', {
         reason: 'moveKnownCardsForContext:knownSourcePlaceholderFallback',
         knownCardID: card.id,
@@ -363,7 +362,7 @@ export class RoomMovementSources {
       subZone: fromSubZone,
       spellID: card.spellID
     })
-    if (trackerLogger.enabled !== false) {
+    if (import.meta.env.DEV && trackerLogger.enabled !== false) {
       trackerLogger.info('可见子区明牌已就地对齐到协议来源', {
         reason: 'alignVisibleSubZoneTransfer',
         cardID: card.id,
@@ -486,14 +485,6 @@ export class RoomMovementSources {
   }
 
   /**
-   * 把无公共候选的暗占位放回牌堆时，避免盖住已确认的牌堆顶明牌段。
-   * 全是明牌时保持旧语义：占位落到牌顶。
-   */
-  insertUnknownPlaceholderIntoPile(zone: Zone, placeholder: Card): void {
-    insertUnknownPlaceholderIntoPile(zone, placeholder)
-  }
-
-  /**
    * 从牌堆摸到明牌时，CardID 可能正被其他座位的暗手牌占位实体占用。
    * 此时不能直接把该实体搬到当前玩家手里，而要先从牌堆取一张未知实体替回原暗位。
    */
@@ -529,7 +520,7 @@ export class RoomMovementSources {
       replacement.moveToPublicZone(previousZoneID)
       previousZone.replaceCard(card, replacement)
 
-      if (trackerLogger.enabled !== false) {
+      if (import.meta.env.DEV && trackerLogger.enabled !== false) {
         trackerLogger.debug('公共区已知牌命中其它公共区实体，使用来源占位回填旧槽位', {
           cardID: card.id,
           replacementCardID: replacement.id,
@@ -556,7 +547,7 @@ export class RoomMovementSources {
 
     this.hiddenMarks.replaceHiddenMarkPlaceholder(card, replacement)
 
-    if (trackerLogger.enabled !== false) {
+    if (import.meta.env.DEV && trackerLogger.enabled !== false) {
       trackerLogger.debug('公共区已知牌命中本地玩家实体，使用公共来源实体替回', {
         cardID: card.id,
         replacementCardID: replacement.id,

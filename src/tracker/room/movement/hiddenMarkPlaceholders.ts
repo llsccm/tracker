@@ -1,4 +1,4 @@
-import type { Card } from '../../model/Card'
+import type { Card } from '@/tracker/model/Card'
 import type { RoomContext } from '../contracts'
 import type { CardID } from '@/tracker/types/primitives'
 
@@ -43,7 +43,7 @@ export class HiddenMarkPlaceholders {
     })
     context.movedUnknownCards.push(...placeholderCards)
 
-    if (trackerLogger.enabled !== false) {
+    if (import.meta.env.DEV && trackerLogger.enabled !== false) {
       trackerLogger.debug('手牌暗置标记区占位移动', {
         sourceSeat: record.sourceSeat,
         targetSeat: record.targetSeat,
@@ -109,7 +109,7 @@ export class HiddenMarkPlaceholders {
       // 否则它会落入 outside/REMOVED 并从后续洗牌的身份差集中消失。
       this.room.removeCardsFromConstraintGroups([card])
       const placeholderCardID = card.id
-      this.room.releaseUnknownPlaceholderToOutside(
+      this.room.identity.releaseUnknownPlaceholderToOutside(
         card,
         'clearHiddenMarkPlaceholdersForObservedSnapshot'
       )
@@ -156,7 +156,7 @@ export class HiddenMarkPlaceholders {
     })
 
     if (materialized.length > 0) {
-      if (trackerLogger.enabled !== false) {
+      if (import.meta.env.DEV && trackerLogger.enabled !== false) {
         trackerLogger.info('暗置标记占位物化未定位身份', {
           reason,
           spellID: record.spellID,
@@ -232,7 +232,7 @@ export class HiddenMarkPlaceholders {
       recycledPlaceholderEntityIDs.push(placeholder.entityID)
     }
 
-    if (trackerLogger.enabled !== false) {
+    if (import.meta.env.DEV && trackerLogger.enabled !== false) {
       trackerLogger.debug('mark 空间守恒回收溢出匿名占位', {
         reason,
         spellID: record.spellID,

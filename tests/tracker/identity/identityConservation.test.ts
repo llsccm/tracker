@@ -221,7 +221,10 @@ describe('身份账本守恒', () => {
     // moveToPublicZone 只改 location，不会把实体移出旧区域数组；
     // 生产调用点都先摘除公共区引用，这里同样保持槽位账本一致。
     pile.removeCard(placeholder)
-    const releasedIdentityID = room.releaseUnknownPlaceholderToOutside(placeholder, 'test:release')
+    const releasedIdentityID = room.identity.releaseUnknownPlaceholderToOutside(
+      placeholder,
+      'test:release'
+    )
 
     expect(releasedIdentityID).toBe(1)
     expect(room.cardIndex.has(1)).toBe(false)
@@ -245,7 +248,7 @@ describe('身份账本守恒', () => {
     const warnSpy = vi.spyOn(trackerLogger, 'warn').mockImplementation(() => {})
 
     try {
-      expect(room.releaseUnknownPlaceholderToOutside(card, 'test:known-guard')).toBeNull()
+      expect(room.identity.releaseUnknownPlaceholderToOutside(card, 'test:known-guard')).toBeNull()
       expect(card.location).toBe('pile')
       expect(card.isKnown).toBe(true)
       expect(room.cardIndex.get(1)).toBe(card)
@@ -268,7 +271,9 @@ describe('身份账本守恒', () => {
     const warnSpy = vi.spyOn(trackerLogger, 'warn').mockImplementation(() => {})
 
     try {
-      expect(room.releaseUnknownPlaceholderToOutside(card, 'test:release-failed')).toBeNull()
+      expect(
+        room.identity.releaseUnknownPlaceholderToOutside(card, 'test:release-failed')
+      ).toBeNull()
       expect(card.location).toBe('suspended')
       expect(card.isKnown).toBe(true)
       expect(room.suspendedKnownCards.has(card)).toBe(true)

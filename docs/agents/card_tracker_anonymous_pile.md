@@ -31,7 +31,7 @@
 | 正 ID 如何绑定到匿名槽 | `Room.materialize()`、`RoomMovement.resolveKnownMoveCards()` | `tests/tracker/movement/publicEndpointCards.test.ts`、`tests/tracker/movement/knownDiscardConfirm.test.ts` |
 | cohort 如何消费、合并和降级 | `PileIdentityLedger.applyMove()` | `tests/tracker/identity/pileIdentityLedger.test.ts` |
 | 洗牌如何关闭旧世代 | `Room.shufflePile()`、`PileIdentityLedger.createShuffleTransition()` | `tests/tracker/identity/pileIdentityLedgerIntegration.test.ts` |
-| suspended 身份如何恢复 | `Room.suspendUnresolvedPileIdentitiesForShuffle()`、`Room.resumeSuspendedKnownCard()` | `tests/tracker/identity/pileIdentityLedgerIntegration.test.ts` |
+| suspended 身份如何恢复 | `RoomIdentity.suspendUnresolvedPileIdentitiesForShuffle()`、`RoomIdentity.resumeSuspendedKnownCard()` | `tests/tracker/identity/pileIdentityLedgerIntegration.test.ts` |
 | 账本与 Room 为什么不一致 | `assertPileIdentityLedgerConsistency(room)`、`getPileIdentitySnapshot(ledger)` | `tests/tracker/identity/pileIdentityLedger.test.ts`、`tests/tracker/runtime/traversalBaseline.test.ts` |
 | 重连如何保留有限追踪并恢复数量 | `Room.degradeTracking()`、`RoomReconnect.restore()`、`Room.isPileCountKnown` | `degradedTracking.test.ts`、`reconnectSnapshot.test.ts` |
 
@@ -180,7 +180,7 @@ accountedPileCount
 
 物化、匿名化及已有身份接管的实现集中在 `src/tracker/room/identity.ts`；对外仍通过 Room 的
 同名原语调用。身份分区、实体池和 `PileIdentityLedger` 的权威来源未改变。新建实体统一经
-`Room.registerCardEntity()` 登记物理创建顺序，位置写入和身份事务仍由原调用流程负责。
+`RoomIdentity.registerCardEntity()` 登记物理创建顺序，位置写入和身份事务仍由原调用流程负责。
 
 `RoomMovement.resolveKnownMoveCards()` 通过 `room/movement/knownSources.ts` 分派 outside、公共端点和
 玩家子区来源，解析后统一恢复 suspended 并确认明牌。公共端点路径依次尝试：

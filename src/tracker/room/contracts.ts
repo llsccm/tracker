@@ -49,12 +49,7 @@ import type {
 } from '../identity/types'
 import type { SkillMoveRules } from '../protocol/skillRules'
 import type { SkillProtocolEvent, SkillProtocolIntent } from '../protocol/protocolEvents'
-import type {
-  RoomMoveContext,
-  TakeSourceCardsOptions,
-  HiddenMarkRecord,
-  ObservedEquipmentMarkSnapshot
-} from './movement/types'
+import type { RoomMoveContext, TakeSourceCardsOptions, HiddenMarkRecord } from './movement/types'
 import type { ShufflePileOptions } from './shuffleTypes'
 import type { GameRoomContext } from './gameContext'
 export type { CardHost, ZoneHost, SkillStateHost } from './cardHost'
@@ -165,7 +160,6 @@ export interface RoomContext extends GameRoomContext {
         sourcePlaceholder?: Card
       ): Card | null
       hasPublicCandidateAt(card: Card, zoneID: PublicZoneName | 'suspended'): boolean
-      insertUnknownPlaceholderIntoPile(zone: Zone, placeholder: Card): void
       swapKnownCardWithPublicSourcePlaceholder(card: Card, context: RoomMoveContext): Card | null
       takeSourceCards(count: number, options: TakeSourceCardsOptions): Card[]
       applyHandTotalDelta(sourceSeat: SeatID | null, targetSeat: SeatID | null, count: number): void
@@ -176,24 +170,25 @@ export interface RoomContext extends GameRoomContext {
         resolveEquipmentContainerLocationCandidates(
           candidate: LocationCandidateInput
         ): SubZoneCandidate[]
+        handleMuniuMarkMove(context: RoomMoveContext): boolean
       }
-      handleMuniuMarkMove(context: RoomMoveContext): boolean
+      placeholders: {
+        findHiddenMarkSourcePlaceholder(card: Card, sourceCards: Card[]): Card | null
+        removeHiddenMarkPlaceholder(card: Card): void
+        replaceHiddenMarkPlaceholder(previousCard: Card, nextCard: Card): void
+        reconcileMarkSpace(record: HiddenMarkRecord, reason: string): boolean
+      }
+      resolver: {
+        bindConfirmedMarkCardToMarkSpace(
+          record: HiddenMarkRecord,
+          card: Card,
+          reason: string
+        ): boolean
+        resolveHiddenMarkCandidatesFromFullHandReveal(context: RoomMoveContext): boolean
+        resolveHiddenMarkCandidateFromMove(card: Card, context: RoomMoveContext): boolean
+        resolveHiddenMarkCandidatesFromObservedMarkSnapshot(context: RoomMoveContext): boolean
+      }
       handleHiddenMarkMove(context: RoomMoveContext): boolean
-      findHiddenMarkSourcePlaceholder(card: Card, sourceCards: Card[]): Card | null
-      removeHiddenMarkPlaceholder(card: Card): void
-      bindConfirmedMarkCardToMarkSpace(
-        record: HiddenMarkRecord,
-        card: Card,
-        reason: string
-      ): boolean
-      reconcileMarkSpace(record: HiddenMarkRecord, reason: string): boolean
-      replaceHiddenMarkPlaceholder(previousCard: Card, nextCard: Card): void
-      resolveHiddenMarkCandidatesFromFullHandReveal(context: RoomMoveContext): boolean
-      resolveHiddenMarkCandidateFromMove(card: Card, context: RoomMoveContext): boolean
-      getObservedEquipmentMarkSnapshot(
-        context: RoomMoveContext
-      ): ObservedEquipmentMarkSnapshot | null
-      resolveHiddenMarkCandidatesFromObservedMarkSnapshot(context: RoomMoveContext): boolean
     }
     createMoveContext(cardIDs: readonly CardID[], request: RoomMoveRequest): RoomMoveContext
     resolveKnownMoveCards(context: RoomMoveContext): void
@@ -315,9 +310,6 @@ export interface RoomContext extends GameRoomContext {
   restoreReconnectHand(snapshot: ReconnectGameHandSnapshot): void
   restorePileCount(cardCount: number): void
   initDeck(cardIDs: CardID[]): void
-  applyPileIdentityMove(
-    move: Omit<PileIdentityLedgerMove, 'pileCountAfter' | 'discardCountAfter'>
-  ): void
   applyPileIdentityReveal(cardIDs: readonly CardID[], location?: PileIdentityRevealLocation): void
   registerPlayers(infos: SeatInfo[], currentUserID?: number): void
   setPlayerShowStatuses(statuses: readonly (readonly [SeatID, number])[]): boolean
@@ -344,7 +336,6 @@ export interface RoomContext extends GameRoomContext {
     reason?: string,
     options?: AnonymizeLocatedIdentityOptions
   ): CardID | null
-  releaseUnknownPlaceholderToOutside(card: Card, reason: string): CardID | null
   probeMaterialize(cardID: CardID, target?: Card | null): Card | null
   materialize(cardID: CardID, target?: Card | null): Card | null
   materializeAtPublicEndpoint(
@@ -352,19 +343,6 @@ export interface RoomContext extends GameRoomContext {
     zoneID: PublicZoneName,
     position: PublicPosition
   ): Card[]
-  resolvePublicKnownCards(
-    ids: CardID[],
-    target?: { zoneName: PublicZoneName; position: PublicPosition } | null,
-    logger?: Pick<TrackerLogger, 'warn' | 'enabled'>
-  ): Card[]
-  placePublicRevealCards(
-    knownCards: Card[],
-    zoneName: PublicZoneName,
-    options?: PublicRevealPlacementOptions,
-    logger?: Pick<TrackerLogger, 'info' | 'enabled'>
-  ): void
-  registerCardEntity(card: Card): void
-  releaseDetachedKnownCard(card: Card): void
   getCardOrder(card: Card): number
   hasCardEntity(card: Card): boolean
   allocateAnonymousEntityID(): number
@@ -378,20 +356,17 @@ export interface RoomContext extends GameRoomContext {
   removeCardsFromConstraintGroups(cards?: Card[]): boolean
   notifyCardChanged(card: Card | null, event?: Record<string, unknown>): void
   notifyCardStatusChanged(card: Card): void
-  ensureDetachedKnownIdentity(cardID: CardID): Card | null
   revealPublicCandidates(cardIDs: readonly CardID[], candidate: PublicLocationCandidate): Card[]
   markViewDirty(_reason?: string): void
   clearViewDirty(): void
   notifyPublicProjectionChanged(): void
   markPublicZoneDirty(zoneID: PublicZoneName | null | undefined): void
   markConstraintGroupsDirty(_reason?: string): void
-  deleteConstraintGroup(groupID: string | number): boolean
   shufflePile(options?: ShufflePileOptions): void
   createConstraintGroup(options?: ConstraintGroupOptions): ConstraintGroup
   resolveConstraints(): void
   rebuildPlayerSnapshot(): Card[]
   refreshPlayerSnapshot(): Card[]
-  resumeSuspendedKnownCard(card: Card): void
   syncObservedPlayerHandCount(seatID: SeatID, count: number, options?: { resolve?: boolean }): void
   moveCards(cardIDs: readonly CardID[], request: RoomMoveRequest): boolean
   destroy(): void
@@ -404,7 +379,6 @@ export interface RoomContext extends GameRoomContext {
   getCurrentTimestamp(): { turn: number; round: number; phase: number }
   getPlayer(seatID: SeatID): Player | undefined
   setMySeatID(seatID: SeatID): void
-  getMyDisplayID(): number | undefined
   setFirstHand(firstID: SeatID): void
   updateFixedViewIds(): void
   getDisplayID(seatID: SeatID): number | undefined

@@ -48,11 +48,6 @@ export abstract class RoomBase {
     }
   }
 
-  /** 主视角在牌局中的顺位 */
-  getMyDisplayID(): number | undefined {
-    return this.mySeatID === undefined ? undefined : this.getDisplayID(this.mySeatID)
-  }
-
   /**
    * 设定先手位置，并据此决定牌局的一号位
    * 先手位置为 firstID，其对应的顺位序号 order 为 0 (一号位)

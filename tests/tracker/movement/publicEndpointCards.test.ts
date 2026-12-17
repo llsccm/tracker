@@ -28,7 +28,9 @@ describe('getPublicEndpointCards 位置归一化', () => {
 
     expect(room.getPublicEndpointCards('player' as PublicZoneName, 1, POSITION_TOP)).toEqual([])
     expect(room.getPublicEndpointCards('player' as PublicZoneName, 1, POSITION_BOTTOM)).toEqual([])
-    room.placePublicRevealCards([card], 'player' as PublicZoneName, { reposition: true })
+    room.publicZones.placePublicRevealCards([card], 'player' as PublicZoneName, {
+      reposition: true
+    })
 
     expect(card.isKnown).toBe(true)
     expect(card.location).toBe('outside')

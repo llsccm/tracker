@@ -1,5 +1,5 @@
-import type { MoveZone } from '../../helper/moveEndpoint'
-import { isPublicZoneName } from '../../types/primitives'
+import type { MoveZone } from '@/tracker/helper/moveEndpoint'
+import { isPublicZoneName } from '@/tracker/types/primitives'
 import { trackerLogger } from '@/utils/logger'
 import { getPopupSpaceCards } from './popupSpaces'
 import {
@@ -7,7 +7,7 @@ import {
   fromPublicCandidate
 } from '@/tracker/candidate/locationCandidate'
 import { createPublicCandidate, normalizePublicPosition } from '@/tracker/candidate/publicCandidate'
-import type { Card } from '../../model/Card'
+import type { Card } from '@/tracker/model/Card'
 import { getConstraintSlotState } from '@/tracker/constraint/constraintSlots'
 import type { PlayerLocationCandidate, PublicLocationCandidate } from '@/tracker/types/endpoints'
 import type { SeatID, SpellID } from '@/tracker/types/primitives'
@@ -313,7 +313,7 @@ export class RoomMovementCandidates {
       sourceEvent: sourceEvent ?? { type: 'randomHandTransferCandidates' }
     })
 
-    if (trackerLogger.enabled !== false) {
+    if (import.meta.env.DEV && trackerLogger.enabled !== false) {
       trackerLogger.info('手牌候选传播', {
         fromSeat,
         targetSeat,
@@ -447,7 +447,7 @@ export class RoomMovementCandidates {
       sourceEvent: sourceEvent ?? { type: 'markStoredToHandCandidates' }
     })
 
-    if (trackerLogger.enabled !== false) {
+    if (import.meta.env.DEV && trackerLogger.enabled !== false) {
       trackerLogger.info('标记或弹窗空间暗取，建立位置候选', {
         fromSeat,
         fromSpellID,
@@ -514,7 +514,7 @@ export class RoomMovementCandidates {
     const candidate = createPublicCandidate(toZone, position, unknownCount)
     sourceCandidateCards.forEach((card) => card.addPublicCandidate(candidate))
 
-    if (trackerLogger.enabled !== false) {
+    if (import.meta.env.DEV && trackerLogger.enabled !== false) {
       trackerLogger.info('手牌候选进入公共区', {
         fromSeat,
         toZone,
@@ -638,7 +638,7 @@ export class RoomMovementCandidates {
       sourceEvent: sourceEvent ?? { type: 'publicCandidatesToHand' }
     })
 
-    if (trackerLogger.enabled !== false) {
+    if (import.meta.env.DEV && trackerLogger.enabled !== false) {
       trackerLogger.info('公共候选进入手牌', {
         fromZone,
         position,
@@ -699,7 +699,7 @@ export class RoomMovementCandidates {
       if (!groupChanged) return
 
       if (group.expectedSlotsByLocation.size === 0) {
-        this.room.deleteConstraintGroup(groupID)
+        this.room.constraintGroups.delete(groupID)
       }
       changed = true
     })

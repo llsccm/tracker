@@ -4,7 +4,7 @@ import {
   normalizeLocationCandidate,
   type LocationCandidateInput
 } from '@/tracker/candidate/locationCandidate'
-import type { Card } from '../../model/Card'
+import type { Card } from '@/tracker/model/Card'
 import type { CardID, SeatID, SpellID } from '@/tracker/types/primitives'
 import type { SubZoneCandidate } from '@/tracker/types/endpoints'
 import type { RoomMoveContext } from './types'
@@ -184,7 +184,7 @@ export class EquipmentMarks {
     })
 
     if (records.length > 0 || movedMarkCardIDs.length > 0) {
-      if (trackerLogger.enabled !== false) {
+      if (import.meta.env.DEV && trackerLogger.enabled !== false) {
         trackerLogger.info('木牛流马内部牌按标记空间协议迁移', {
           spellID,
           fromSeat,
@@ -218,7 +218,7 @@ export class EquipmentMarks {
     })
     // 完整容器位置 key 不变，但约束的 candidateSeats 仍需要同步。
     this.refreshProjection(record)
-    if (trackerLogger.enabled !== false) {
+    if (import.meta.env.DEV && trackerLogger.enabled !== false) {
       trackerLogger.info('木牛流马暗标记账本更新承载座位', {
         recordID: record.id,
         sourceSeat: record.sourceSeat,

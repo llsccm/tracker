@@ -42,7 +42,10 @@ describe('隐藏标记区候选', () => {
         to: { type: 'public', zone: 'discard', position: POSITION_TOP },
         cardCount: 1
       })
-      room.movement.hiddenMarks.resolveHiddenMarkCandidateFromMove(getCard(room, id)!, context)
+      room.movement.hiddenMarks.resolver.resolveHiddenMarkCandidateFromMove(
+        getCard(room, id)!,
+        context
+      )
     }
     confirmFromHand(1)
     const group = room.constraintGroups.get(record.groupID)!
@@ -60,7 +63,10 @@ describe('隐藏标记区候选', () => {
       to: { type: 'public', zone: 'discard', position: POSITION_TOP },
       cardCount: 1
     })
-    room.movement.hiddenMarks.resolveHiddenMarkCandidateFromMove(getCard(room, 4)!, context)
+    room.movement.hiddenMarks.resolver.resolveHiddenMarkCandidateFromMove(
+      getCard(room, 4)!,
+      context
+    )
     expect(
       room.readSkillState<HiddenMarkState>(HIDDEN_MARK_STATE_KEY)!.records.has(record.id)
     ).toBe(false)
