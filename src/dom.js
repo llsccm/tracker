@@ -14,7 +14,6 @@ import { createSeatOverlay, setSeatOverlayVisible, updateSeatOverlay } from './u
 import { createMainShell } from './ui/shell'
 import { requestWindowResize, subscribeWindowResize } from './ui/windowResize'
 import { bindPeiXiuHandSuitColorRefresh } from './ui/PeiXiuHandMirror'
-import { bindProtocolRecorderControls } from './ui/protocolRecorderControls'
 import { loadInterfaceHtml } from './utils/htmlResource'
 import { addTooltip } from './utils/notification'
 import { setPeiXiuMapWindowVisible } from './ui/PeiXiuMapWindow'
@@ -307,15 +306,6 @@ function buttonClick() {
         blockEffectDialog.close()
       }
     }
-  }
-
-  const protocolRecordSwitch = document.getElementById('protocolRecordSwitch')
-  const protocolRecorderControls = document.getElementById('protocolRecorderControls')
-  if (import.meta.env.DEV) {
-    bindProtocolRecorderControls()
-  } else {
-    protocolRecordSwitch?.closest('.switch-container')?.style.setProperty('display', 'none')
-    protocolRecorderControls?.style.setProperty('display', 'none')
   }
 }
 

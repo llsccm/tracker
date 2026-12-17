@@ -185,7 +185,7 @@ Room 重建保留已经收到的对局 ID 和模式信息。
 消息之前或之后，都不会再次重置运行状态；缺少 `gameId` 的旧数据也使用同一座位开局边界。
 
 对局 ID 与模式名称随显式对局重置或 `Game.end()` 清理，不随 `bindRoom(null)` 清理。
-初始化通知不再按相邻类名过滤，录制器保留 `gameId` 和 `matchName`。
+初始化通知不再按相邻类名过滤。
 
 ### 3. 先手与固定视角
 
@@ -233,11 +233,11 @@ Room 重建保留已经收到的对局 ID 和模式信息。
 
 ### 6. 对局运行
 
-- `SsClientVersionNtf`：已有 Room 时提前创建有限模式 Room，具体初始化顺序见上文；录制器保留消息类名，不记录版本字段。
+- `SsClientVersionNtf`：已有 Room 时提前创建有限模式 Room，具体初始化顺序见上文。
 - `MsgReconnectGame`：`tracker.degradeTrackerRoom(msg)` → `Room.degradeTracking()`，向当前 Room 恢复快照，
   继续处理后续协议；`RoomReconnect` 恢复 `CardPileCount`、手牌总数、装备及判定快照。只有重连标记
   时保留同一 Room 的明确洗牌数量锚点；快照先于牌堆初始化时按局暂存。新 Room 默认恢复 `full`。
-  没有先行版本通知的旁观残局仍由此消息降级；录制器保留快照字段及嵌套的 `CardId` / `SpellId`。
+  没有先行版本通知的旁观残局仍由此消息降级。
 - `PubGsCMoveCard`：[`handleMoveCard()`](../../src/handler/PubGsCMoveCard.js) 做预处理、特殊区域（`specialZones`）、局流状态（`gameFlowState`）、技能辅助（`spellEffects` / `skills/*`），再 `tracker.syncTrackerMove()` → `Room.moveCards()` / `shufflePile()`。
 - `MsgGameTurnNtf`：`handleGameTurn` 先调用纯状态 `Game.setTurn` 并重置轮级战法 Laya 状态，首轮再调用
   `updateSeatOverlay(room)` 同步尺寸、提交布局并显示有效座位，最后 `scheduleTrackerRender`；主视角与无效容器始终由覆盖层模块隐藏。

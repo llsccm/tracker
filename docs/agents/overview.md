@@ -56,8 +56,8 @@
     - `protocol/`：移动归一化、协议区映射、通用修正与技能声明契约；`protocolEvents.ts` 保存技能协议事件类型，`jieLiNotice.ts` 提供诫厉通知的纯解析。
     - `room/constraints.ts` / `room/publicZones.ts` / `room/movement/RoomMovement.ts` + `room/movement/*`：Room 行为拆分。
     - `candidate/*`：完整位置、子区、公共区、牌序位置、装备容器与标记身份等候选基础规则；暗置移动判定在 `room/movement/hiddenMarkMove.ts`。
-    - `runtime/`（`bridge.ts` / `browser.ts` / `trackerController.ts`）：可注入控制器与浏览器桥接；协议录制由 `protocolRecorder.ts` / `protocolRecordingRules.ts` 负责。
-    - `skill/`：Room 内技能装饰（如骋烈、诫厉）及 `registerHandlers.ts` 中的默认插件注册；`protocolSubscriptions.ts` 声明外围协议录制元数据，`storedCardsPlugin.ts` 复用暂存牌生命周期。
+    - `runtime/`（`bridge.ts` / `browser.ts` / `trackerController.ts`）：可注入控制器与浏览器桥接。
+    - `skill/`：Room 内技能装饰（如骋烈、诫厉）及 `registerHandlers.ts` 中的默认插件注册；`storedCardsPlugin.ts` 复用暂存牌生命周期。
     - `helper/`：移动摘要、卡牌 ID 与座位标签辅助。
     - `view/`：`index.ts`、`dirtyRenderState.ts`、`renderItems.ts`、`displayConfig.ts`、`PlayerHandView.ts`、`QueryPanelView.ts`、`StatisticsView.ts`、`cardButton.ts`、`pileOrder.ts`。
   - `tests/tracker/`：Vitest 记牌器回归（导入边界、Controller、候选、索引、暗置标记、匿名实体、随机转移、脏渲染、遍历基线等）。

@@ -1,13 +1,16 @@
 import type { GameState } from '@/tracker/Game'
 import type { SlotCountRange } from '@/tracker/constraint/ConstraintGroup'
-import type { RecordedTrackerProtocol } from '@/tracker/runtime/protocolRecorder'
 import type { TrackerController } from '@/tracker/runtime/trackerController'
 import type { TrackerControllerOptions, TrackingMode } from '@/tracker/types'
 import type { ReplayAssertion, ReplayAssertionViolation } from './assertions'
 import type { ReplayMetricsSnapshot } from './metrics'
 import type { ReplayCardChange, ReplayConstraintProvenance } from './watch'
 
-export type { RecordedTrackerProtocol } from '@/tracker/runtime/protocolRecorder'
+export interface RecordedTrackerProtocol {
+  seq: number
+  className: string
+  payload: Record<string, unknown>
+}
 
 export type TrackerProtocolReplayStatus = 'applied' | 'ignored' | 'partial'
 

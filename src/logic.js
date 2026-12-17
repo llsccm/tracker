@@ -32,7 +32,6 @@ import { laya } from './runtime/gameAdapter'
 import { Game } from './tracker'
 import { UI } from '@/appState'
 import { tracker } from './tracker/runtime/browser'
-import { recordTrackerProtocol } from './tracker/runtime/protocolRecorder'
 import { handleBroadMsg } from './handler/chat'
 
 // const DOUDIZHU_MSGS = new Set([
@@ -50,11 +49,6 @@ export function logic(msg) {
 
     const className = msg.ClassName || msg.className || msg.toString()
     const { ProtoObj, SeatID } = msg
-
-    // 录制器有独立的记牌协议规则，需先于功能白名单执行，以保留路由遗漏现场。
-    if (import.meta.env.DEV) {
-      recordTrackerProtocol(msg, { mySeatID: Game.myID, currentSeatID: Game.currentID })
-    }
 
     if (!isRetainedLogicMessage(className)) return
 

@@ -62,13 +62,8 @@ PowerShell、编码和文件路径写法按 [`commands.md`](commands.md) 与 Ser
 
 ## JSONL 输入约定
 
-协议录制仅在 DEV 脚本中提供：使用开发服务器，或设置 `NODE_ENV=development` 后执行
-`pnpm build`。普通 `pnpm build`、`pnpm build:prod` 和 `pnpm build:cdn` 默认裁剪录制实现并隐藏
-录制控件。DEV 录制仍在消息白名单过滤前捕获原始协议，保留回放所需字段与顺序。
-
-技能录制 ID、字段和条件统一由默认插件的 `protocolSubscription` 派生；外围 handler 的
-元数据声明位于 `skill/protocolSubscriptions.ts`。新增协议输入时同时更新对应声明和回放处理器，
-声明仅决定是否录制及保留字段，不改变真实对局的协议分发。
+旧浏览器端协议录制器及技能内录制元数据已从运行时移除，待后续改为在宿主入口独立采集；当前离线回放器
+独立维护 `RecordedTrackerProtocol` 类型，直接消费外部或既有 JSONL 录制文件。
 
 回放移动上下文显式保存 Controller 返回的就绪 Room，玩家区查询使用
 `getPlayerCardsSnapshot(room)`，不经 `GameState.room` 的窄接口访问完整 Room。
@@ -113,7 +108,7 @@ PowerShell、编码和文件路径写法按 [`commands.md`](commands.md) 与 Ser
 历史不完整，后续协议仍正常应用。重连之前已收到的明确洗牌 `CardCount` 保留为数量锚点，重连快照的
 `CardPileCount` 和后续 `2 -> 9` 的明确 `CardCount` 也能重新锚定物理数量，不自动恢复 `full` 模式。
 
-`MsgReconnectGameHand` 以 `SeatIndex` 明确设置旁观残局主视角，覆盖此前的兜底推断；录制器保留
+`MsgReconnectGameHand` 以 `SeatIndex` 明确设置旁观残局主视角，覆盖此前的兜底推断；JSONL 样本包含
 `SeatIndex`、`Count` 与完整 `CardIDs`。回放经相同 Controller 入口恢复绝对手牌总数、正 ID 牌面及
 匿名额度，初始化前收到的手牌快照按 Room 暂存，该步骤标为 `applied`。旧录制仅有 `SeatIndex` 时仍
 恢复视角，并标为 `partial` 说明手牌字段缺失。
