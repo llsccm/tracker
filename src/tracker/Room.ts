@@ -44,8 +44,7 @@ import type {
   MoveEventHandler,
   PlayerHandCardIDOptions,
   PublicRevealPlacementOptions,
-  RoomSkillPlugin,
-  SkillHandler
+  RoomSkillPlugin
 } from './room/index'
 import type {
   CardID,
@@ -64,7 +63,7 @@ import type {
   ReconnectGameHandSnapshot
 } from './types/protocol'
 import type { PublicLocationCandidate, SubZoneCandidate } from './types/endpoints'
-import type { PendingSkillMove, SkillProtocolEvent } from './protocol/protocolEvents'
+import type { SkillProtocolEvent, SkillProtocolIntent } from './protocol/protocolEvents'
 
 interface RoomOptions {
   gameState?: GameState
@@ -148,10 +147,6 @@ export class Room extends RoomBase {
   })
   private readonly moveEvents: RoomMoveEvents = new RoomMoveEvents(this)
   private readonly reconnection = new RoomReconnect(this)
-
-  get skillHandlers(): ReadonlyMap<SpellID, SkillHandler> {
-    return this.moveEvents.skillHandlers
-  }
 
   get moveEventHandlers(): ReadonlyMap<SpellID | '*', readonly MoveEventHandler[]> {
     return this.moveEvents.moveEventHandlers
@@ -374,13 +369,6 @@ export class Room extends RoomBase {
   }
 
   /**
-   * 注册特定的技能过滤器
-   */
-  registerSkillHandler(spellID: SpellID, handler: SkillHandler): void {
-    this.moveEvents.registerSkillHandler(spellID, handler)
-  }
-
-  /**
    * 注册完整移动事件处理器，用于在 Room.moveCards() 前修正批量移动语义。
    */
   registerMoveEventHandler(spellID: SpellID | '*', handler: MoveEventHandler): void {
@@ -406,15 +394,15 @@ export class Room extends RoomBase {
     return this.moveEvents.beforeNormalizeMove(patched, raw)
   }
 
-  afterMoveCommitted(event: NormalizedMoveEvent): void {
-    this.moveEvents.afterMoveCommitted(event)
+  afterMoveCommitted(event: NormalizedMoveEvent): SkillProtocolIntent[] {
+    return this.moveEvents.afterMoveCommitted(event)
   }
 
   notifyCardsRevealed(cardIDs: readonly CardID[]): void {
     this.moveEvents.notifyCardsRevealed(cardIDs)
   }
 
-  dispatchSkillProtocolEvent(event: SkillProtocolEvent): PendingSkillMove[] {
+  dispatchSkillProtocolEvent(event: SkillProtocolEvent): SkillProtocolIntent[] {
     return this.moveEvents.dispatchSkillProtocolEvent(event)
   }
 

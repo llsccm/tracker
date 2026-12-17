@@ -11,7 +11,11 @@ const { destroyPeiXiuMapWindow, drawChengXiang, revealTrackerCards, renderPingJi
 vi.mock('@/tracker/runtime/browser', () => ({
   tracker: {
     dispatchSkillProtocolEvent(event) {
-      return Game.room?.dispatchSkillProtocolEvent?.(event)
+      const intents = Game.room?.dispatchSkillProtocolEvent?.(event) ?? []
+      for (const intent of intents) {
+        if (intent.type === 'reveal') revealTrackerCards(intent.target, intent.cardIDs)
+      }
+      return intents
     },
     revealTrackerCards
   }
@@ -39,6 +43,8 @@ import { registerDefaultMoveEventHandlers } from '@/tracker/skill/registerHandle
 import { hasSkillState } from '@/tracker/room/RoomBase'
 
 describe('GsCRoleOptTargetNtf', () => {
+  let defaultRoom: Room | null = null
+
   beforeEach(() => {
     vi.stubEnv('DEV', false)
     destroyPeiXiuMapWindow.mockClear()
@@ -51,11 +57,16 @@ describe('GsCRoleOptTargetNtf', () => {
     Game.deleteSpellState(3492)
     Game.deleteSpellState(7009)
     Game.deleteSpellState(4022)
+    defaultRoom = new Room({ gameState: Game })
+    registerDefaultMoveEventHandlers(defaultRoom)
   })
 
   afterEach(() => {
-    vi.unstubAllEnvs()
+    vi.stubEnv('DEV', false)
+    defaultRoom?.destroy()
+    defaultRoom = null
     Game.bindRoom(null)
+    vi.unstubAllEnvs()
     vi.restoreAllMocks()
   })
 
@@ -403,5 +414,20 @@ describe('GsCRoleOptTargetNtf', () => {
     })
 
     expect(renderPingJianWindow).not.toHaveBeenCalled()
+  })
+
+  it('择行 3854 在主视角收到 Type 29 通知时经 TS 插件揭示目标手牌', () => {
+    defaultRoom!.setMySeatID(1)
+    handleRoleOptTargetNtf({
+      SpellID: 3854,
+      Type: 29,
+      SeatID: 1,
+      targetSeatID: 3,
+      Param: 3,
+      Params: [41, 10, 109]
+    })
+
+    expect(revealTrackerCards).toHaveBeenCalledOnce()
+    expect(revealTrackerCards).toHaveBeenCalledWith({ type: 'player', seatID: 3 }, [41, 10, 109])
   })
 })

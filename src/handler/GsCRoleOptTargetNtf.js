@@ -4,52 +4,18 @@ import { CardConfig, SpellExtendConfig } from '../config'
 import { drawChengXiang, drawYanJiao, drawYiCheng } from '../draw'
 import { Game } from '../tracker'
 import { tracker } from '../tracker/runtime/browser'
-import {
-  FULL_HAND_ROLE_OPT_SPELL_IDS,
-  PARTIAL_HAND_ROLE_OPT_SPELL_IDS
-} from '../tracker/protocol/protocolRules'
-import { parseJieLiNotice } from '../tracker/protocol/jieLiNotice'
 import { laya } from '@/runtime/gameAdapter'
 import { wait } from '@/utils'
-
-function revealPlayerHandCards(seatID, cardIDs, options = {}) {
-  tracker.revealTrackerCards({ type: 'player', seatID, ...options }, cardIDs)
-}
-
-function revealPileCards(cardIDs) {
-  // 看牌堆消息不仅公开牌面，也确认这些实体位于牌堆端点。
-  tracker.revealTrackerCards(
-    {
-      type: 'public',
-      zoneName: 'pile',
-      reposition: true,
-      cardIDsTopFirst: true
-    },
-    cardIDs
-  )
-}
 
 function getCardNumbers(ids) {
   const config = CardConfig.GetInstance()
   return ids.map((id) => config.getCardNumber(id))
 }
 
-// GsCRoleOptTargetNtf
+// GsCRoleOptTargetNtf：纯记牌器揭示已收口至 TS 技能插件，此处仅保留派发与外围 UI / 武将信息处理。
 export function handleRoleOptTargetNtf(msg) {
   const { SpellID, Param, Params, SeatID, SrcSeatID, targetSeatID, Type } = msg
   tracker.dispatchSkillProtocolEvent({ type: 'targetNotice', message: msg })
-
-  if (FULL_HAND_ROLE_OPT_SPELL_IDS.has(SpellID)) {
-    if (targetSeatID === undefined || targetSeatID === 255) return
-    if (Params?.length > 0) revealPlayerHandCards(targetSeatID, Params, { fullHand: true })
-    return
-  }
-
-  if (PARTIAL_HAND_ROLE_OPT_SPELL_IDS.has(SpellID)) {
-    if (targetSeatID === undefined || targetSeatID === 255) return
-    if (Param == 0 && Params?.length > 0) revealPlayerHandCards(targetSeatID, Params)
-    return
-  }
 
   switch (SpellID) {
     // 张菖蒲 严教
@@ -74,7 +40,6 @@ export function handleRoleOptTargetNtf(msg) {
         // if (Type == 29) {
         // }
       }
-
       break
 
     // 蒲元 锻造
@@ -86,67 +51,6 @@ export function handleRoleOptTargetNtf(msg) {
       //     Params.map((id) => CardConfig.GetInstance().getCard(id).ncn).join('<br>') +
       //     '</span>'
       // }
-
-      break
-
-    // 吕凯 图南 观看牌堆顶一张牌
-    case 943:
-      if (Param == 0 && Params?.length == 1) {
-        revealPileCards(Params)
-      }
-      break
-
-    // 王粲 散文
-    case 898:
-      if (SrcSeatID === undefined) break
-      if (Param == 0 && Params?.length > 2 && SrcSeatID !== 255) {
-        revealPlayerHandCards(SrcSeatID, Params.slice(1, Params[0] + 1))
-      }
-      break
-
-    // 黄承彦 观虚
-    case 987:
-    case 988:
-      if (targetSeatID === undefined) break
-      // 观虚牌堆全局可知游卡已修复 无需再判断主视角
-      // 与观骨的差异 只展示牌堆 无目标角色手牌消息 所以需要在这里同步目标手牌
-      if (Param == 1 && Params?.length > 2) {
-        // Params: [牌堆张数, 手牌张数, ...牌堆顶, ...目标手牌]
-        const pileCount = Number(Params[0]) || 0
-        const handCount = Number(Params[1]) || 0
-
-        if (pileCount > 0) {
-          revealPileCards(Params.slice(2, 2 + pileCount))
-        }
-
-        if (handCount > 0 && targetSeatID !== 255) {
-          revealPlayerHandCards(
-            targetSeatID,
-            Params.slice(2 + pileCount, 2 + pileCount + handCount)
-          )
-        }
-      }
-
-      break
-
-    // 周群 天候
-    case 3903:
-      // Type 28/29 的有效牌面只下发给发动者；其他角色只会收到 Params 为空数组的消息。
-      if (targetSeatID != 255 || Param != 0) break
-
-      // Params: [牌堆观看数, 手牌数, ...牌堆顶, ...主视角手牌]
-      if (Type == 28 && Params?.length > 2) {
-        const pileCount = Number(Params[0]) || 0
-        const pileCardIDs = Params.slice(2, 2 + pileCount)
-        if (pileCount > 0 && pileCardIDs.length == pileCount) revealPileCards(pileCardIDs)
-        break
-      }
-
-      // 发动者私有消息，Params: [展示者座位号, ...牌堆顶三牌]
-      if (Type == 29 && Params?.length == 4) revealPileCards(Params.slice(1))
-
-      // OPT_SKILL_FLAG3 可能用于选择角色获得技能 此处占位
-      // if (Type == 30)
       break
 
     // 观骨
@@ -155,27 +59,7 @@ export function handleRoleOptTargetNtf(msg) {
       // if (Param == 0 && Params?.length > 0 && targetSeatID !== undefined) {
       //   // 这里需补充数据格式
       //   const cardIDs = Params.filter((_, index) => index % 3 == 0)
-
-      //   if (targetSeatID !== 255) revealPlayerHandCards(targetSeatID, cardIDs)
       // }
-
-      break
-
-    // 族钟繇 诫厉
-    case 3483:
-      if (targetSeatID === undefined) break
-      // Params: [pileCount, handCount, ...pileTopCardIDs, ...handCardIDs]
-      if (Param == 1 && Params?.length > 0) {
-        const notice = parseJieLiNotice(msg)
-        // 协议已按视角隔离：完整载荷只同步其明确声明的牌面，计数-only 不伪造牌面。
-        if (!notice?.pileCardIDs) break
-        revealPileCards(notice.pileCardIDs)
-
-        if (notice.handCardIDs.length > 0 && notice.targetSeat !== 255) {
-          revealPlayerHandCards(notice.targetSeat, notice.handCardIDs, { inferFullHand: true })
-        }
-      }
-
       break
 
     // 郭照 椒遇
@@ -193,11 +77,6 @@ export function handleRoleOptTargetNtf(msg) {
     case 7011:
       // 全局可知已被修复
       // 权变能看到牌堆顶 同时有卡牌消息 此处不需要同步
-      // if (Params?.length > 0 && targetSeatID == 255) {
-      //   if (SrcSeatID == Game.myID) {
-      //     revealPileCards(Params)
-      //   }
-      // }
       break
 
     // 国战先驱
@@ -224,7 +103,6 @@ export function handleRoleOptTargetNtf(msg) {
             console.error(err)
           })
       }
-
       break
 
     // 佐练
@@ -247,7 +125,6 @@ export function handleRoleOptTargetNtf(msg) {
       if (!Array.isArray(cardIDs) || !cardIDs.length) break
 
       drawChengXiang(getCardNumbers(cardIDs), SpellID == 3492)
-
       break
     }
 
@@ -298,14 +175,6 @@ export function handleRoleOptTargetNtf(msg) {
       Game.setSpellState(3911, [count, ...validParams])
       break
     }
-
-    // 择行
-    case 3854:
-      if (Type !== 29 || SeatID === undefined || SeatID !== Game.myID) break
-      // Param: 3 代表黑桃
-      // Params: [41, 10, 109, 77, 132]
-      if (Params?.length > 0) revealPlayerHandCards(targetSeatID, Params)
-      break
 
     default:
       break

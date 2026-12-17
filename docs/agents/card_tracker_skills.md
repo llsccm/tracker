@@ -16,10 +16,15 @@
 - `event.raw` 与 `options.sourceEvent.raw` 引用同一份原始输入；后者随 `MoveOptions` 进入 Room，保留来源追溯。
 - `Room.decorateMoveEvent()` 接收完整标准事件；领域直调仍使用 `Room.moveCards()`。
   `src/handler/PubGsCUseSpell.js` 的接收入口只处理 `isSend=0`，发送消息不进入技能分发、计数或阶段调整。
-  使用技能、目标通知、选择回复和角色数据通过 `dispatchSkillProtocolEvent()` 输入已迁移插件，
-  `SkillProtocolEvent` 的判别联合保持各协议字段语义，不套用移动契约。
-- 默认插件集中注册于 `src/tracker/skill/registerHandlers.ts`；清议/联句、迁附、震寰、生墨、择行和
-  佐练使用归一化前补牌，下书使用成功提交钩子。状态统一在 `tracker` scope；称象 UI 暂存仍在 Handler。
+  使用技能、目标通知、选择回复和角色数据通过 `dispatchSkillProtocolEvent()` 输入 TS 技能插件，
+  `SkillProtocolEvent` 的判别联合保持各协议字段语义，不套用移动契约。`onProtocolEvent` 与
+  `afterMoveCommitted` 可返回结构化 `SkillProtocolIntent`（移动、揭示、协议区揭示、触发收敛），
+  由 `TrackerController` 统一沿标准管线执行，消除技能内重入 `room.moveCards()` 与伪造 0 张移动。
+- 默认插件集中注册于 `src/tracker/skill/registerHandlers.ts`（支持显式 `priority`）；
+  `GsCRoleOptTargetNtf` / `CGsRoleSpellOptRep` 中的纯记牌器揭示及 `GsCUpdateRoleDataExNtf` 的宴戏状态清理
+  已收口至对应 TS 插件与 `protocolReveals.ts`，JS Handler 仅保留外围 UI 与武将信息逻辑。
+  清议/联句、迁附、震寰、生墨、择行和佐练使用归一化前补牌，下书使用成功提交返回揭示意图。
+  状态统一在 `tracker` scope；称象 UI 暂存仍在 Handler。
 - 插件顺序、异常处理、defer、成功通知与销毁边界见 [`room.md`](room.md)；相关集成回归为
   `tests/tracker/skills/skillLifecycle.test.ts` 和 `tests/tracker/skills/skillCardPatches.test.ts`。
 

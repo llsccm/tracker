@@ -1,15 +1,14 @@
 import type { SkillRoomContext } from '../room/contracts'
 import type { RoomSkillPlugin } from '../room/moveEvents'
 import { POSITION_BOTTOM, POSITION_RANDOM, POSITION_TOP } from '../candidate/cardPositions'
-import { isPileSingleCardShow } from '../protocol/MoveEventNormalizer'
 import { decorateChengLieMove } from './ChengLie'
 import decorateFenChao from './FenChao'
-import decorateGuanXu from './GuanXu'
+import { guanXuPlugin } from './GuanXu'
 import decorateHandExchange from './HandExchange'
 import { jieLiPlugin } from './JieLi'
 import decorateXingZuo from './XingZuo'
 import decorateSiQi from './SiQi'
-import decorateTianHou from './TianHou'
+import { tianHouPlugin } from './TianHou'
 import decorateZuoLian, { prepareZuoLianMove } from './ZuoLian'
 import { yanXiPlugin } from './YanXi'
 import { decorateWenGuaCandidateSource } from './WenGua'
@@ -32,14 +31,15 @@ import { quanBianPlugin } from './QuanBian'
 import { shengMoPlugin } from './ShengMo'
 import { zeXingPlugin } from './ZeXing'
 import { zhenHuanPlugin } from './ZhenHuan'
+import { protocolRevealsPlugin } from './protocolReveals'
 
 export type { MoveEventHandler } from '../room/index'
+
+const GLOBAL_PLUGIN_PRIORITY = -10
 
 export function decorateGenericMove(event: MoveEventDraft, room: SkillRoomContext): MoveEventDraft {
   const move = event.protocol
   const spellID = move.SpellID
-
-  // observePendingChengLieFinalDiscard(event, room)
 
   // 牌堆与手牌交换有技能专属批次，不能落入双方整手交换账本。
   if (HAND_EXCHANGE_EXCLUDED_SPELL_IDS.has(spellID)) return event
@@ -49,18 +49,27 @@ export function decorateGenericMove(event: MoveEventDraft, room: SkillRoomContex
 }
 
 export const DEFAULT_SKILL_PLUGINS: readonly RoomSkillPlugin[] = Object.freeze<RoomSkillPlugin[]>([
-  guiFuPlugin,
-  quanBianPlugin,
-  { id: 'genericMove', decorateMove: decorateGenericMove },
-  { id: 'duoQiEntitySafety', decorateMove: decorateDuoQiEntitySafety },
+  { ...guiFuPlugin, priority: GLOBAL_PLUGIN_PRIORITY },
+  { ...quanBianPlugin, priority: GLOBAL_PLUGIN_PRIORITY },
+  { id: 'genericMove', priority: GLOBAL_PLUGIN_PRIORITY, decorateMove: decorateGenericMove },
+  {
+    id: 'duoQiEntitySafety',
+    priority: GLOBAL_PLUGIN_PRIORITY,
+    decorateMove: decorateDuoQiEntitySafety
+  },
   {
     id: 'duoQi',
+    priority: GLOBAL_PLUGIN_PRIORITY,
     decorateMove: decorateDuoQiKnownMove,
     afterMoveCommitted(event, currentRoom) {
       if (
-        !['showCards', 'revealPublicCandidate', 'shuffleDiscardIntoPile', 'noop'].includes(
-          event.type
-        )
+        ![
+          'showCards',
+          'revealPublicCandidate',
+          'shuffleDiscardIntoPile',
+          'noop',
+          'resolveConstraints'
+        ].includes(event.type)
       ) {
         commitDuoQiMove(currentRoom, event)
       }
@@ -87,19 +96,9 @@ export const DEFAULT_SKILL_PLUGINS: readonly RoomSkillPlugin[] = Object.freeze<R
     },
     onDeckInitialized: (currentRoom) => currentRoom.deleteSkillState('duoQi')
   },
-  {
-    excludesGenericHandExchange: true,
-    id: 'guanXu',
-    spellIDs: [987, 988],
-    decorateMove: decorateGuanXu
-  },
-  {
-    excludesGenericHandExchange: true,
-    sameZoneShowMode: (event) => (isPileSingleCardShow(event) ? 'plugin' : undefined),
-    id: 'tianHou',
-    spellIDs: [3903],
-    decorateMove: decorateTianHou
-  },
+  protocolRevealsPlugin,
+  guanXuPlugin,
+  tianHouPlugin,
   {
     excludesGenericHandExchange: true,
     id: 'xingZuo',
@@ -184,7 +183,17 @@ export const DEFAULT_SKILL_PLUGINS: readonly RoomSkillPlugin[] = Object.freeze<R
   {
     id: 'zhiTianProtocols',
     spellIDs: [3744],
-    sameZoneShowMode: (event) => (event.MoveType === 21 ? 'ignore' : undefined)
+    sameZoneShowMode: (event) => (event.MoveType === 21 ? 'ignore' : undefined),
+    onProtocolEvent(event) {
+      if (event.type !== 'choice' || event.message.SpellID !== 3744) return
+      if (event.message.Type !== 73 && Array.isArray(event.message.Datas)) {
+        return {
+          type: 'revealInZone',
+          protocolZone: { id: 255, zone: 1 },
+          cardIDs: event.message.Datas
+        }
+      }
+    }
   }
 ])
 

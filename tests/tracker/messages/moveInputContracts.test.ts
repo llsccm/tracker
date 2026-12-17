@@ -107,26 +107,22 @@ describe('移动输入的只读直传契约', () => {
     expect(summarizeMoveEvent(event).options).not.toHaveProperty('seatID')
   })
 
-  it('Room 移动和技能回调统一传递 toSeatID', () => {
+  it('Room 移动装饰器统一传递结构化 to 端点，不携带旧 seatID 字段', () => {
     const { controller, room } = createReadyControllerHarness({
       players: [{ SeatID: 0, ClientID: 100 }, { SeatID: 1 }],
       cardIDs: [1, 2]
     })
     const handler = vi.fn()
-    room.registerSkillHandler(42, handler)
+    room.registerSkillPlugin({ id: 'test-endpoint', spellIDs: [42], decorateMove: handler })
 
-    room.moveCards([1], {
-      from: { type: 'public', zone: 'pile', position: POSITION_TOP },
-      to: { type: 'player', seatID: 1, subZone: 'hand' },
-      triggerSpellID: 42
-    })
+    controller.syncTrackerMove(protocolMove({ CardIDs: [1], ToID: 1, SpellID: 42 }))
 
     expect(controller.getTrackedPlayerHandCardIDs(1)).toEqual([1])
     expect(handler).toHaveBeenCalledOnce()
-    expect(handler.mock.calls[0][1]).toMatchObject({
+    expect(handler.mock.calls[0][0]).toMatchObject({
       to: { type: 'player', seatID: 1, subZone: 'hand' }
     })
-    expect(handler.mock.calls[0][1]).not.toHaveProperty('seatID')
+    expect(handler.mock.calls[0][0].options).not.toHaveProperty('seatID')
     controller.destroyTrackerRoom()
   })
 

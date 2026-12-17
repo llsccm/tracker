@@ -37,6 +37,7 @@ export interface ProtocolPostMovePublicCandidate<TCard> {
 }
 export type RawMoveEventType =
   | 'noop'
+  | 'resolveConstraints'
   | 'showCards'
   | 'shuffleDiscardIntoPile'
   | 'drawKnown'

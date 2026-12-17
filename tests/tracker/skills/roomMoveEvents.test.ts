@@ -135,18 +135,56 @@ describe('Room 移动事件装饰', () => {
     expect(event.cardCount).toBe(1)
   })
 
-  it('销毁清理两类处理器，不影响其他 Room 的注册表', () => {
+  it('支持显式 priority 控制执行顺序，同优先级维持通配优先与注册顺序', () => {
+    const room = createRoom()
+    const calls: string[] = []
+    room.registerSkillPlugin({
+      id: 'late-specific',
+      spellIDs: [42],
+      priority: 10,
+      decorateMove() {
+        calls.push('late-specific')
+      }
+    })
+    room.registerSkillPlugin({
+      id: 'default-wildcard',
+      decorateMove() {
+        calls.push('default-wildcard')
+      }
+    })
+    room.registerSkillPlugin({
+      id: 'default-specific',
+      spellIDs: [42],
+      decorateMove() {
+        calls.push('default-specific')
+      }
+    })
+    room.registerSkillPlugin({
+      id: 'early-specific',
+      spellIDs: [42],
+      priority: -5,
+      decorateMove() {
+        calls.push('early-specific')
+      }
+    })
+
+    room.decorateMoveEvent(createEvent())
+    expect(calls).toEqual([
+      'early-specific',
+      'default-wildcard',
+      'default-specific',
+      'late-specific'
+    ])
+  })
+
+  it('销毁清理处理器注册表，不影响其他 Room 的注册表', () => {
     const room = createRoom()
     const otherRoom = createRoom()
-    room.registerSkillHandler(42, () => undefined)
     room.registerMoveEventHandler(42, () => undefined)
-    otherRoom.registerSkillHandler(42, () => undefined)
     otherRoom.registerMoveEventHandler(42, () => undefined)
 
     room.destroy()
-    expect(room.skillHandlers.size).toBe(0)
     expect(room.moveEventHandlers.size).toBe(0)
-    expect(otherRoom.skillHandlers.size).toBe(1)
     expect(otherRoom.moveEventHandlers.size).toBe(1)
   })
 })

@@ -99,7 +99,7 @@ Controller 每次创建 Room 后、注册座位前调用 `Game.beginPlayback()`�
 | 身份分区     | `deckIdentities`、`unlocatedIdentities`、`suspendedKnownCards`、`pileIdentityLedger` | 暗牌堆真实身份集合、未定位身份、暂停展示实体与 cohort/generation 权威账本           |
 | 推断约束     | `constraintGroups`                                                                   | 局部位置/数量约束                                                                   |
 | 技能临时账本 | GameState `tracker` scope（经 `read/ensure/set/deleteSkillState` 访问）              | 当前 Room 的技能推断状态；存储和生命周期由 GameState 统一管理                       |
-| 扩展注册表   | `RoomMoveEvents` 的技能插件、`skillHandlers` 与旧装饰入口读面                        | 技能生命周期与单牌定位扩展；随 Room 销毁，不跨局复用状态                            |
+| 扩展注册表   | `RoomMoveEvents` 的技能插件与旧装饰入口读面                                          | 技能生命周期与协议扩展；随 Room 销毁，不跨局复用状态                                |
 
 ### 派生状态与缓存
 
@@ -316,17 +316,18 @@ Room 继续负责相应的 `PileIdentityLedger` 事务和阶段顺序。
 `materialize()` 在原匿名槽上物化并回收载体、迁移约束引用；匿名手牌对账会保留范围身份需要的物理槽，
 范围落定后再接管。没有合法匿名端点的纯揭示保留范围候选，不能新增实体或覆盖另一正 ID。
 
-`RoomMoveEvents` 通过唯一 ID 注册 `RoomSkillPlugin`，重复 ID 报错。移动阶段通配插件先执行，
-再按动作技能与端点派生的旧回调技能顺序匹配，同一插件最多执行一次；`registerMoveEventHandler()` 是装饰阶段的
-兼容适配入口，只注册插件。`moveEventHandlers` 每次读取时从 `plugins` 按技能投影装饰器，
-不维护第二份注册表；单牌放置回调 `skillHandlers` 仍独立保存并由 `knownPlacement.ts` 消费。
+`RoomMoveEvents` 通过唯一 ID 注册 `RoomSkillPlugin`，重复 ID 报错；支持显式 `priority` 控制顺序
+（默认 `0`，同优先级保持通配优先与注册顺序）。移动阶段按动作技能与端点派生的回调技能匹配，同一插件最多
+执行一次；`registerMoveEventHandler()` 是装饰阶段的兼容适配入口，只注册插件。`moveEventHandlers`
+每次读取时从 `plugins` 按技能投影装饰器，不维护第二份注册表。
 `decorateMove` 只接收完整 `NormalizedMoveEvent`，不补造协议、数量或选项；
 空返回或异常保留上一事件。`beforeNormalizeMove` 返回 `defer` 立即中止；前置/协议异常向上传递，
 提交后通知逐插件隔离异常。`notifyCardsRevealed()` 广播去重后的正 ID。
 
-`dispatchSkillProtocolEvent()` 分发使用技能、目标通知、选择回复与角色数据，返回待续交移动；
-Controller 负责沿普通移动管线提交。`onDeckInitialized` 广播给插件清理相关状态，销毁统一清理
-插件及旧注册表。领域直调仍使用 `Room.moveCards()`，不隐式触发协议插件，避免内部补偿重复通知。
+`dispatchSkillProtocolEvent()` 与 `afterMoveCommitted()` 均可返回结构化意图数组
+`SkillProtocolIntent[]`（移动、揭示、协议区揭示或触发约束收敛），由 Controller 沿标准管线统一执行，
+避免技能插件重入 `room.moveCards()`。`onDeckInitialized` 广播给插件清理相关状态，销毁统一清理插件注册表。
+领域直调仍使用 `Room.moveCards()`，不隐式触发协议插件，避免内部补偿重复通知。
 测试用 `protocolMove()` 构造完整消息；协议端到端测试使用 Controller，低层阶段测试可直接调用 Room。
 
 ## 第六层：核心不变量与修改护栏
