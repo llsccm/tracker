@@ -43,7 +43,7 @@ export class HiddenMarkPlaceholders {
     })
     context.movedUnknownCards.push(...placeholderCards)
 
-    if (import.meta.env.DEV && trackerLogger.enabled !== false) {
+    if (trackerLogger.enabled !== false) {
       trackerLogger.debug('手牌暗置标记区占位移动', {
         sourceSeat: record.sourceSeat,
         targetSeat: record.targetSeat,
@@ -156,7 +156,7 @@ export class HiddenMarkPlaceholders {
     })
 
     if (materialized.length > 0) {
-      if (import.meta.env.DEV && trackerLogger.enabled !== false) {
+      if (trackerLogger.enabled !== false) {
         trackerLogger.info('暗置标记占位物化未定位身份', {
           reason,
           spellID: record.spellID,
@@ -232,7 +232,7 @@ export class HiddenMarkPlaceholders {
       recycledPlaceholderEntityIDs.push(placeholder.entityID)
     }
 
-    if (import.meta.env.DEV && trackerLogger.enabled !== false) {
+    if (trackerLogger.enabled !== false) {
       trackerLogger.debug('mark 空间守恒回收溢出匿名占位', {
         reason,
         spellID: record.spellID,
