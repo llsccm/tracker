@@ -54,7 +54,7 @@ describe('mark 空间守恒原语 reconcileMarkSpace', () => {
     const card141 = room.cardIndex.get(141)!
     record.confirmedHandCards.delete(card141)
     record.confirmedMarkCards.add(card141)
-    const changed = room.movement.hiddenMarks.bindConfirmedMarkCardToMarkSpace(
+    const changed = room.movement.hiddenMarks.resolver.bindConfirmedMarkCardToMarkSpace(
       record,
       card141,
       'test:confirm'
@@ -92,12 +92,18 @@ describe('mark 空间守恒原语 reconcileMarkSpace', () => {
       const card = room.cardIndex.get(id)!
       record.confirmedHandCards.delete(card)
       record.confirmedMarkCards.add(card)
-      room.movement.hiddenMarks.bindConfirmedMarkCardToMarkSpace(record, card, 'test:confirm')
+      room.movement.hiddenMarks.resolver.bindConfirmedMarkCardToMarkSpace(
+        record,
+        card,
+        'test:confirm'
+      )
     }
 
     // 两次确认后占位全部挤回，无负数、无残留
     expect(record.placeholderCards.size).toBe(0)
     // 幂等：再次 reconcile 不再回收
-    expect(room.movement.hiddenMarks.reconcileMarkSpace(record, 'test:idempotent')).toBe(false)
+    expect(
+      room.movement.hiddenMarks.placeholders.reconcileMarkSpace(record, 'test:idempotent')
+    ).toBe(false)
   })
 })

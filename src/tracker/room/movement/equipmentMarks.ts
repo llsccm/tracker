@@ -4,7 +4,7 @@ import {
   normalizeLocationCandidate,
   type LocationCandidateInput
 } from '@/tracker/candidate/locationCandidate'
-import type { Card } from '../../model/Card'
+import type { Card } from '@/tracker/model/Card'
 import type { CardID, SeatID, SpellID } from '@/tracker/types/primitives'
 import type { SubZoneCandidate } from '@/tracker/types/endpoints'
 import type { RoomMoveContext } from './types'

@@ -1,4 +1,4 @@
-import type { Card } from '../../model/Card'
+import type { Card } from '@/tracker/model/Card'
 import type { RoomContext } from '../contracts'
 import { trackerLogger } from '@/utils/logger'
 import { createEquipmentContainerLocationCandidate } from '@/tracker/candidate/equipmentMarkContainer'
@@ -71,7 +71,7 @@ export class HiddenMarkStore {
    * 弱推断仍然有展示价值，不能因为无法强收敛就删掉候选位置。
    */
   removeHiddenMarkConstraint(record: HiddenMarkRecord): void {
-    if (this.room.deleteConstraintGroup(record.groupID)) {
+    if (this.room.constraintGroups.delete(record.groupID)) {
       this.room.markConstraintGroupsDirty('hiddenMark:removeConstraint')
     }
   }
@@ -83,7 +83,7 @@ export class HiddenMarkStore {
   settleHiddenMarkRecord(record: HiddenMarkRecord, reason: string): void {
     if (record.confirmedHandCards.size + record.confirmedMarkCards.size < record.cards.size) return
 
-    if (trackerLogger.enabled !== false) {
+    if (import.meta.env.DEV && trackerLogger.enabled !== false) {
       trackerLogger.info('手牌暗置标记区候选账本结清', {
         spellID: record.spellID,
         sourceSeat: record.sourceSeat,

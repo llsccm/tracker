@@ -112,7 +112,7 @@ export class RoomPublicZones {
     })
 
     if (skippedCards.length > 0) {
-      if (logger.enabled !== false) {
+      if (import.meta.env.DEV && logger.enabled !== false) {
         logger.info('公共区展示跳过无法回收的实体', {
           zoneName,
           skippedIDs: skippedCards.map((card) => card.id),
@@ -180,7 +180,7 @@ export class RoomPublicZones {
     })
     this.clearCardsFromPublicZones(retiredCards)
     retiredCards.forEach((card) => {
-      this.room.releaseUnknownPlaceholderToOutside(card, reason)
+      this.room.identity.releaseUnknownPlaceholderToOutside(card, reason)
     })
     return retainedCards
   }

@@ -780,7 +780,7 @@ export class RoomIdentity {
         target.setLocationCandidates(oldLocationCandidates, 'materialize:interop:placeholder')
       }
 
-      room.movement.hiddenMarks.replaceHiddenMarkPlaceholder(existing, target)
+      room.movement.hiddenMarks.placeholders.replaceHiddenMarkPlaceholder(existing, target)
       replacePopupSpaceCard(room, existing, target)
       return
     }

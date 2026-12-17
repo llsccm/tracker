@@ -1,5 +1,5 @@
-import type { Card } from '../../model/Card'
-import type { Zone } from '../../model/Zone'
+import type { Card } from '@/tracker/model/Card'
+import type { Zone } from '@/tracker/model/Zone'
 import type { RoomContext } from '../contracts'
 import type { PublicZoneName } from '@/tracker/types/primitives'
 import { POSITION_TOP } from '@/tracker/candidate/cardPositions'
@@ -21,11 +21,11 @@ export function restorePublicSourceSlot(
     // suspended 身份没有可回填的物理区域，因此来源占位必须退出玩家区。
     // 但正 ID 暗占位的身份仍可能对应牌堆/其它暗手牌，需先退回未定位身份池。
     const placeholderCardID = placeholder.id
-    const releasedIdentityID = room.releaseUnknownPlaceholderToOutside(
+    const releasedIdentityID = room.identity.releaseUnknownPlaceholderToOutside(
       placeholder,
       'restoreUnknownPlaceholderToPreviousPublicLocation:suspended'
     )
-    if (trackerLogger.enabled !== false) {
+    if (import.meta.env.DEV && trackerLogger.enabled !== false) {
       trackerLogger.debug('暂停追踪来源占位置换后移出占位', {
         knownCardID: card.id,
         placeholderCardID,
@@ -59,7 +59,7 @@ export function restorePublicSourceSlot(
   // 找不到旧公共区同样意味着占位失去位置职责；统一走身份释放入口，
   // 避免正 ID 暗占位变成 cardIndex 中永久不可见的 outside 身份。
   const placeholderCardID = placeholder.id
-  const releasedIdentityID = room.releaseUnknownPlaceholderToOutside(
+  const releasedIdentityID = room.identity.releaseUnknownPlaceholderToOutside(
     placeholder,
     'restoreUnknownPlaceholderToPreviousPublicLocation:missingZone'
   )

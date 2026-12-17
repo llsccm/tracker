@@ -39,7 +39,7 @@ export class RoomMovementUnknownPlacement {
     if (unknownCount <= 0) return
 
     if (context.skipUnknownMovement) {
-      if (trackerLogger.enabled !== false) {
+      if (import.meta.env.DEV && trackerLogger.enabled !== false) {
         trackerLogger.debug('未知牌移动已由特殊候选逻辑接管', {
           requestedCount: unknownCount,
           fromSeat,
@@ -170,7 +170,7 @@ export class RoomMovementUnknownPlacement {
       count: unknownCount
     })
 
-    if (trackerLogger.enabled !== false) {
+    if (import.meta.env.DEV && trackerLogger.enabled !== false) {
       trackerLogger.debug('未知牌进入公共区', {
         requestedCount: unknownCount,
         takenCount,

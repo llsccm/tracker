@@ -50,7 +50,7 @@
 
 - `projection/DirtyCardLog.ts` 为快照、位置索引、模糊索引、计数器和渲染提供独立游标。倒序消费未处理后缀，世代或序号断档时回退重建；候选写入批次合并同一实体事件并保留 `previousSeats`。公共区纯状态事件只进入计数器消费集。
 
-- `PlayerSnapshot` 位于 `src/tracker/projection/playerSnapshot.ts`，独占玩家快照缓存；新实体通过 `Room.registerCardEntity()` 登记 Room 的共享创建顺序；快照提供按座位裁剪的增量读面。
+- `PlayerSnapshot` 位于 `src/tracker/projection/playerSnapshot.ts`，独占玩家快照缓存；新实体通过 `RoomIdentity.registerCardEntity()` 登记 Room 的共享创建顺序；快照提供按座位裁剪的增量读面。
 - `RoomMoveEvents` 位于 `src/tracker/room/moveEvents.ts`，维护按局隔离的技能插件注册表，统一归一化前补牌、装饰、成功提交、明牌通知、非移动协议与牌堆重建钩子；契约见 [`room.md`](room.md)。
 - `RoomIdentity` 位于 `src/tracker/room/identity.ts`，独占身份分区和账本提交，实现物化、匿名化、移动身份批处理、暂停恢复、已有身份接管和外部实体创建；Room 保留只读视图与稳定入口。
 

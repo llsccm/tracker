@@ -1,5 +1,5 @@
-import type { MoveZone } from '../../helper/moveEndpoint'
-import { isPublicZoneName } from '../../types/primitives'
+import type { MoveZone } from '@/tracker/helper/moveEndpoint'
+import { isPublicZoneName } from '@/tracker/types/primitives'
 import { trackerLogger } from '@/utils/logger'
 import { getPopupSpaceCards } from './popupSpaces'
 import {
@@ -7,7 +7,7 @@ import {
   fromPublicCandidate
 } from '@/tracker/candidate/locationCandidate'
 import { createPublicCandidate, normalizePublicPosition } from '@/tracker/candidate/publicCandidate'
-import type { Card } from '../../model/Card'
+import type { Card } from '@/tracker/model/Card'
 import { getConstraintSlotState } from '@/tracker/constraint/constraintSlots'
 import type { PlayerLocationCandidate, PublicLocationCandidate } from '@/tracker/types/endpoints'
 import type { SeatID, SpellID } from '@/tracker/types/primitives'
@@ -699,7 +699,7 @@ export class RoomMovementCandidates {
       if (!groupChanged) return
 
       if (group.expectedSlotsByLocation.size === 0) {
-        this.room.deleteConstraintGroup(groupID)
+        this.room.constraintGroups.delete(groupID)
       }
       changed = true
     })

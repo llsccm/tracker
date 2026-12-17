@@ -425,7 +425,7 @@ export class RoomConstraints {
       })
 
       if (group.cards.size === 0) {
-        this.room.deleteConstraintGroup(groupID)
+        this.room.constraintGroups.delete(groupID)
         changed = true
       }
     }

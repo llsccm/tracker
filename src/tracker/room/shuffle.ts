@@ -132,7 +132,7 @@ export class RoomShuffle {
     }
 
     if (newlySuspendedCardIDs.length > 0) {
-      if (trackerLogger.enabled !== false) {
+      if (import.meta.env.DEV && trackerLogger.enabled !== false) {
         trackerLogger.info('洗牌后暂停追踪旧牌堆世代中尚未出现的身份', {
           suspendedCardIDs: newlySuspendedCardIDs,
           activeSuspendedCardIDs: Array.from(

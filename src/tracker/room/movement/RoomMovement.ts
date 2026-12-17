@@ -75,7 +75,7 @@ export class RoomMovement {
     const toZone = getMoveZone(context.to)
 
     // 木牛流马内部牌只随 mark700 协议迁移，不随装备本体移动。
-    if (this.hiddenMarks.handleMuniuMarkMove(context)) return
+    if (this.hiddenMarks.equipment.handleMuniuMarkMove(context)) return
 
     // 暗置标记区候选会接管默认暗牌移动，避免明牌身份被未知占位吞掉。
     if (this.hiddenMarks.handleHiddenMarkMove(context)) return
@@ -173,7 +173,8 @@ export class RoomMovement {
       context.pileSelection && context.from.type === 'public' && context.from.zone === 'pile'
         ? this.room.getZone('pile')
         : undefined
-    const pileTop = context.pileSelection === 'bottomSearch' ? pile?.cards.at(-1) : undefined
+    const pileTop =
+      context.pileSelection === 'bottomSearch' ? pile?.cards[pile.cards.length - 1] : undefined
     this.unknownPlacement.move(context)
     const emptiedPile = pile?.cards.length === 0 && context.movedUnknownCards.length > 0
     if (

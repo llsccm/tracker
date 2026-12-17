@@ -52,7 +52,7 @@ describe('resolveConstraints 接入 locationIndex 增量（阶段 3）', () => {
       const suspendedSeq = room.dirtyCardSeq
       room.identity.suspendKnownCard(card, 'test-repeat')
       expect(room.dirtyCardSeq).toBe(suspendedSeq)
-      room.resumeSuspendedKnownCard(card)
+      room.identity.resumeSuspendedKnownCard(card)
       expect(card.suspended).toBe(false)
       expect(room.suspendedKnownCards.has(card)).toBe(false)
       expect(room.dirtyCardEvents.at(-1)?.detail?.type).toBe('card-resumed')

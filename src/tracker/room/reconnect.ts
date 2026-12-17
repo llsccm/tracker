@@ -108,7 +108,7 @@ export class RoomReconnect {
         continue
       }
       this.room.removeCardsFromConstraintGroups([card])
-      const releasedID = this.room.releaseUnknownPlaceholderToOutside(
+      const releasedID = this.room.identity.releaseUnknownPlaceholderToOutside(
         card,
         'reconnect:stalePlayerZone'
       )

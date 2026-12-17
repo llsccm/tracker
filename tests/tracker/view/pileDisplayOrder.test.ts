@@ -354,7 +354,7 @@ describe('牌堆展示顺序', () => {
     })
     const hiddenHandCard = takeAnonymousCard(room)
     hiddenHandCard.bindCandidates([1], 'hand')
-    room.applyPileIdentityMove({
+    room.identity.applyPileIdentityMove({
       eventType: 'move',
       fromZone: 1,
       toZone: 5,
@@ -684,7 +684,7 @@ describe('牌堆展示顺序', () => {
     expect(getSuspendedIdentityIDs(room)).toEqual([3, 11, 12, 73, 105])
 
     // 旧夹具隐含“先从牌堆物化，再按完整标记快照置换”两个事实；显式准备前一个事实。
-    room.resolvePublicKnownCards(visibleMarkIdentityIDs, {
+    room.identity.resolvePublicKnownCards(visibleMarkIdentityIDs, {
       zoneName: 'pile',
       position: POSITION_TOP
     })

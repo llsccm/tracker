@@ -9,7 +9,7 @@ import {
   getPopupSpaceID
 } from '@/tracker/helper/moveEndpoint'
 import { trackerLogger } from '@/utils/logger'
-import type { Card } from '../../model/Card'
+import type { Card } from '@/tracker/model/Card'
 import type { RoomContext } from '../contracts'
 import type { CardID, PublicZoneName, SeatID } from '@/tracker/types/primitives'
 import type { RoomMovementHiddenMarks } from './hiddenMarks'
@@ -56,7 +56,7 @@ export class RoomMovementKnownPlacement {
     if (knownCards.length === 0) {
       // 装备容器全明快照可能因来源迁座暂未物化成功；仍按协议 CardIDs 收敛弱候选。
       if (toZone === 'player') {
-        this.hiddenMarks.resolveHiddenMarkCandidatesFromObservedMarkSnapshot(context)
+        this.hiddenMarks.resolver.resolveHiddenMarkCandidatesFromObservedMarkSnapshot(context)
       }
       return null
     }
@@ -127,7 +127,7 @@ export class RoomMovementKnownPlacement {
         }
       }
 
-      this.hiddenMarks.resolveHiddenMarkCandidateFromMove(card, context)
+      this.hiddenMarks.resolver.resolveHiddenMarkCandidateFromMove(card, context)
       if (this.sources.resolveStoredSourceCandidate(card, context)) {
         resolvedSourceCardIDs.push(card.id)
       }
@@ -261,7 +261,7 @@ export class RoomMovementKnownPlacement {
       return
     }
     if (toZone === 'player') {
-      this.hiddenMarks.resolveHiddenMarkCandidatesFromObservedMarkSnapshot(context)
+      this.hiddenMarks.resolver.resolveHiddenMarkCandidatesFromObservedMarkSnapshot(context)
 
       if (!isUnconstrainedPileToHand(context)) {
         this.room.createConstraintGroup({
@@ -274,7 +274,7 @@ export class RoomMovementKnownPlacement {
         })
       }
 
-      if (trackerLogger.enabled !== false) {
+      if (import.meta.env.DEV && trackerLogger.enabled !== false) {
         trackerLogger.debug('已知牌进入玩家区', {
           cardIDs: knownCards.map((card) => card.id),
           targetSeats,
@@ -300,7 +300,7 @@ export class RoomMovementKnownPlacement {
 
     context.publicMovedCards.push(...knownCards)
 
-    if (trackerLogger.enabled !== false) {
+    if (import.meta.env.DEV && trackerLogger.enabled !== false) {
       trackerLogger.debug('已知牌进入公共区', {
         cardIDs: knownCards.map((card) => card.id),
         toZone,
@@ -433,7 +433,7 @@ export class RoomMovementKnownPlacement {
         // 与 swap 路径一致：确定明牌槽不能被占位污染；公共候选槽可继续承载。
         const keepPreviousPosition = this.sources.hasPublicCandidateAt(card, zoneID)
         restorePublicSourceSlot(this.room, card, placeholder, zoneID, keepPreviousPosition)
-        this.hiddenMarks.removeHiddenMarkPlaceholder(placeholder)
+        this.hiddenMarks.placeholders.removeHiddenMarkPlaceholder(placeholder)
         repairedResidues?.push({
           zoneID,
           ...details,

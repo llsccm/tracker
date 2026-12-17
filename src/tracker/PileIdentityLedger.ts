@@ -70,40 +70,14 @@ const HISTORY_DEPENDENT_WARNINGS = new Set([
  * 本地代表顺序制造精确信息。
  */
 export class PileIdentityLedger {
-  private state: PileIdentityLedgerState = {
-    revision: 0,
-    generation: 0,
-    identityUniverse: new Set(),
-    locatedIdentityIDs: new Set(),
-    knownPileIdentityIDs: new Set(),
-    knownDiscardIdentityIDs: new Set(),
-    previousDiscardCount: 0,
-    cohorts: []
-  }
-  get revision(): PileIdentityLedgerView['revision'] {
-    return this.state.revision
-  }
-  get generation(): PileIdentityLedgerView['generation'] {
-    return this.state.generation
-  }
-  get identityUniverse(): PileIdentityLedgerView['identityUniverse'] {
-    return this.state.identityUniverse
-  }
-  get locatedIdentityIDs(): PileIdentityLedgerView['locatedIdentityIDs'] {
-    return this.state.locatedIdentityIDs
-  }
-  get knownPileIdentityIDs(): PileIdentityLedgerView['knownPileIdentityIDs'] {
-    return this.state.knownPileIdentityIDs
-  }
-  get knownDiscardIdentityIDs(): PileIdentityLedgerView['knownDiscardIdentityIDs'] {
-    return this.state.knownDiscardIdentityIDs
-  }
-  get previousDiscardCount(): PileIdentityLedgerView['previousDiscardCount'] {
-    return this.state.previousDiscardCount
-  }
-  get cohorts(): PileIdentityLedgerView['cohorts'] {
-    return this.state.cohorts
-  }
+  revision = 0
+  generation = 0
+  identityUniverse = new Set<CardID>()
+  locatedIdentityIDs = new Set<CardID>()
+  knownPileIdentityIDs = new Set<CardID>()
+  knownDiscardIdentityIDs = new Set<CardID>()
+  previousDiscardCount = 0
+  cohorts: PileIdentityCohort[] = []
 
   constructor(readonly isFullTracking: () => boolean = () => true) {}
 
@@ -114,14 +88,14 @@ export class PileIdentityLedger {
 
   initialize(cardIDs: readonly CardID[]): void {
     const identities = normalizeIDs(cardIDs)
-    this.state.revision += 1
-    this.state.generation = 0
-    this.state.identityUniverse = new Set(identities)
-    this.state.locatedIdentityIDs.clear()
-    this.state.knownPileIdentityIDs.clear()
-    this.state.knownDiscardIdentityIDs.clear()
-    this.state.previousDiscardCount = 0
-    this.state.cohorts =
+    this.revision += 1
+    this.generation = 0
+    this.identityUniverse = new Set(identities)
+    this.locatedIdentityIDs.clear()
+    this.knownPileIdentityIDs.clear()
+    this.knownDiscardIdentityIDs.clear()
+    this.previousDiscardCount = 0
+    this.cohorts =
       identities.length === 0
         ? []
         : [
@@ -143,8 +117,8 @@ export class PileIdentityLedger {
 
     return this.commit('register:ambiguousOutsideGroup', () => {
       identities.forEach((cardID) => this.prepareIdentityForPile(cardID))
-      this.state.cohorts.push({
-        generation: this.state.generation,
+      this.cohorts.push({
+        generation: this.generation,
         candidateIdentityIDs: new Set(identities),
         remainingPileCount: 0
       })
@@ -179,7 +153,7 @@ export class PileIdentityLedger {
 
       if (move.eventType === 'noop') {
         this.confirmVisiblePileIdentitiesInternal(move.visiblePileIdentityIDsAfter)
-        this.state.previousDiscardCount = normalizeCount(move.discardCountAfter)
+        this.previousDiscardCount = normalizeCount(move.discardCountAfter)
         return
       }
 
@@ -188,7 +162,7 @@ export class PileIdentityLedger {
         this.applyShuffleInternal(move.pileCountAfter, shuffleTransition)
         this.confirmVisiblePileIdentitiesInternal(move.visiblePileIdentityIDsAfter)
         this.reconcilePileCountInternal(move.pileCountAfter)
-        this.state.previousDiscardCount = normalizeCount(move.discardCountAfter)
+        this.previousDiscardCount = normalizeCount(move.discardCountAfter)
         return
       }
 
@@ -202,14 +176,14 @@ export class PileIdentityLedger {
           this.insertKnownInternal(cardIDs, cardIDs.length, POSITION_RANDOM)
           this.confirmVisiblePileIdentitiesInternal(move.visiblePileIdentityIDsAfter)
           this.reconcilePileCountInternal(move.pileCountAfter)
-          this.state.previousDiscardCount = normalizeCount(move.discardCountAfter)
+          this.previousDiscardCount = normalizeCount(move.discardCountAfter)
           return
         }
         // 同区展示只把身份从未决 cohort 提升为已知牌堆身份，不消费物理牌堆数量。
         cardIDs.forEach((cardID) => this.revealIdentityInPileInternal(cardID))
         this.confirmVisiblePileIdentitiesInternal(move.visiblePileIdentityIDsAfter)
         this.reconcilePileCountInternal(move.pileCountAfter)
-        this.state.previousDiscardCount = normalizeCount(move.discardCountAfter)
+        this.previousDiscardCount = normalizeCount(move.discardCountAfter)
         return
       }
 
@@ -246,15 +220,15 @@ export class PileIdentityLedger {
       }
 
       if (move.fromZone === 2) {
-        cardIDs.forEach((cardID) => this.state.knownDiscardIdentityIDs.delete(cardID))
+        cardIDs.forEach((cardID) => this.knownDiscardIdentityIDs.delete(cardID))
       }
       if (move.toZone === 2) {
-        cardIDs.forEach((cardID) => this.state.knownDiscardIdentityIDs.add(cardID))
+        cardIDs.forEach((cardID) => this.knownDiscardIdentityIDs.add(cardID))
       }
 
       this.confirmVisiblePileIdentitiesInternal(move.visiblePileIdentityIDsAfter)
       this.reconcilePileCountInternal(move.pileCountAfter)
-      this.state.previousDiscardCount = normalizeCount(move.discardCountAfter)
+      this.previousDiscardCount = normalizeCount(move.discardCountAfter)
     })
 
     if (import.meta.env.DEV) {
@@ -278,15 +252,15 @@ export class PileIdentityLedger {
         // discard / outside 都已离开牌堆候选集合；差别只在是否仍是可枚举的弃牌身份。
         this.revealIdentityOutsidePileInternal(cardID)
         if (reveal.location === 'discard') {
-          this.state.knownDiscardIdentityIDs.add(cardID)
+          this.knownDiscardIdentityIDs.add(cardID)
           return
         }
 
         // 只有实体位置明确落在 pile、discard 之外时，才有证据撤销已知弃牌身份。
-        this.state.knownDiscardIdentityIDs.delete(cardID)
+        this.knownDiscardIdentityIDs.delete(cardID)
       })
       this.reconcilePileCountInternal(reveal.pileCountAfter)
-      this.state.previousDiscardCount = normalizeCount(reveal.discardCountAfter)
+      this.previousDiscardCount = normalizeCount(reveal.discardCountAfter)
     })
 
     if (import.meta.env.DEV) {
@@ -309,7 +283,7 @@ export class PileIdentityLedger {
   /** 放弃指定明牌的定位，转回未定位批次；不改变牌堆物理张数。 */
   anonymizeKnownPileIdentities(cardIDs: readonly CardID[], reason: string): void {
     const identities = normalizeIDs(cardIDs).filter((cardID) =>
-      this.state.knownPileIdentityIDs.has(cardID)
+      this.knownPileIdentityIDs.has(cardID)
     )
     if (identities.length === 0) return
 
@@ -324,23 +298,18 @@ export class PileIdentityLedger {
     // 展示到具体区域。实际洗牌会用本快照关闭旧世代：暗实体先退回匿名物理槽，身份本身
     // 转入 suspended 展示，等待后续协议再次明确出现。
     const identityIDs = new Set<CardID>()
-    this.state.cohorts.forEach((cohort) => {
+    this.cohorts.forEach((cohort) => {
       cohort.candidateIdentityIDs.forEach((cardID) => identityIDs.add(cardID))
     })
     return normalizeIDs(Array.from(identityIDs))
   }
 
   private createShuffleTransition(move: PileIdentityLedgerMove): PileIdentityShuffleTransition {
-    const discardCountBefore = normalizeCount(
-      move.discardCountBefore ?? this.state.previousDiscardCount
-    )
+    const discardCountBefore = normalizeCount(move.discardCountBefore ?? this.previousDiscardCount)
     const recycledIdentityIDs = normalizeIDs(
-      move.knownDiscardIdentityIDsBefore ?? [...this.state.knownDiscardIdentityIDs]
+      move.knownDiscardIdentityIDsBefore ?? [...this.knownDiscardIdentityIDs]
     )
-    const closesGeneration = !isInitialPileShuffle(
-      discardCountBefore,
-      this.state.identityUniverse.size
-    )
+    const closesGeneration = !isInitialPileShuffle(discardCountBefore, this.identityUniverse.size)
     const ambiguousDiscardRecycleGroups = (move.ambiguousDiscardRecycleGroups ?? [])
       .map((group) => ({
         candidateIdentityIDs: normalizeIDs(group.candidateIdentityIDs),
@@ -375,12 +344,12 @@ export class PileIdentityLedger {
     const recycledIdentityIDs = transition.recycledIdentityIDs
     const ambiguousDiscardRecycleGroups = transition.ambiguousDiscardRecycleGroups
     if (!this.isFullTracking()) {
-      if (transition.closesGeneration) this.state.generation += 1
+      if (transition.closesGeneration) this.generation += 1
       recycledIdentityIDs.forEach((cardID) => this.prepareIdentityForPile(cardID))
       ambiguousDiscardRecycleGroups.forEach((group) => {
         group.candidateIdentityIDs.forEach((cardID) => this.prepareIdentityForPile(cardID))
       })
-      this.state.knownDiscardIdentityIDs.clear()
+      this.knownDiscardIdentityIDs.clear()
       this.degradeToSingleCohortInternal(pileCountAfter)
       return
     }
@@ -402,8 +371,8 @@ export class PileIdentityLedger {
         recycledIdentityIDs.forEach((cardID) => this.prepareIdentityForPile(cardID))
         // 协议可能把全部匿名获得后的剩余量校正为零，仍需保留这些身份的零张候选批次。
         if (recycledIdentityIDs.length > 0) {
-          this.state.cohorts.push({
-            generation: this.state.generation,
+          this.cohorts.push({
+            generation: this.generation,
             candidateIdentityIDs: new Set(recycledIdentityIDs),
             remainingPileCount: Math.min(discardCountBefore, recycledIdentityIDs.length)
           })
@@ -412,13 +381,13 @@ export class PileIdentityLedger {
           const identities = normalizeIDs(group.candidateIdentityIDs)
           identities.forEach((cardID) => this.prepareIdentityForPile(cardID))
           if (identities.length === 0) return
-          this.state.cohorts.push({
-            generation: this.state.generation,
+          this.cohorts.push({
+            generation: this.generation,
             candidateIdentityIDs: new Set(identities),
             remainingPileCount: Math.min(normalizeCount(group.recycledCount), identities.length)
           })
         })
-        this.state.knownDiscardIdentityIDs.clear()
+        this.knownDiscardIdentityIDs.clear()
       }
       this.reconcilePileCountInternal(pileCountAfter)
       return
@@ -428,9 +397,7 @@ export class PileIdentityLedger {
     // Room 会随机打乱本次全部回收牌，已知弃牌和模糊回收组没有可证明的牌底相对顺序；
     // 因此合并为同一 generation 的无序总基数，底摸只能消费这个聚合 cohort。
     let recycledCohort =
-      this.state.cohorts[0]?.generation === this.state.generation
-        ? this.state.cohorts[0]
-        : undefined
+      this.cohorts[0]?.generation === this.generation ? this.cohorts[0] : undefined
     ambiguousDiscardRecycleGroups.forEach((group) => {
       const identities = normalizeIDs(group.candidateIdentityIDs)
       identities.forEach((cardID) => this.prepareIdentityForPile(cardID))
@@ -439,11 +406,11 @@ export class PileIdentityLedger {
       const recycledCount = Math.min(normalizeCount(group.recycledCount), identities.length)
       if (!recycledCohort) {
         recycledCohort = {
-          generation: this.state.generation,
+          generation: this.generation,
           candidateIdentityIDs: new Set(identities),
           remainingPileCount: recycledCount
         }
-        this.state.cohorts.unshift(recycledCohort)
+        this.cohorts.unshift(recycledCohort)
         return
       }
 
@@ -455,7 +422,7 @@ export class PileIdentityLedger {
         targetCohort.candidateIdentityIDs.size
       )
     })
-    this.state.knownDiscardIdentityIDs.clear()
+    this.knownDiscardIdentityIDs.clear()
 
     if (anonymousDiscardCount > 0) {
       // 匿名弃牌洗回后无法区分新旧世代边界，只保留“总共有多少暗身份在牌堆”。
@@ -483,15 +450,12 @@ export class PileIdentityLedger {
     // cohort 按牌底到牌顶存储：底摸正序消费，默认牌顶摸倒序消费。
     const indexes =
       position === POSITION_BOTTOM
-        ? Array.from({ length: this.state.cohorts.length }, (_, index) => index)
-        : Array.from(
-            { length: this.state.cohorts.length },
-            (_, index) => this.state.cohorts.length - 1 - index
-          )
+        ? Array.from({ length: this.cohorts.length }, (_, index) => index)
+        : Array.from({ length: this.cohorts.length }, (_, index) => this.cohorts.length - 1 - index)
 
     for (const index of indexes) {
       if (remaining === 0) break
-      const cohort = this.state.cohorts[index]
+      const cohort = this.cohorts[index]
       const consumed = Math.min(cohort.remainingPileCount, remaining)
       cohort.remainingPileCount -= consumed
       remaining -= consumed
@@ -507,9 +471,7 @@ export class PileIdentityLedger {
   }
 
   private consumeAnonymousTopRangeInternal(count: number): void {
-    const activeCohortCount = this.state.cohorts.filter(
-      (cohort) => cohort.remainingPileCount > 0
-    ).length
+    const activeCohortCount = this.cohorts.filter((cohort) => cohort.remainingPileCount > 0).length
     if (activeCohortCount > 1) {
       // 协议只说明“牌顶范围内获得”，未提供范围宽度；多个活动批次时无法证明范围未跨界。
       this.degradeToSingleCohortInternal(this.getAccountedPileCount())
@@ -520,10 +482,10 @@ export class PileIdentityLedger {
   private revealIdentityFromPileInternal(cardID: CardID): void {
     if (!(cardID > 0)) return
 
-    this.state.identityUniverse.add(cardID)
-    this.state.locatedIdentityIDs.add(cardID)
+    this.identityUniverse.add(cardID)
+    this.locatedIdentityIDs.add(cardID)
 
-    if (this.state.knownPileIdentityIDs.delete(cardID)) return
+    if (this.knownPileIdentityIDs.delete(cardID)) return
     const cohort = this.findIdentityCohort(cardID)
     if (!cohort) {
       this.warn('revealed-pile-identity-without-cohort', { cardID: cardID })
@@ -543,10 +505,10 @@ export class PileIdentityLedger {
   private revealIdentityOutsidePileInternal(cardID: CardID): void {
     if (!(cardID > 0)) return
 
-    this.state.identityUniverse.add(cardID)
-    this.state.locatedIdentityIDs.add(cardID)
+    this.identityUniverse.add(cardID)
+    this.locatedIdentityIDs.add(cardID)
 
-    if (this.state.knownPileIdentityIDs.delete(cardID)) return
+    if (this.knownPileIdentityIDs.delete(cardID)) return
     const cohort = this.findIdentityCohort(cardID)
     if (!cohort) return
 
@@ -561,10 +523,10 @@ export class PileIdentityLedger {
   }
 
   private revealIdentityInPileInternal(cardID: CardID): void {
-    if (!(cardID > 0) || this.state.knownPileIdentityIDs.has(cardID)) return
+    if (!(cardID > 0) || this.knownPileIdentityIDs.has(cardID)) return
 
-    this.state.identityUniverse.add(cardID)
-    this.state.locatedIdentityIDs.add(cardID)
+    this.identityUniverse.add(cardID)
+    this.locatedIdentityIDs.add(cardID)
 
     const cohort = this.findIdentityCohort(cardID)
     if (cohort) {
@@ -574,7 +536,7 @@ export class PileIdentityLedger {
       cohort.candidateIdentityIDs.delete(cardID)
       this.removeEmptyCohorts()
     }
-    this.state.knownPileIdentityIDs.add(cardID)
+    this.knownPileIdentityIDs.add(cardID)
   }
 
   private confirmVisiblePileIdentitiesInternal(cardIDs: readonly CardID[] | undefined): void {
@@ -633,21 +595,21 @@ export class PileIdentityLedger {
   }
 
   private prepareIdentityForPile(cardID: CardID): void {
-    this.state.identityUniverse.add(cardID)
-    this.state.locatedIdentityIDs.delete(cardID)
-    this.state.knownDiscardIdentityIDs.delete(cardID)
-    this.state.knownPileIdentityIDs.delete(cardID)
+    this.identityUniverse.add(cardID)
+    this.locatedIdentityIDs.delete(cardID)
+    this.knownDiscardIdentityIDs.delete(cardID)
+    this.knownPileIdentityIDs.delete(cardID)
     this.removeIdentityFromCohorts(cardID, false)
   }
 
   private rotateFromDiscardInternal(cardIDs: readonly CardID[]): void {
     const identities = normalizeIDs(cardIDs)
     identities.forEach((cardID) => this.prepareIdentityForPile(cardID))
-    this.state.generation += 1
+    this.generation += 1
     if (identities.length > 0) {
       // 洗回弃牌位于剩余牌堆下方，因此新 generation 插入数组牌底端。
-      this.state.cohorts.unshift({
-        generation: this.state.generation,
+      this.cohorts.unshift({
+        generation: this.generation,
         candidateIdentityIDs: new Set(identities),
         remainingPileCount: identities.length
       })
@@ -660,7 +622,7 @@ export class PileIdentityLedger {
       return
     }
     const targetPileCount = normalizeCount(pileCountAfter)
-    const targetHiddenCount = Math.max(0, targetPileCount - this.state.knownPileIdentityIDs.size)
+    const targetHiddenCount = Math.max(0, targetPileCount - this.knownPileIdentityIDs.size)
     if (targetHiddenCount === this.getHiddenPileSlotCount()) return
     // 协议物理张数优先；出现差异时丢弃批次边界，但不丢弃身份全集。
     this.degradeToSingleCohortInternal(targetPileCount)
@@ -672,7 +634,7 @@ export class PileIdentityLedger {
 
     const targetHiddenCount = Math.max(
       0,
-      normalizeCount(pileCountAfter) - this.state.knownPileIdentityIDs.size
+      normalizeCount(pileCountAfter) - this.knownPileIdentityIDs.size
     )
     merged.remainingPileCount = this.isFullTracking()
       ? Math.min(targetHiddenCount, merged.candidateIdentityIDs.size)
@@ -687,9 +649,8 @@ export class PileIdentityLedger {
 
   private addUnresolvedUniverseToCohort(cohort: PileIdentityCohort): void {
     // “未决”包含 remainingPileCount 为 0 的 cohort 成员；只排除已有具体位置或已知在堆身份。
-    this.state.identityUniverse.forEach((cardID) => {
-      if (this.state.locatedIdentityIDs.has(cardID) || this.state.knownPileIdentityIDs.has(cardID))
-        return
+    this.identityUniverse.forEach((cardID) => {
+      if (this.locatedIdentityIDs.has(cardID) || this.knownPileIdentityIDs.has(cardID)) return
       cohort.candidateIdentityIDs.add(cardID)
     })
   }
@@ -697,15 +658,15 @@ export class PileIdentityLedger {
   private mergeAllCohortsInternal(): PileIdentityCohort {
     // 合并只丢失批次边界，候选身份并集与在堆名额总和必须保持守恒。
     const merged: PileIdentityCohort = {
-      generation: this.state.generation,
+      generation: this.generation,
       candidateIdentityIDs: new Set(),
       remainingPileCount: 0
     }
-    this.state.cohorts.forEach((cohort) => {
+    this.cohorts.forEach((cohort) => {
       cohort.candidateIdentityIDs.forEach((cardID) => merged.candidateIdentityIDs.add(cardID))
       merged.remainingPileCount += cohort.remainingPileCount
     })
-    this.state.cohorts = [merged]
+    this.cohorts = [merged]
     return merged
   }
 
@@ -726,11 +687,11 @@ export class PileIdentityLedger {
   }
 
   private findIdentityCohort(cardID: CardID): PileIdentityCohort | undefined {
-    return this.state.cohorts.find((cohort) => cohort.candidateIdentityIDs.has(cardID))
+    return this.cohorts.find((cohort) => cohort.candidateIdentityIDs.has(cardID))
   }
 
   private removeEmptyCohorts(): void {
-    this.state.cohorts = this.state.cohorts.filter(
+    this.cohorts = this.cohorts.filter(
       (cohort) =>
         cohort.candidateIdentityIDs.size > 0 ||
         (!this.isFullTracking() && cohort.remainingPileCount > 0)
@@ -738,11 +699,11 @@ export class PileIdentityLedger {
   }
 
   getHiddenPileSlotCount(): number {
-    return this.state.cohorts.reduce((sum, cohort) => sum + cohort.remainingPileCount, 0)
+    return this.cohorts.reduce((sum, cohort) => sum + cohort.remainingPileCount, 0)
   }
 
   getAccountedPileCount(): number {
-    return this.state.knownPileIdentityIDs.size + this.getHiddenPileSlotCount()
+    return this.knownPileIdentityIDs.size + this.getHiddenPileSlotCount()
   }
 
   private commit(reason: string, update: () => void): boolean {
@@ -751,10 +712,10 @@ export class PileIdentityLedger {
     try {
       update()
       if (import.meta.env.DEV) assertInternalState(this, reason)
-      this.state.revision += 1
+      this.revision += 1
       return true
     } catch (error) {
-      this.state = previous
+      Object.assign(this, previous)
       this.warn('transaction-rollback', { reason, error })
       return false
     }

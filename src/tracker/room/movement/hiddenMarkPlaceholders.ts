@@ -1,4 +1,4 @@
-import type { Card } from '../../model/Card'
+import type { Card } from '@/tracker/model/Card'
 import type { RoomContext } from '../contracts'
 import type { CardID } from '@/tracker/types/primitives'
 
@@ -109,7 +109,7 @@ export class HiddenMarkPlaceholders {
       // 否则它会落入 outside/REMOVED 并从后续洗牌的身份差集中消失。
       this.room.removeCardsFromConstraintGroups([card])
       const placeholderCardID = card.id
-      this.room.releaseUnknownPlaceholderToOutside(
+      this.room.identity.releaseUnknownPlaceholderToOutside(
         card,
         'clearHiddenMarkPlaceholdersForObservedSnapshot'
       )

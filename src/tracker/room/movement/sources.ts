@@ -1,4 +1,4 @@
-import { restorePublicSourceSlot, insertUnknownPlaceholderIntoPile } from './publicSourceSlots'
+import { restorePublicSourceSlot } from './publicSourceSlots'
 import {
   getMoveMarkSpellID,
   getMoveSeat,
@@ -8,8 +8,7 @@ import {
   getMovePosition
 } from '@/tracker/helper/moveEndpoint'
 import { POSITION_BOTTOM, POSITION_TOP } from '@/tracker/candidate/cardPositions'
-import type { Card } from '../../model/Card'
-import type { Zone } from '../../model/Zone'
+import type { Card } from '@/tracker/model/Card'
 import { MOVE_TYPE } from '@/tracker/protocol/MoveEventNormalizer'
 import type { RoomContext } from '../contracts'
 import type { PlayerLocationCandidate } from '@/tracker/types/endpoints'
@@ -20,8 +19,8 @@ import type {
   SpellID,
   SubZone
 } from '@/tracker/types/primitives'
-import { isPublicZoneName } from '../../types/primitives'
-import type { CardLocation } from '../../types/primitives'
+import { isPublicZoneName } from '@/tracker/types/primitives'
+import type { CardLocation } from '@/tracker/types/primitives'
 import { trackerLogger } from '@/utils/logger'
 import type { HiddenMarkPlaceholders } from './hiddenMarkPlaceholders'
 import {
@@ -483,14 +482,6 @@ export class RoomMovementSources {
     return card.locationCandidates.some(
       (candidate) => candidate.type === 'public' && candidate.zone === zoneID
     )
-  }
-
-  /**
-   * 把无公共候选的暗占位放回牌堆时，避免盖住已确认的牌堆顶明牌段。
-   * 全是明牌时保持旧语义：占位落到牌顶。
-   */
-  insertUnknownPlaceholderIntoPile(zone: Zone, placeholder: Card): void {
-    insertUnknownPlaceholderIntoPile(zone, placeholder)
   }
 
   /**

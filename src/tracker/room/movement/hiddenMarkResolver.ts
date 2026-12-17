@@ -1,4 +1,4 @@
-import type { Card } from '../../model/Card'
+import type { Card } from '@/tracker/model/Card'
 import type { RoomContext } from '../contracts'
 import type { CardID, SeatID } from '@/tracker/types/primitives'
 import type { LocationCandidate, PlayerLocationCandidate } from '@/tracker/types/endpoints'
@@ -8,11 +8,7 @@ import { getMoveSubZone, getMoveMarkSpellID, getMoveSeat } from '@/tracker/helpe
 import { getEquipmentMarkContainerByMarkSpellID } from '@/tracker/candidate/equipmentMarkContainer'
 import { createLocationCandidateKey } from '@/tracker/candidate/locationCandidate'
 import { getCardPlayerLocationCandidates } from './sourceQueries'
-import {
-  getEquipmentMarkSeatChange,
-  getObservedEquipmentMarkSnapshot,
-  type ObservedEquipmentMarkSnapshot
-} from './equipmentMarks'
+import { getEquipmentMarkSeatChange, getObservedEquipmentMarkSnapshot } from './equipmentMarks'
 import { createHiddenMarkTargetLocationCandidate } from './hiddenMarkStore'
 import type { HiddenMarkStore } from './hiddenMarkStore'
 import type { HiddenMarkPlaceholders } from './hiddenMarkPlaceholders'
@@ -276,7 +272,7 @@ export class HiddenMarkResolver {
         this.bindConfirmedMarkCardToMarkSpace(record, card, 'hiddenMark:fullHandReveal', true)
         changed = true
 
-        if (trackerLogger.enabled !== false) {
+        if (import.meta.env.DEV && trackerLogger.enabled !== false) {
           trackerLogger.info('整手完整揭示反向收敛木马候选', {
             spellID: record.spellID,
             sourceSeat: record.sourceSeat,
@@ -336,7 +332,7 @@ export class HiddenMarkResolver {
         changed =
           this.bindConfirmedMarkCardToMarkSpace(record, card, 'hiddenMark:confirmedMark', true) ||
           changed
-        if (trackerLogger.enabled !== false) {
+        if (import.meta.env.DEV && trackerLogger.enabled !== false) {
           trackerLogger.info('手牌暗置标记区候选确认进标记', {
             spellID: record.spellID,
             sourceSeat: record.sourceSeat,
@@ -367,7 +363,7 @@ export class HiddenMarkResolver {
         if (card.hasLocationCandidate(candidate)) {
           changed = card.resolveLocationCandidate(candidate, 'hiddenMark:confirmedHand') || changed
         }
-        if (trackerLogger.enabled !== false) {
+        if (import.meta.env.DEV && trackerLogger.enabled !== false) {
           trackerLogger.info('手牌暗置标记区候选确认回手牌', {
             spellID: record.spellID,
             sourceSeat: record.sourceSeat,
@@ -386,14 +382,6 @@ export class HiddenMarkResolver {
     })
 
     return changed
-  }
-
-  /**
-   * 识别单一目标座位、无暗牌且已知 ID 数量完整的装备标记区快照。
-   * 返回标记 ID 和观测承载座位；普通标记或不完整快照返回 null，不修改状态。
-   */
-  getObservedEquipmentMarkSnapshot(context: RoomMoveContext): ObservedEquipmentMarkSnapshot | null {
-    return getObservedEquipmentMarkSnapshot(context)
   }
 
   /**
@@ -489,7 +477,7 @@ export class HiddenMarkResolver {
       return false
     })
 
-    if (trackerLogger.enabled !== false) {
+    if (import.meta.env.DEV && trackerLogger.enabled !== false) {
       trackerLogger.info('手牌暗置标记区候选按可见装备容器快照收敛', {
         spellID: markSpellID,
         targetSeat: observedSeat,

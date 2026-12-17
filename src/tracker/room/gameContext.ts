@@ -12,5 +12,4 @@ export interface GameRoomContext extends SkillStateHost {
   readonly size: number
   readonly mySeatID: SeatID | undefined
   getPlayer(seatID: SeatID): Player | undefined
-  getMyDisplayID(): number | undefined
 }

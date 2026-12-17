@@ -202,7 +202,14 @@ export class TrackerController {
       const normalizedEvent = normalizeMoveEvent(patched, raw, skillRules.sameZoneShowMode)
 
       if (import.meta.env.DEV && this.controllerLogger.enabled !== false) {
-        this.warnHandSubZoneConflict(readyRoom, normalizedEvent, raw, patched)
+        warnHandSubZoneConflict(
+          readyRoom,
+          normalizedEvent,
+          raw,
+          patched,
+          this.controllerLogger,
+          this.summarizeProtocolMove
+        )
       }
       if (this.controllerLogger.enabled !== false) {
         this.controllerLogger.debug(
@@ -213,7 +220,7 @@ export class TrackerController {
 
       const event = readyRoom.decorateMoveEvent(normalizedEvent)
 
-      if (this.controllerLogger.enabled !== false) {
+      if (import.meta.env.DEV && this.controllerLogger.enabled !== false) {
         this.controllerLogger.debug('移动事件装饰完成', {
           before: summarizeMoveEvent(normalizedEvent, MOVE_EVENT_SUMMARY_OPTIONS),
           after: summarizeMoveEvent(event, MOVE_EVENT_SUMMARY_OPTIONS)
@@ -238,49 +245,33 @@ export class TrackerController {
         return
       }
 
-      if (event.type === 'resolveConstraints') {
-        if (this.controllerLogger.enabled !== false) {
-          this.controllerLogger.info(
-            '移动事件分支: resolveConstraints',
-            summarizeMoveEvent(event, MOVE_EVENT_SUMMARY_OPTIONS)
-          )
-        }
+      const branch =
+        event.type === 'resolveConstraints' ||
+        event.type === 'revealPublicCandidate' ||
+        event.type === 'showCards' ||
+        event.type === 'shuffleDiscardIntoPile'
+          ? event.type
+          : 'moveCards'
+      if (this.controllerLogger.enabled !== false) {
+        this.controllerLogger.info(
+          `移动事件分支: ${branch}`,
+          summarizeMoveEvent(event, MOVE_EVENT_SUMMARY_OPTIONS)
+        )
+      }
+
+      if (branch === 'resolveConstraints') {
         readyRoom.resolveConstraints()
         this.controllerView.scheduleRender()
         return
       }
 
-      if (event.type === 'revealPublicCandidate') {
-        if (this.controllerLogger.enabled !== false) {
-          this.controllerLogger.info(
-            '移动事件分支: revealPublicCandidate',
-            summarizeMoveEvent(event, MOVE_EVENT_SUMMARY_OPTIONS)
-          )
-        }
+      if (branch === 'revealPublicCandidate') {
         if (!this.revealService.revealPublicCandidateCards(readyRoom, event)) return
-      } else if (event.type === 'showCards') {
-        if (this.controllerLogger.enabled !== false) {
-          this.controllerLogger.info(
-            '移动事件分支: showCards',
-            summarizeMoveEvent(event, MOVE_EVENT_SUMMARY_OPTIONS)
-          )
-        }
+      } else if (branch === 'showCards') {
         if (!this.revealService.showTrackerCards(readyRoom, event)) return
-      } else if (event.type === 'shuffleDiscardIntoPile') {
-        if (this.controllerLogger.enabled !== false) {
-          this.controllerLogger.info(
-            '移动事件分支: shuffleDiscardIntoPile',
-            summarizeMoveEvent(event, MOVE_EVENT_SUMMARY_OPTIONS)
-          )
-        }
+      } else if (branch === 'shuffleDiscardIntoPile') {
         readyRoom.shufflePile({ cardCount: event.cardCount })
       } else {
-        if (this.controllerLogger.enabled !== false) {
-          this.controllerLogger.info(
-            '移动事件分支: moveCards',
-            summarizeMoveEvent(event, MOVE_EVENT_SUMMARY_OPTIONS)
-          )
-        }
         const moveCompleted = readyRoom.moveCards(event.cardIDs, {
           from: event.from,
           to: event.to,
@@ -370,38 +361,6 @@ export class TrackerController {
     }
   }
 
-  private warnHandSubZoneConflict(
-    readyRoom: Room,
-    normalizedEvent: NormalizedMoveEvent,
-    raw: Readonly<RawMoveCardEvent>,
-    patched: PatchedMoveCardFields
-  ): void {
-    // 来源区域由协议给出；本地代表子区可能仍为 mark，不能覆盖 hand/mark 完整位置候选。
-    if (getMoveSubZone(normalizedEvent.from) !== 'hand') return
-    normalizedEvent.cardIDs.forEach((cardID) => {
-      const card = readyRoom.cardIndex.get(cardID)
-      if (
-        !card ||
-        card.suspended ||
-        card.hasLocationCandidates() ||
-        card.resolvedSeat !== getMoveSeat(normalizedEvent.from) ||
-        (card.subZone !== 'equip' && card.subZone !== 'judge' && card.subZone !== 'mark')
-      ) {
-        return
-      }
-
-      this.controllerLogger.warn('协议手牌来源与本地确定子区冲突，仍按协议处理', {
-        cardID,
-        fromSeatID: getMoveSeat(normalizedEvent.from),
-        fromSubZone: getMoveSubZone(normalizedEvent.from),
-        localSubZone: card.subZone,
-        localSpellID: card.spellID,
-        raw: this.summarizeProtocolMove(raw),
-        patched: this.summarizeProtocolMove(patched)
-      })
-    })
-  }
-
   /** 移动日志摘要只保留协议定位字段，避免日志里展开完整原始对象。 */
   private summarizeProtocolMove(msg: RawMoveCardEvent) {
     return {
@@ -419,4 +378,38 @@ export class TrackerController {
       SpellID: msg.SpellID
     }
   }
+}
+
+function warnHandSubZoneConflict(
+  readyRoom: Room,
+  normalizedEvent: NormalizedMoveEvent,
+  raw: Readonly<RawMoveCardEvent>,
+  patched: PatchedMoveCardFields,
+  logger: Required<TrackerLogger>,
+  summarizeProtocolMove: (msg: RawMoveCardEvent) => Record<string, unknown>
+): void {
+  // 来源区域由协议给出；本地代表子区可能仍为 mark，不能覆盖 hand/mark 完整位置候选。
+  if (getMoveSubZone(normalizedEvent.from) !== 'hand') return
+  normalizedEvent.cardIDs.forEach((cardID) => {
+    const card = readyRoom.cardIndex.get(cardID)
+    if (
+      !card ||
+      card.suspended ||
+      card.hasLocationCandidates() ||
+      card.resolvedSeat !== getMoveSeat(normalizedEvent.from) ||
+      (card.subZone !== 'equip' && card.subZone !== 'judge' && card.subZone !== 'mark')
+    ) {
+      return
+    }
+
+    logger.warn('协议手牌来源与本地确定子区冲突，仍按协议处理', {
+      cardID,
+      fromSeatID: getMoveSeat(normalizedEvent.from),
+      fromSubZone: getMoveSubZone(normalizedEvent.from),
+      localSubZone: card.subZone,
+      localSpellID: card.spellID,
+      raw: summarizeProtocolMove(raw),
+      patched: summarizeProtocolMove(patched)
+    })
+  })
 }

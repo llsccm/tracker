@@ -130,7 +130,7 @@ DP 按层缓存混合基数整数状态，并原地修改、恢复容量。状�
 
 收敛循环使用三类增量机制：
 
-- **A2：玩家区增量快照**。`Room.refreshPlayerSnapshot()` 委托 `projection/playerSnapshot.ts` 按 `dirtyCardEvents` 游标维护快照；数组、成员集合、座位子集与游标只在该模块内保存，创建顺序由 Room 共享，`getPlayerCardsSnapshot(room)` 提供只读查询。事件断档时回退全量重建，DEV 环境由 `assertPlayerSnapshotConsistency(room, playerCards)` 校验。新实体通过 `Room.registerCardEntity()` 预先登记创建顺序，首次入手无需 `Room.cards.indexOf()`。
+- **A2：玩家区增量快照**。`Room.refreshPlayerSnapshot()` 委托 `projection/playerSnapshot.ts` 按 `dirtyCardEvents` 游标维护快照；数组、成员集合、座位子集与游标只在该模块内保存，创建顺序由 Room 共享，`getPlayerCardsSnapshot(room)` 提供只读查询。事件断档时回退全量重建，DEV 环境由 `assertPlayerSnapshotConsistency(room, playerCards)` 校验。新实体通过 `RoomIdentity.registerCardEntity()` 预先登记创建顺序，首次入手无需 `Room.cards.indexOf()`。
 - **分配扫描裁剪**。循环外计算观测座位，按座位子集读取玩家快照；组槽计算只保留目标手牌名额及共享实体的传递分量。
 - **手牌分配缓存**。首轮批量计算有观测手牌数的座位，后续轮次沿共享约束组传播上次分配之后的触碰座位，批量重算依赖闭包；缓存只在单次 `resolveConstraints()` 内有效。
 - **受影响座位筛选**。`pendingAllocationTouchedSeats` 累计上次分配之后的卡牌变更，分配完成后清空；约束三排他和匿名对账产生的新触碰留到下一轮。首轮处理全部已观测玩家，后续轮次跳过待重算座位依赖闭包以外的玩家；待重算集合为空时，稳定末轮不再计算分配或组依赖闭包。暗实体匹配保留相关组的完整相交实体分量，沿共享实体扩展闭包，不能只取目标座位的单个槽。

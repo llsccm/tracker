@@ -97,7 +97,7 @@ export class RevealService {
       event.from.type === 'public' || event.from.type === 'unresolved'
         ? event.from.position
         : (event.protocol.FromPosition ?? position)
-    const knownCards = room.resolvePublicKnownCards(
+    const knownCards = room.identity.resolvePublicKnownCards(
       ids,
       { zoneName: materializationZone, position: materializationPosition },
       this.logger
@@ -136,7 +136,7 @@ export class RevealService {
     const shouldRepositionPile =
       zoneName === 'pile' && (position === POSITION_TOP || position === POSITION_BOTTOM)
 
-    room.placePublicRevealCards(
+    room.publicZones.placePublicRevealCards(
       knownCards,
       zoneName,
       {
@@ -214,8 +214,12 @@ export class RevealService {
       } else if (target.type === 'public') {
         const zoneName = target.zoneName ?? 'pile'
         const position = target.position ?? POSITION_TOP
-        const knownCards = room.resolvePublicKnownCards(ids, { zoneName, position }, this.logger)
-        room.placePublicRevealCards(
+        const knownCards = room.identity.resolvePublicKnownCards(
+          ids,
+          { zoneName, position },
+          this.logger
+        )
+        room.publicZones.placePublicRevealCards(
           knownCards,
           zoneName,
           {
