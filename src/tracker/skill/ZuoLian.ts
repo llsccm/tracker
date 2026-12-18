@@ -15,6 +15,7 @@ import type { Card } from '../model/Card'
 import { MOVE_TYPE } from '../protocol/MoveEventNormalizer'
 import { PROTOCOL_ZONE } from '../protocol/protocolZones'
 import type { SkillRoomContext } from '../room/contracts'
+import type { RoomSkillPlugin } from '../room/moveEvents'
 import type { CardID, SeatID } from '../types/primitives'
 import type { PatchedMoveCardFields } from '../types/protocol'
 import {
@@ -103,4 +104,12 @@ function findLastCardByName(cards: readonly Card[], name: string): Card | undefi
   }
 
   return undefined
+}
+
+export const zuoLianPlugin: RoomSkillPlugin = {
+  id: 'zuoLian',
+  spellIDs: [ZUO_LIAN_SPELL_ID],
+  beforeNormalizeMove: (patched, raw, room) => prepareZuoLianMove(patched, room),
+  decorateMove: decorateZuoLian,
+  onDeckInitialized: (room) => room.deleteSkillState(ZUO_LIAN_SPELL_ID)
 }

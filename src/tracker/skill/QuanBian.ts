@@ -1,5 +1,6 @@
 import { POSITION_RANDOM, POSITION_TOP } from '../candidate/cardPositions'
 import { MOVE_TYPE } from '../protocol/MoveEventNormalizer'
+import { GLOBAL_PLUGIN_PRIORITY } from '../protocol/skillPlugin'
 import type { SkillRoomContext } from '../room/contracts'
 import type { RoomSkillPlugin } from '../room/moveEvents'
 import type { RawMoveCardEvent } from '../types/protocol'
@@ -37,6 +38,7 @@ export function getQuanBianSelection(room: SkillRoomContext, seatID: SeatID): { 
 
 export const quanBianPlugin: RoomSkillPlugin = {
   id: 'quanBian',
+  priority: GLOBAL_PLUGIN_PRIORITY,
   sameZoneShowMode: (move) =>
     move.SpellID === QUAN_BIAN_SPELL_ID && move.MoveType === MOVE_TYPE.GENERAL_MOVE
       ? 'ignore'

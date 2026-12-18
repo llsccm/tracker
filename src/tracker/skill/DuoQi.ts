@@ -2,8 +2,10 @@ import { getMoveZone, getMoveSubZone, getMoveSeat } from '@/tracker/helper/moveE
 import type { Card } from '../model/Card'
 import type { GameState } from '../Game'
 import { getPositiveIDs } from '../helper/cardIDs'
+import { GLOBAL_PLUGIN_PRIORITY } from '../protocol/skillPlugin'
 import type { SkillStateHost } from '../room/cardHost'
 import type { SkillRoomContext } from '../room/contracts'
+import type { RoomSkillPlugin } from '../room/moveEvents'
 import type { CardID, SeatID } from '../types/primitives'
 import { getCount, patchEvent, type MoveEventDraft } from './moveEventUtils'
 import { defineSkillState } from './skillState'
@@ -681,4 +683,56 @@ function commitRandomHandCandidates(state: DuoQiState | undefined, event: MoveEv
       group.candidateCardIDs.add(cardID)
     }
   })
+}
+
+const DUO_QI_IGNORED_COMMIT_EVENT_TYPES = new Set([
+  'showCards',
+  'revealPublicCandidate',
+  'shuffleDiscardIntoPile',
+  'noop',
+  'resolveConstraints'
+])
+
+export const duoQiEntitySafetyPlugin: RoomSkillPlugin = {
+  id: 'duoQiEntitySafety',
+  priority: GLOBAL_PLUGIN_PRIORITY,
+  decorateMove: decorateDuoQiEntitySafety
+}
+
+export const duoQiPlugin: RoomSkillPlugin = {
+  id: 'duoQi',
+  priority: GLOBAL_PLUGIN_PRIORITY,
+  decorateMove: decorateDuoQiKnownMove,
+  afterMoveCommitted(event, room) {
+    if (!DUO_QI_IGNORED_COMMIT_EVENT_TYPES.has(event.type)) {
+      commitDuoQiMove(room, event)
+    }
+  },
+  onCardsRevealed: (ids, room) => observeDuoQiKnownCardIDs(room, ids),
+  onProtocolEvent(event, room) {
+    if (event.type === 'useSpell') recordDuoQiActivation(room.game, event.message)
+
+    // 狂魔状态
+    if (
+      event.type === 'roleData' &&
+      event.message.DataID === 8 &&
+      event.message.Datas?.[0] === DUO_QI_GAIN_ALL_SPELL_ID
+    ) {
+      recordDuoQiRoleDataTarget(room.game, event.message)
+    }
+
+    if (event.type === 'choice' && event.message.Type === 72 && event.message.Datas?.length) {
+      const game = room.game
+      if (game.isGameStart && !game.round && !game.phase) {
+        initializeDuoQiState(game, event.message.Datas)
+      }
+    }
+  },
+  onDeckInitialized: (room) => room.deleteSkillState(DUO_QI_STATE_KEY)
+}
+
+export const duoQiMovePlugin: RoomSkillPlugin = {
+  id: 'duoQiMove',
+  spellIDs: [DUO_QI_GAIN_ALL_SPELL_ID, DUO_QI_RANDOM_GAIN_SPELL_ID],
+  decorateMove: decorateDuoQiMove
 }

@@ -2,6 +2,7 @@ import { getMovePosition } from '@/tracker/helper/moveEndpoint'
 import { POSITION_BOTTOM, POSITION_TOP } from '../candidate/cardPositions'
 import { MOVE_TYPE } from '../protocol/MoveEventNormalizer'
 import type { SkillRoomContext } from '../room/contracts'
+import type { RoomSkillPlugin } from '../room/moveEvents'
 import type { CardID, SeatID } from '../types/primitives'
 import { hasPositiveID, patchEvent, type MoveEventDraft } from './moveEventUtils'
 
@@ -58,4 +59,10 @@ export function decorateWenGuaCandidateSource(
       }
     }
   })
+}
+
+export const wenGuaPlugin: RoomSkillPlugin = {
+  id: 'wenGua',
+  spellIDs: [WEN_GUA_SPELL_ID],
+  decorateMove: decorateWenGuaCandidateSource
 }

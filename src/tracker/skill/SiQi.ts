@@ -1,6 +1,7 @@
 import { POSITION_RANDOM } from '../candidate/cardPositions'
 import { trackerLogger } from '@/utils/logger'
 import type { SkillRoomContext } from '../room/contracts'
+import type { RoomSkillPlugin } from '../room/moveEvents'
 import {
   getCount,
   getSourceZoneCards,
@@ -59,4 +60,10 @@ export default function decorateSiQi(
   }
 
   return decorated
+}
+
+export const siQiPlugin: RoomSkillPlugin = {
+  id: 'siQi',
+  spellIDs: [SI_QI_SPELL_ID],
+  decorateMove: decorateSiQi
 }
