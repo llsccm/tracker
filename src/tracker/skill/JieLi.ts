@@ -612,6 +612,7 @@ export default function decorateJieLi(
 export const jieLiPlugin: RoomSkillPlugin = {
   id: 'jieLi',
   spellIDs: [JIE_LI_SPELL_ID],
+  excludesGenericHandExchange: true,
   decorateMove: decorateJieLi,
   onProtocolEvent(event, room) {
     const msg = event.message

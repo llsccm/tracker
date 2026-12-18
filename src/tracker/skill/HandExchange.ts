@@ -25,9 +25,11 @@
  * 4. 命名 ExchangeBatch 同时提供物理 cards 与逻辑 candidateCards；逻辑引用不占物理槽。
  */
 import { MOVE_TYPE } from '../protocol/MoveEventNormalizer'
+import { GLOBAL_PLUGIN_PRIORITY } from '../protocol/skillPlugin'
 import { trackerLogger } from '@/utils/logger'
 import type { Card } from '../model/Card'
 import type { SkillRoomContext } from '../room/contracts'
+import type { RoomSkillPlugin } from '../room/moveEvents'
 import type { LocationCandidate, OutsideLocationCandidate } from '../types/endpoints'
 import type { SeatID, SpellID, SubZone } from '../types/primitives'
 import { recordTraversal } from '../traversalStats'
@@ -591,4 +593,28 @@ export default function decorateHandExchange(
   }
 
   return event
+}
+
+export function createHandExchangePlugin(
+  excludedPlugins: readonly RoomSkillPlugin[]
+): RoomSkillPlugin {
+  const excludedSpellIDs = new Set(
+    excludedPlugins
+      .filter((plugin) => plugin.excludesGenericHandExchange)
+      .flatMap((plugin) =>
+        (plugin.spellIDs ?? []).filter((id): id is number => typeof id === 'number')
+      )
+  )
+
+  return {
+    id: 'genericMove',
+    priority: GLOBAL_PLUGIN_PRIORITY,
+    decorateMove(event, room) {
+      // 牌堆与手牌交换有技能专属批次，不能落入双方整手交换账本。
+      if (excludedSpellIDs.has(event.protocol.SpellID)) return event
+
+      // 整手牌经交换区互易：按协议模式处理，不绑定单一 SpellID。
+      return decorateHandExchange(event, room)
+    }
+  }
 }

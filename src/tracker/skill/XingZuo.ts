@@ -3,6 +3,7 @@ import { POSITION_BOTTOM } from '../candidate/cardPositions'
 import { createPublicCandidate } from '../candidate/publicCandidate'
 import { MOVE_TYPE } from '../protocol/MoveEventNormalizer'
 import type { SkillRoomContext } from '../room/contracts'
+import type { RoomSkillPlugin } from '../room/moveEvents'
 import type { SeatID } from '../types/primitives'
 import { getPositiveIDs } from '../helper/cardIDs'
 import { getCount, hasPositiveID, type MoveEventDraft, patchEvent } from './moveEventUtils'
@@ -143,4 +144,11 @@ function patchBatchCards(
       pileIdentityCardIDs: cardIDs
     }
   })
+}
+
+export const xingZuoPlugin: RoomSkillPlugin = {
+  id: 'xingZuo',
+  spellIDs: [XING_ZUO_SPELL_ID],
+  excludesGenericHandExchange: true,
+  decorateMove: decorateXingZuo
 }

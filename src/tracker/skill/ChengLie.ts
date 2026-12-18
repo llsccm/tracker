@@ -1,6 +1,7 @@
-import { POSITION_TOP } from '../candidate/cardPositions'
+import { POSITION_RANDOM, POSITION_TOP } from '../candidate/cardPositions'
 import { MOVE_TYPE } from '../protocol/MoveEventNormalizer'
 import type { SkillRoomContext } from '../room/contracts'
+import type { RoomSkillPlugin } from '../room/moveEvents'
 import { getPositiveIDs } from '../helper/cardIDs'
 import { getCount, hasPositiveID, patchEvent, type MoveEventDraft } from './moveEventUtils'
 import { defineSkillState } from './skillState'
@@ -85,4 +86,15 @@ export function decorateChengLieMove(
       pileIdentityCardIDs: cardIDs
     }
   })
+}
+
+export const chengLiePlugin: RoomSkillPlugin = {
+  id: 'chengLie',
+  spellIDs: [3208],
+  excludesGenericHandExchange: true,
+  positionRule: (event) =>
+    event.FromZone === 1 && event.FromPosition === POSITION_RANDOM
+      ? { FromPosition: POSITION_TOP }
+      : undefined,
+  decorateMove: decorateChengLieMove
 }

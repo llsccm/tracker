@@ -3,6 +3,7 @@ import type { Card } from '@/tracker/model/Card'
 import { MOVE_TYPE } from '../protocol/MoveEventNormalizer'
 import { PROTOCOL_ZONE } from '../protocol/protocolZones'
 import type { SkillRoomContext } from '../room/contracts'
+import type { RoomSkillPlugin } from '../room/moveEvents'
 import {
   getCount,
   hasPositiveID,
@@ -49,4 +50,10 @@ export default function decorateFenChao(
       combinationID: nextGroupID(room, FEN_CHAO_SPELL_ID, 'fenchao_discard_candidate')
     }
   })
+}
+
+export const fenChaoPlugin: RoomSkillPlugin = {
+  id: 'fenChao',
+  spellIDs: [FEN_CHAO_SPELL_ID],
+  decorateMove: decorateFenChao
 }

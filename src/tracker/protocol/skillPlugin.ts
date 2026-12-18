@@ -5,6 +5,9 @@ import type { NormalizedMoveEvent } from '../types/contracts'
 import type { SkillIntentResult, SkillProtocolEvent } from './protocolEvents'
 import type { SkillMoveRules } from './skillRules'
 
+/** 跨技能通用拦截插件的默认优先级，早于普通技能插件执行。 */
+export const GLOBAL_PLUGIN_PRIORITY = -10
+
 export type SkillMoveEventHandler<TRoom> = (
   event: NormalizedMoveEvent,
   room: TRoom

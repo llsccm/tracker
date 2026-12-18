@@ -3,6 +3,7 @@ import { MOVE_TYPE } from '../protocol/MoveEventNormalizer'
 import { GUI_FU_ROLE_DATA_ID } from '../protocol/protocolRules'
 import type { CardID, SeatID } from '../types/primitives'
 import type { NormalizedMoveCardFields, RawMoveCardEvent } from '../types/protocol'
+import { GLOBAL_PLUGIN_PRIORITY } from '../protocol/skillPlugin'
 import type { RoomSkillPlugin } from '../room/moveEvents'
 import { trackerLogger } from '@/utils/logger'
 
@@ -112,6 +113,7 @@ export function parseGuiFuCardIDs(datas: unknown): CardID[] {
 
 export const guiFuPlugin: RoomSkillPlugin = {
   id: 'guiFu',
+  priority: GLOBAL_PLUGIN_PRIORITY,
   // 后续任意移动都会使未配对记录失效，不能仅订阅 3709。
   beforeNormalizeMove(patched, raw, room) {
     if (deferGuiFuMove(room, raw, patched)) return 'defer'
