@@ -14,6 +14,7 @@ import { createSeatOverlay, setSeatOverlayVisible, updateSeatOverlay } from './u
 import { createMainShell } from './ui/shell'
 import { requestWindowResize, subscribeWindowResize } from './ui/windowResize'
 import { bindPeiXiuHandSuitColorRefresh } from './ui/PeiXiuHandMirror'
+import { mountProtocolRecorderControls } from './recorder/ui'
 import { loadInterfaceHtml } from './utils/htmlResource'
 import { addTooltip } from './utils/notification'
 import { setPeiXiuMapWindowVisible } from './ui/PeiXiuMapWindow'
@@ -306,6 +307,10 @@ function buttonClick() {
         blockEffectDialog.close()
       }
     }
+  }
+
+  if (import.meta.env.DEV) {
+    mountProtocolRecorderControls()
   }
 }
 
