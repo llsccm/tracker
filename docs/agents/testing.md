@@ -34,7 +34,7 @@
 | `tests/tracker/movement/` | Room 移动路线、来源查询、已知牌确认、公共端点与交换批次 |
 | `tests/tracker/projection/` | 位置索引、玩家快照、计数器与增量投影 |
 | `tests/tracker/runtime/` | 导入边界、状态重置、日志、开发断言与遍历护栏 |
-| `tests/tracker/view/` | 既有视图、手牌镜像、牌堆展示顺序、公共候选与标签测试 |
+| `tests/tracker/view/` | 既有视图脏渲染、手牌镜像、牌堆展示顺序与座位标签测试 |
 | `tests/tracker/helpers/` | 测试夹具与 noop runtime/view                          |
 | `tests/replay/tracker/`  | 按需加载的协议 JSONL 重建、诊断与真实录制回放入口（见 `replay.md`） |
 | `tests/contracts/pile-identity/` | 牌堆身份纯模型、真实牌序 oracle 与长期语义契约 |
@@ -48,28 +48,28 @@
 
 - 收敛与槽位：`convergence/convergenceTermination.test.ts`、`convergence/constraintLocationSlots.test.ts`、`convergence/handCountObservation.test.ts`
 - 候选传播：`convergence/locationCandidates.test.ts`、`convergence/publicCandidates.test.ts`、`convergence/popupCandidates.test.ts`
-- 暗标记与随机转移：`convergence/hiddenMarkCandidates.test.ts`、`convergence/markSpaceReconcile.test.ts`、`convergence/markToHandAmbiguous.test.ts`、`convergence/randomTransferLifecycle.test.ts`、`convergence/secondaryRandomHandTransfer.test.ts`
-- 收敛增量一致性：`convergence/resolveConstraintsIncrementalIndex.test.ts`、`convergence/ambiguousKnownIndexIncremental.test.ts`
+- 暗标记与随机转移：`convergence/hiddenMarkCandidates.test.ts`（含 `reconcileMarkSpace`）、`convergence/markToHandAmbiguous.test.ts`、`convergence/randomTransferLifecycle.test.ts`
+- 收敛增量一致性：`convergence/resolveConstraintsIncrementalIndex.test.ts`、`convergence/ambiguousKnownIndexIncremental.test.ts`（含公共区模糊明牌投影）
 - 技能插件：`skills/skillLifecycle.test.ts`、`skills/skillCardPatches.test.ts`、`skills/roomMoveEvents.test.ts`、`skills/spellEffects.test.ts`
 - 具体技能：如 `skills/chengLie.test.ts`、`skills/guanXuExchange.test.ts`、`skills/jieLiExchange.test.ts`、`skills/tianHouExchange.test.ts`、`skills/roleData3709.test.ts`（诡伏）；通用整手交换插件见 `skills/handExchange.test.ts`
 - 木牛流马：`skills/muniuCandidates.test.ts`（候选与收敛）、`skills/muniuMarkTransfer.test.ts`（原始协议链路）、`skills/equipmentMarks.test.ts`（容器只读规则）
-- 消息入口与路由：`messages/trackerController.test.ts`、`messages/moveEventNormalizer.test.ts`、`messages/moveInputContracts.test.ts`、`messages/pubGsCMoveCard.test.ts`、`messages/pubGsCUseCard.test.ts`、`messages/popupProtocol.test.ts`
+- 消息入口与路由：`messages/trackerController.test.ts`、`messages/moveEventNormalizer.test.ts`（含只读输入契约与技能 ID 归一化）、`messages/pubGsCMoveCard.test.ts`、`messages/pubGsCUseCard.test.ts`、`messages/popupProtocol.test.ts`
 - 局流与初始化：`messages/startGame.test.ts`、`messages/gameFlowState.test.ts`、`messages/gamePhase.test.ts`、`messages/gameTurn.test.ts`、`messages/gameRecordInit.test.ts`、`messages/gameRecordInitRoutes.test.ts`
 - 重连与协议数量：`messages/reconnectSnapshot.test.ts`、`messages/degradedTracking.test.ts`、`messages/shuffleProtocolCount.test.ts`
 - 跨技能消息分发：`messages/roleOptTargetNtf.test.ts`、`messages/roleSpellOptRep.test.ts`
-- 移动与区域：`movement/moveCardRoutes.test.ts`、`movement/knownDiscardConfirm.test.ts`、`movement/knownMoveStages.test.ts`、`movement/roomMovementSourceQueries.test.ts`、`movement/publicEndpointCards.test.ts`、`movement/exchangeBatches.test.ts`、`movement/moveEventUtils.test.ts`
-- 模型与投影：`projection/locationIndex.test.ts`、`projection/cardLocationIndexIncremental.test.ts`、`projection/playerSnapshot.test.ts`、`projection/cardCounter.test.ts`
-- 运行时与诊断：`runtime/roomStateReset.test.ts`、`runtime/moveEventLogging.test.ts`、`runtime/shadowIndexAssertions.test.ts`
+- 移动与区域：`movement/moveCardRoutes.test.ts`、`movement/knownDiscardConfirm.test.ts`、`movement/knownMoveStages.test.ts`、`movement/roomMovementSourceQueries.test.ts`、`movement/publicEndpointCards.test.ts`、`movement/exchangeBatches.test.ts`（含交换批次身份预检）、`movement/moveEventUtils.test.ts`
+- 模型与投影：`projection/cardLocationIndexIncremental.test.ts`（含 `CardLocationIndex` 基础投影）、`projection/playerSnapshot.test.ts`、`projection/cardCounter.test.ts`
+- 运行时与诊断：`runtime/roomStateReset.test.ts`（含外围局流计数与生命周期）、`runtime/moveEventLogging.test.ts`、`runtime/shadowIndexAssertions.test.ts`
 - 导入边界：`runtime/room.import.test.ts`、`runtime/state-user.import.test.ts`
-- 架构守卫：`runtime/architectureBoundary.test.ts` 使用静态 AST 检查 tracker 运行时/全量类型依赖无环、层间依赖方向与应用状态目录；不使用 DOM。外围计数与生命周期由 `runtime/gameStateEffects.test.ts` 验证。
+- 架构守卫：`runtime/architectureBoundary.test.ts` 使用静态 AST 检查 tracker 运行时/全量类型依赖无环、层间依赖方向与 `Game`/tracker 入口边界；不使用 DOM。
 - 牌堆身份模型：`tests/contracts/pile-identity/pileGenerationPool.test.ts`（仓库相对路径）、`identity/pileIdentityLedger.test.ts`、`identity/pileIdentityLedgerIntegration.test.ts`
-- 身份守恒与移动：`identity/anonymousIdentity.test.ts`、`identity/identityConservation.test.ts`、`identity/roomIdentityTransactions.test.ts`、`identity/discardGain.test.ts`、`identity/pileReturnPosition.test.ts`
-- 视图与展示：`view/viewDirtyRender.test.ts`、`view/pileDisplayOrder.test.ts`、`view/publicFieldCandidates.test.ts`、`view/playerHandMirror.test.ts`、`view/suitGlyph.test.ts`
+- 身份守恒与移动：`identity/identityConservation.test.ts`（含匿名占位与守恒观测）、`identity/roomIdentityTransactions.test.ts`、`identity/discardGain.test.ts`、`identity/pileReturnPosition.test.ts`
+- 视图与展示：`view/viewDirtyRender.test.ts`、`view/pileDisplayOrder.test.ts`、`view/playerHandMirror.test.ts`（含座位标签格式化）
 - 性能护栏：`runtime/traversalBaseline.test.ts`
 
 木牛专属的候选与收敛场景集中在 `skills/muniuCandidates.test.ts`。洗牌及洗牌后揭示仍由
 `identity/pileIdentityLedgerIntegration.test.ts`、`view/pileDisplayOrder.test.ts` 覆盖；通用标记占位守恒、普通出牌的来源隔离和
-Controller 入口分别保留在 `convergence/markSpaceReconcile.test.ts`、`movement/knownDiscardConfirm.test.ts`、
+Controller 入口分别保留在 `convergence/hiddenMarkCandidates.test.ts`、`movement/knownDiscardConfirm.test.ts`、
 `messages/trackerController.test.ts`。重复的手牌准备与暗置操作复用 `tests/tracker/helpers/hiddenMarks.ts`，
 协议关键字段和业务断言保留在各自用例中。
 
@@ -275,8 +275,11 @@ Phase 6 已删除 belief epoch、三模型只读 observer、控制台报告入�
   `view/` 仅归档既有测试，仍遵守 UI 自动化测试禁令。
 - 优先复用 `tests/tracker/helpers/`，避免每个用例重复搭 Room / Controller
 - **不新增或扩展 Room 就绪状态相关回归测试**：实际协议处理链路保证 Room 已就绪，不会遇到 Room 未就绪。不要专门构造 Room 缺失、尚未就绪或 `getReadyTrackerRoom()` 返回空值的场景；测试应聚焦已就绪 Room 下的真实协议与领域行为。
+- **不写历史否定断言与死字段测试**：不为已删除的历史属性、旧字段名或已迁走的旧文件路径保留/新增否定断言（如 `not.toHaveProperty('legacyField')`、`existsSync(oldPath) === false`），也不为生产未读写的死字段或不存在的桩方法编写断言；结构约束交给 TypeScript 类型检查。
+- **不强造不可达状态与过度防御分支**：不通过直接篡改内部私有状态或 mock 内部原语失败去构造真实协议链路无法到达的分支；已被入口规则拦截（如 `shouldIgnoreTrackerMove` 过滤的 `MoveType === 0`）或上游恒不传入的输入，不在下游重复补防御测试。
+- **测试数据须符合真实协议与类型契约**：构造协议消息时保持 `FromZone`/`FromID`、`ToZone`/`ToID`、`MoveType`、`CardCount`/`CardIDs` 与真实口径一致（例如洗牌 `2 -> 9` 使用 `MoveType: 255`，公共区默认使用 `255` 而不误继承座位号，空移动配空 `CardIDs`）；不使用 `as any` 构造残缺假 `Room` 替身，优先复用真实 `Room` 与 `tests/tracker/helpers/`。
 - 测试名写清场景与期望，例如“洗牌 cardCount 大于本地枚举时保持匿名占位账本”
-- 断言关注**可观察状态**：owner、locationCandidates、手牌额度、公共区顺序、脏集合、遍历计数；少断言实现细节私有字段
+- 断言关注**可观察状态**：owner、locationCandidates、手牌额度、公共区顺序、脏集合、遍历计数；少断言实现细节私有字段，新测试统一通过正式插件/公开入口驱动而非旧兼容入口
 - 不要依赖真实 DOM / Laya；非 UI 业务测试需要隔离视图依赖时使用 helper 中的 noop 或最小 stub，不编写 UI 行为断言
 - 保持与源码一致的风格：2 空格、LF、单引号、无分号（Prettier）
 - Style Guide 同样适用于测试：优先 `const`、early return、避免别名导入

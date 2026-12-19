@@ -1,5 +1,6 @@
 import { vi } from 'vitest'
 import { POSITION_RANDOM, POSITION_TOP } from '@/tracker/candidate/cardPositions'
+import { isProtocolPlayerZone } from '@/tracker/protocol/protocolZones'
 import { TrackerController } from '@/tracker/runtime/trackerController'
 import type { RawMoveCardEvent, TrackerControllerOptions, TrackerView } from '@/tracker/types'
 import { trackerLogger } from '@/utils/logger'
@@ -90,16 +91,18 @@ export function createReadyControllerHarness({
 
 export function protocolMove(overrides: Partial<RawMoveCardEvent> = {}): RawMoveCardEvent {
   const cardIDs = overrides.CardIDs ?? [1]
+  const fromZone = overrides.FromZone ?? 1
+  const toZone = overrides.ToZone ?? 5
 
   return {
     CardIDs: cardIDs,
     CardCount: cardIDs.length,
-    FromZone: 1,
-    FromID: 255,
+    FromZone: fromZone,
+    FromID: isProtocolPlayerZone(fromZone) ? 1 : 255,
     FromZoneParam: 0,
     FromPosition: POSITION_TOP,
-    ToZone: 5,
-    ToID: 1,
+    ToZone: toZone,
+    ToID: isProtocolPlayerZone(toZone) ? 1 : 255,
     ToZoneParam: 0,
     ToPosition: POSITION_TOP,
     MoveType: 1,

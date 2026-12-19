@@ -27,7 +27,6 @@ describe('录像对局初始化', () => {
       const room = controller.getTrackerRoom()!
       gameState.setTurn(3)
       gameState.enter(0, 2)
-      gameState.configHandCards = [11, 12]
       const spellState = { count: 2 }
       const trackerState = { cardIDs: [11] }
       gameState.setSpellState('record-init', spellState)
@@ -44,7 +43,6 @@ describe('录像对局初始化', () => {
       expect(gameState.size).toBe(1)
       expect(gameState.getCurrentTimestamp()).toEqual({ turn: 3, round: 1, phase: 0 })
       expect(gameState.currentID).toBe(2)
-      expect(gameState.configHandCards).toEqual([11, 12])
       expect(gameState.getSpellState('record-init')).toBe(spellState)
       expect(room.readSkillState('record-init')).toBe(trackerState)
     }
@@ -61,13 +59,9 @@ describe('录像对局初始化', () => {
     gameState.setTurn(4)
     gameState.enter(0, 1)
     gameState.enter(4, 1)
-    gameState.configHandCards = [1, 2]
-    gameState.configHandCardsMode = 'selected'
-    gameState.configHandCardsRejected = true
     gameState.isGuoZhan = true
     gameState.isDouDiZhu = true
     gameState.isShanHeTu = true
-    gameState.isSWJG = true
     gameState.zhanfaSet.add(1)
     gameState.setSpellState('old-room', true)
     oldRoom.setSkillState('old-room', true)
@@ -91,13 +85,9 @@ describe('录像对局初始化', () => {
     expect(gameState.isPassed).toBe(false)
     expect(gameState.getCurrentTimestamp()).toEqual({ turn: 0, round: 0, phase: 0 })
     expect(gameState.currentID).toBeUndefined()
-    expect(gameState.configHandCards).toEqual([])
-    expect(gameState.configHandCardsMode).toBe('all')
-    expect(gameState.configHandCardsRejected).toBe(false)
     expect(gameState.isGuoZhan).toBe(false)
     expect(gameState.isDouDiZhu).toBe(false)
     expect(gameState.isShanHeTu).toBe(false)
-    expect(gameState.isSWJG).toBe(false)
     expect(gameState.zhanfaSet.size).toBe(0)
     expect(gameState.isRoguelike1v1).toBe(true)
     expect(gameState.needShowName).toBe(true)

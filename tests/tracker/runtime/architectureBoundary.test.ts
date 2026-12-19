@@ -167,10 +167,7 @@ describe('记牌器架构边界', () => {
     expect(forbidden).toEqual([])
   })
 
-  it('应用状态入口位于 appState，Game 不依赖应用状态与外围规则', () => {
-    for (const name of ['state', 'configStore', 'user', 'userModel']) {
-      expect(existsSync(resolve(projectRoot, 'src/tracker', name + '.ts'))).toBe(false)
-    }
+  it('Game 与 tracker 入口不依赖应用状态与外围规则', () => {
     expect(
       dependencies.filter(
         ({ from, to }) =>

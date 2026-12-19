@@ -129,7 +129,7 @@ describe('GsCRoleOptTargetNtf', () => {
     { SpellID: 441, isNewChengXiang: false },
     { SpellID: 3492, isNewChengXiang: true }
   ])('称象 $SpellID 在目标通知中计算并展示结果', ({ SpellID, isNewChengXiang }) => {
-    Game.bindRoom({ mySeatID: 2, seatIDs: [2], size: 1 } as any)
+    defaultRoom!.registerPlayers([{ SeatID: 2, ClientID: 100 }], 100)
     Game.setSpellState(SpellID, [11, 12, 13, 14])
     vi.spyOn(CardConfig.GetInstance(), 'getCardNumber').mockImplementation((id) => id - 10)
 
@@ -145,7 +145,7 @@ describe('GsCRoleOptTargetNtf', () => {
   })
 
   it.each([441, 3492])('其他玩家的称象 %s 目标通知清除暂存牌但不展示', (SpellID) => {
-    Game.bindRoom({ mySeatID: 2, seatIDs: [2], size: 1 } as any)
+    defaultRoom!.registerPlayers([{ SeatID: 2, ClientID: 100 }], 100)
     Game.setSpellState(SpellID, [11, 12, 13, 14])
 
     handleRoleOptTargetNtf({
@@ -159,7 +159,7 @@ describe('GsCRoleOptTargetNtf', () => {
   })
 
   it('称象目标通知缺少暂存牌时不展示', () => {
-    Game.bindRoom({ mySeatID: 2, seatIDs: [2], size: 1 } as any)
+    defaultRoom!.registerPlayers([{ SeatID: 2, ClientID: 100 }], 100)
 
     handleRoleOptTargetNtf({
       SpellID: 441,
@@ -371,7 +371,13 @@ describe('GsCRoleOptTargetNtf', () => {
   })
 
   it('评鉴技能3911按技能数量切割Params并过滤末尾干扰数据', () => {
-    Game.bindRoom({ mySeatID: 1, seatIDs: [1, 2], size: 2 } as any)
+    defaultRoom!.registerPlayers(
+      [
+        { SeatID: 1, ClientID: 100 },
+        { SeatID: 2, ClientID: 200 }
+      ],
+      100
+    )
     const config = SpellExtendConfig.GetInstance()
     config.PingJianDic.set(101, { id: 101, name: '战功百胜' })
     config.PingJianDic.set(102, { id: 102, name: '一骑当千' })
@@ -393,7 +399,13 @@ describe('GsCRoleOptTargetNtf', () => {
   })
 
   it('评鉴技能3911非主视角或非Type 28不展示浮窗', () => {
-    Game.bindRoom({ mySeatID: 1, seatIDs: [1, 2], size: 2 } as any)
+    defaultRoom!.registerPlayers(
+      [
+        { SeatID: 1, ClientID: 100 },
+        { SeatID: 2, ClientID: 200 }
+      ],
+      100
+    )
     const config = SpellExtendConfig.GetInstance()
     config.PingJianDic.set(101, { id: 101, name: '战功百胜' })
 

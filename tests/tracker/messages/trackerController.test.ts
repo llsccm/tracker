@@ -558,7 +558,10 @@ describe('TrackerController', () => {
   it('录像主视角确定后同步座位并重排 SeatUI', () => {
     const seatReads = []
     const { controller, gameState, view } = createTrackerControllerHarness({
-      getSeatUIs: () => seatReads.push('read')
+      getSeatUIs: () => {
+        seatReads.push('read')
+        return []
+      }
     })
 
     controller.initTrackerRoom()
@@ -611,7 +614,10 @@ describe('TrackerController', () => {
   it('通过注入依赖管理房间生命周期', () => {
     const seatReads = []
     const { controller, gameState, view } = createTrackerControllerHarness({
-      getSeatUIs: () => seatReads.push('read')
+      getSeatUIs: () => {
+        seatReads.push('read')
+        return []
+      }
     })
 
     controller.initTrackerRoom()
@@ -633,7 +639,10 @@ describe('TrackerController', () => {
     const warnCalls = []
     const seatReads = []
     const { controller, view } = createTrackerControllerHarness({
-      getSeatUIs: () => seatReads.push('read'),
+      getSeatUIs: () => {
+        seatReads.push('read')
+        return []
+      },
       logger: {
         warn(...args) {
           warnCalls.push(args)

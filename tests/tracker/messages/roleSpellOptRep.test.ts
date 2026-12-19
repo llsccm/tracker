@@ -282,7 +282,7 @@ describe('CGsRoleSpellOptRep', () => {
   })
 
   it('评鉴 3911 Datas 为空时销毁窗口并清理存储数据', () => {
-    Game.bindRoom({ mySeatID: 0, seatIDs: [0], size: 1 } as any)
+    defaultRoom!.registerPlayers([{ SeatID: 0, ClientID: 100 }], 100)
     Game.setSpellState(3911, [1, 0, 1, 101, 301])
 
     handleRoleSpellOptRep({
@@ -297,7 +297,7 @@ describe('CGsRoleSpellOptRep', () => {
   })
 
   it('评鉴 3911 保留成功数据、替换帮助数据为完整存储数据并移除干扰数据（样例 1）', () => {
-    Game.bindRoom({ mySeatID: 0, seatIDs: [0], size: 1 } as any)
+    defaultRoom!.registerPlayers([{ SeatID: 0, ClientID: 100 }], 100)
     const storedParams = [
       5, 1, 4, 1192, 3503, 7, 10, 181, 93, 25, 29, 412, 717, 32, 35, 497, 236, 0, 24, 90, 52
     ]
@@ -316,7 +316,7 @@ describe('CGsRoleSpellOptRep', () => {
   })
 
   it('评鉴 3911 保留成功数据、替换帮助数据为完整存储数据并移除干扰数据（样例 2）', () => {
-    Game.bindRoom({ mySeatID: 0, seatIDs: [0], size: 1 } as any)
+    defaultRoom!.registerPlayers([{ SeatID: 0, ClientID: 100 }], 100)
     const storedParams = [
       5, 1, 4, 1192, 3503, 7, 10, 181, 93, 25, 29, 412, 717, 32, 35, 497, 236, 0, 24, 90, 52
     ]
@@ -338,7 +338,7 @@ describe('CGsRoleSpellOptRep', () => {
   })
 
   it('评鉴 3911 若无存储数据则不修改原 Datas', () => {
-    Game.bindRoom({ mySeatID: 0, seatIDs: [0], size: 1 } as any)
+    defaultRoom!.registerPlayers([{ SeatID: 0, ClientID: 100 }], 100)
     const originalDatas = [1, 13, 31, 1225, 3539, 0, 1, 1]
     const msg = {
       Datas: [...originalDatas],
