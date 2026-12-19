@@ -184,7 +184,6 @@ describe('完整位置名额生命周期', () => {
         ['player:2:hand:none', { min: 0, max: 0 }]
       ])
     )
-    expect(group).not.toHaveProperty('expectedSlotsBySeat')
     room.constraintGroupsDirty = false
     room.createConstraintGroup({
       id: group.id,
@@ -366,7 +365,6 @@ describe('完整位置名额生命周期', () => {
 
     expect(group.expectedSlotsByLocation).toEqual(slots)
     expect(group.expectedSlotsByLocation).not.toBe(slots)
-    expect(group).not.toHaveProperty('expectedSlotsBySubZone')
     room.constraintGroupsDirty = false
     expect(room.createConstraintGroup({ id: group.id })).toBe(group)
     expect(group.expectedSlotsByLocation).toEqual(slots)

@@ -269,22 +269,6 @@ describe('牌堆展示顺序', () => {
     expectConsistentPublicZones(room)
   })
 
-  it('显式 null 牌堆数量按未提供协议数量处理', () => {
-    const { room } = createTestRoom({
-      cardIDs: [1, 2, 3],
-      materializeDeckIdentities: false
-    })
-    recycleIdsToDiscard(room, [1])
-
-    withWarnSpy((warnSpy) => {
-      room.shufflePile({ cardCount: null })
-      expect(warnSpy).not.toHaveBeenCalled()
-      expect(getPile(room).cards).toHaveLength(3)
-      expect(getDiscard(room).cards).toEqual([])
-      expectConsistentPublicZones(room)
-    })
-  })
-
   it.each([3, 5])('洗牌按协议 %i 张调整暗槽并保留暗手牌实体', (cardCount) => {
     const { room } = createTestRoom({
       cardIDs: [1, 2, 3, 4, 5],

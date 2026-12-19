@@ -141,10 +141,9 @@ describe('PubGsCMoveCard', () => {
     )
   })
 
-  it('Handler UI 状态采集后只提交一次，不再维护移动后回调', () => {
+  it('Handler UI 状态采集后统一提交一次移动', () => {
     const order: string[] = []
-    applySpellEffect.mockImplementationOnce((context) => {
-      expect(context).not.toHaveProperty('afterMove')
+    applySpellEffect.mockImplementationOnce(() => {
       order.push('collect')
     })
     syncTrackerMove.mockImplementationOnce(() => order.push('syncTrackerMove'))
@@ -167,38 +166,6 @@ describe('PubGsCMoveCard', () => {
     )
 
     expect(order).toEqual(['collect', 'syncTrackerMove'])
-  })
-
-  it('下书处理器直接使用完整 patched，不提前派生端点', () => {
-    let effectContext: Record<string, unknown> | undefined
-    applySpellEffect.mockImplementationOnce((context: Record<string, unknown>) => {
-      effectContext = context
-    })
-
-    handleMoveCard(
-      protocolMove({
-        CardCount: 1,
-        CardIDs: [0],
-        FromID: 7,
-        FromPosition: POSITION_TOP,
-        FromZone: 5,
-        FromZoneParam: 0,
-        MoveType: 5,
-        SpellID: 361,
-        ToID: 3,
-        ToPosition: POSITION_TOP,
-        ToZone: 5,
-        ToZoneParam: 0
-      })
-    )
-
-    expect(effectContext).toMatchObject({
-      patched: { FromID: 7, ToID: 3, FromZone: 5, ToZone: 5 }
-    })
-    expect(effectContext).not.toHaveProperty('fromSeatID')
-    expect(effectContext).not.toHaveProperty('toSeatID')
-    expect(effectContext).not.toHaveProperty('fromSubZone')
-    expect(effectContext).not.toHaveProperty('toSubZone')
   })
 
   it('所有响应器与 tracker 使用同一份移动上下文', () => {
@@ -269,16 +236,18 @@ describe('PubGsCMoveCard', () => {
   })
 
   it.each([
-    ['空移动', { CardCount: 0 }],
+    ['空移动', { CardCount: 0, CardIDs: [] }],
     ['发送消息', { isSend: true }],
     ['预操作', { MoveType: 0 }],
-    ['过滤区', { ToZone: 11 }]
+    ['过滤区', { ToZone: 11, ToID: 255 }]
   ])('%s在响应器分发前过滤', (_label, fields) => {
     handleMoveCard(
       protocolMove({
         CardIDs: [0],
         CardCount: 1,
+        FromID: 7,
         FromZone: 5,
+        ToID: 3,
         ToZone: 5,
         MoveType: 5,
         SpellID: 361,

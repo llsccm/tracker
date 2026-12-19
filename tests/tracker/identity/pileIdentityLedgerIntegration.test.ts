@@ -126,7 +126,7 @@ describe('PileIdentityLedger integration', () => {
         CardCount: 4,
         FromZone: 2,
         ToZone: 9,
-        MoveType: 0
+        MoveType: 255
       })
     )
 
@@ -150,7 +150,7 @@ describe('PileIdentityLedger integration', () => {
         CardCount: 4,
         FromZone: 1,
         ToZone: 2,
-        MoveType: 1
+        MoveType: 19
       })
     )
 
@@ -164,7 +164,7 @@ describe('PileIdentityLedger integration', () => {
         CardCount: 4,
         FromZone: 2,
         ToZone: 9,
-        MoveType: 0
+        MoveType: 255
       })
     )
 

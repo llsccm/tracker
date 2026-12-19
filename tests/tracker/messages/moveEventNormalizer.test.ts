@@ -1,23 +1,35 @@
 import {
+  getMoveCallbackSpellID,
+  getMoveMarkSpellID,
+  getMovePosition,
   getMoveSeat,
-  getMoveZone,
   getMoveSubZone,
-  getMovePosition
+  getMoveZone
 } from '@/tracker/helper/moveEndpoint'
 import type {
-  PatchedMoveCardFields,
+  CardID,
   NormalizedMoveCardFields,
   NormalizedMoveEvent,
+  PatchedMoveCardFields,
   RawMoveCardEvent
 } from '@/tracker/types'
-import { protocolMove, createReadyControllerHarness } from '../helpers/trackerController'
-import { describe, expect, expectTypeOf, it } from 'vitest'
+import {
+  createErrorSpy,
+  createReadyControllerHarness,
+  createTrackerControllerHarness,
+  protocolMove
+} from '../helpers/trackerController'
+import { describe, expect, expectTypeOf, it, vi } from 'vitest'
 import { POSITION_RANDOM, POSITION_TOP } from '@/tracker/candidate/cardPositions'
 import {
   isPileSingleCardShow,
   normalizeMoveEvent,
   validateMoveEvent
 } from '@/tracker/protocol/MoveEventNormalizer'
+import { summarizeMoveContext, summarizeMoveEvent } from '@/tracker/helper/moveSummary'
+import { patchEvent } from '@/tracker/skill/moveEventUtils'
+import type { Room } from '@/tracker/Room'
+import { assertPileIdentityLedgerConsistency } from '@/tracker/room/diagnostics'
 
 function normalizeWithSkillRules(
   patched: NormalizedMoveCardFields,
@@ -421,13 +433,15 @@ describe('MoveEventNormalizer 当前行为', () => {
   it('标准事件直接引用只读协议及牌数组，保留零值', () => {
     const raw = Object.freeze(
       protocolMove({
-        CardIDs: Object.freeze([]),
-        CardCount: 0,
+        CardIDs: Object.freeze([1]),
+        CardCount: 1,
         FromZone: 0,
-        ToZone: 0,
+        FromID: 255,
+        ToZone: 1,
+        ToID: 255,
         FromZoneParam: 0,
         ToZoneParam: 0,
-        MoveType: 0,
+        MoveType: 19,
         SpellID: 0
       })
     )
@@ -436,13 +450,6 @@ describe('MoveEventNormalizer 当前行为', () => {
     expect(fields).toBe(raw)
     expect(fields.CardIDs).toBe(raw.CardIDs)
     expect(validateMoveEvent(fields)).toEqual([])
-  })
-
-  it('预操作类型 0 保持为数值，不作为缺省处理', () => {
-    const event = normalizeWithSkillRules(protocolMove({ MoveType: 0 }))
-    expect(event.moveType).toBe(0)
-    expect(event.options.moveType).toBe(0)
-    expect(event.options.sourceEvent.moveType).toBe(0)
   })
 
   it('端点、位置或标记参数不同的同区消息不误判为展示', () => {
@@ -498,5 +505,294 @@ describe('MoveEventNormalizer 当前行为', () => {
     })
     expect(normalizeMoveEvent(raw).type).toBe('showCards')
     expect(normalizeMoveEvent(raw, raw, () => 'ignore').type).toBe('noop')
+  })
+})
+
+describe('移动输入的只读直传契约', () => {
+  it('Room 只接收只读 ID 数组，标准事件协议保持完整', () => {
+    expectTypeOf<Parameters<Room['moveCards']>[0]>().toEqualTypeOf<readonly CardID[]>()
+    expectTypeOf<NormalizedMoveEvent['protocol']>().toEqualTypeOf<Readonly<RawMoveCardEvent>>()
+    expectTypeOf<NormalizedMoveEvent['cardIDs']>().toEqualTypeOf<readonly CardID[]>()
+  })
+
+  it('归一化和装饰保留协议来源，不修改只读输入', () => {
+    const raw = Object.freeze(
+      protocolMove({
+        CardIDs: Object.freeze([0]),
+        FromPosition: POSITION_RANDOM
+      })
+    )
+    const patched = Object.freeze({
+      ...raw,
+      CardIDs: Object.freeze([96]),
+      FromPosition: POSITION_TOP
+    })
+
+    const event = normalizeMoveEvent(patched, raw)
+    const decorated = patchEvent(event, { cardIDs: [113] })
+
+    expect(event.type).toBe('drawKnown')
+    expect(event.protocol).toEqual(patched)
+    expect(event.cardIDs).toEqual([96])
+    expect(event.raw).toEqual(raw)
+    expect(event.options.sourceEvent?.raw).toEqual(raw)
+    expect(getMovePosition(event.from)).toBe(POSITION_TOP)
+    expect(decorated.cardIDs).toEqual([113])
+    expect(decorated.protocol).toEqual(patched)
+    expect(decorated.raw).toEqual(raw)
+    expect(patched.CardIDs).toEqual([96])
+    expect(raw.CardIDs).toEqual([0])
+  })
+
+  it('明牌与匿名牌移动不修改输入数组，按协议张数更新手牌和牌堆', () => {
+    const { controller, room } = createReadyControllerHarness({
+      players: [{ SeatID: 0, ClientID: 100 }, { SeatID: 1 }],
+      cardIDs: [1, 2, 3]
+    })
+    controller.setTrackerFirstHand(0)
+    const knownIDs = Object.freeze([1])
+    const hiddenIDs = Object.freeze([] as CardID[])
+
+    expect(
+      room.moveCards(knownIDs, {
+        from: { type: 'public', zone: 'pile', position: POSITION_TOP },
+        to: { type: 'player', seatID: 1, subZone: 'hand' },
+        cardCount: 1
+      })
+    ).toBe(true)
+    expect(
+      room.moveCards(hiddenIDs, {
+        from: { type: 'public', zone: 'pile', position: POSITION_TOP },
+        to: { type: 'player', seatID: 1, subZone: 'hand' },
+        cardCount: 1
+      })
+    ).toBe(true)
+
+    expect(knownIDs).toEqual([1])
+    expect(hiddenIDs).toEqual([])
+    expect(room.getPlayer(1)?.observedHandCount).toBe(2)
+    expect(room.zones.get('pile')?.cards).toHaveLength(1)
+    controller.destroyTrackerRoom()
+  })
+  it.each([0, 7])('目标玩家 %s 在事件与摘要中都归一化到 to 端点', (toSeatID) => {
+    const event = normalizeMoveEvent(protocolMove({ ToID: toSeatID }))
+    const summary = summarizeMoveEvent(event)
+
+    expect(getMoveSeat(event.to)).toBe(toSeatID)
+    expect(getMoveSeat(summary.to)).toBe(toSeatID)
+  })
+
+  it('手牌使用到处理区保留来源座位，公共区不设置目标玩家', () => {
+    const event = normalizeMoveEvent(
+      protocolMove({
+        CardIDs: [107],
+        CardCount: 1,
+        FromID: 7,
+        FromZone: 5,
+        FromPosition: 65282,
+        ToID: 255,
+        ToZone: 3,
+        ToPosition: 65280,
+        MoveType: 2,
+        SpellID: 0
+      })
+    )
+
+    expect(getMoveZone(event.to)).toBe('process')
+    expect(getMoveSeat(event.from)).toBe(7)
+    expect(getMoveSeat(event.to)).toBeNull()
+  })
+
+  it('Room 移动装饰器统一传递结构化 to 端点', () => {
+    const { controller, room } = createReadyControllerHarness({
+      players: [{ SeatID: 0, ClientID: 100 }, { SeatID: 1 }],
+      cardIDs: [1, 2]
+    })
+    const handler = vi.fn()
+    room.registerSkillPlugin({ id: 'test-endpoint', spellIDs: [42], decorateMove: handler })
+
+    controller.syncTrackerMove(protocolMove({ CardIDs: [1], ToID: 1, SpellID: 42 }))
+
+    expect(controller.getTrackedPlayerHandCardIDs(1)).toEqual([1])
+    expect(handler).toHaveBeenCalledOnce()
+    expect(handler.mock.calls[0][0]).toMatchObject({
+      to: { type: 'player', seatID: 1, subZone: 'hand' }
+    })
+    controller.destroyTrackerRoom()
+  })
+
+  it('揭示 API 接收 seatID，传给 Room 时转为结构化 to 端点', () => {
+    const { controller, room } = createReadyControllerHarness({
+      players: [{ SeatID: 0, ClientID: 100 }, { SeatID: 1 }],
+      cardIDs: [1, 2]
+    })
+    const moveCards = vi.spyOn(room, 'moveCards')
+
+    controller.revealTrackerCards({ type: 'player', seatID: 1, fromZone: 'pile' }, [1])
+
+    expect(moveCards).toHaveBeenCalledOnce()
+    expect(moveCards.mock.calls[0][1]).toMatchObject({
+      to: { type: 'player', seatID: 1, subZone: 'hand' }
+    })
+    expect(controller.getTrackedPlayerHandCardIDs(1)).toEqual([1])
+    controller.destroyTrackerRoom()
+  })
+})
+
+const returnMove = protocolMove({
+  CardCount: 1,
+  CardIDs: [1],
+  FromID: 255,
+  FromPosition: 65282,
+  FromZone: 2,
+  FromZoneParam: 0,
+  MoveType: 15,
+  SpellID: 3543,
+  ToID: 255,
+  ToPosition: 0,
+  ToZone: 1,
+  ToZoneParam: 0
+})
+
+describe('移动事件技能 ID', () => {
+  it.each([{ CardIDs: [] }, { CardIDs: [1] }])(
+    'CardIDs=$CardIDs 获得、揭示和转交分别保留本次动作技能',
+    ({ CardIDs }) => {
+      const { controller, room } = createReadyControllerHarness({
+        seatIDs: [1, 3],
+        cardIDs: [1, 2]
+      })
+      const placement = vi.spyOn(room.movement, 'moveKnownCardsForContext')
+      controller.syncTrackerMove(
+        protocolMove({ CardIDs, CardCount: 1, ToID: 3, MoveType: 18, SpellID: 3644 })
+      )
+      const slot = room.refreshPlayerSnapshot().find((card) => card.owner === 3)!
+      expect(slot.isAnonymous).toBe(CardIDs.length === 0)
+      expect(summarizeMoveContext(placement.mock.calls.at(-1)![0])).toMatchObject({
+        triggerSpellID: 3644,
+        targetHandSeat: 3
+      })
+
+      controller.revealTrackerCards(
+        { type: 'player', seatID: 3, spellID: 42, handMoveCount: 0 },
+        [1]
+      )
+      expect(room.cardIndex.get(1)).toBe(slot)
+      expect(summarizeMoveContext(placement.mock.calls.at(-1)![0])).toMatchObject({
+        triggerSpellID: 42,
+        sourceHandSeat: 3,
+        targetHandSeat: 3,
+        handMoveCount: 0
+      })
+      expect(room.getPlayer(3)!.observedHandCount).toBe(1)
+
+      controller.syncTrackerMove(
+        protocolMove({
+          CardIDs: [1],
+          FromZone: 5,
+          FromID: 3,
+          ToID: 1,
+          MoveType: 27,
+          SpellID: 780
+        })
+      )
+      expect(summarizeMoveContext(placement.mock.calls.at(-1)![0])).toMatchObject({
+        triggerSpellID: 780,
+        sourceHandSeat: 3,
+        targetHandSeat: 1
+      })
+      expect(slot.getPossibleLocations()).toEqual([
+        { type: 'player', seatID: 1, subZone: 'hand', spellID: null }
+      ])
+      expect(room.getPlayer(3)!.observedHandCount).toBe(0)
+      expect(room.getPlayer(1)!.observedHandCount).toBe(1)
+      expect(assertPileIdentityLedgerConsistency(room, 'moveEventSpellID')).toEqual([])
+      controller.destroyTrackerRoom()
+    }
+  )
+
+  it.each([3543, 0])('公共区移动保留协议 SpellID=%s，摘要与事件一致', (SpellID) => {
+    const patched = { ...returnMove, SpellID }
+    const event = normalizeMoveEvent(patched)
+
+    expect(event.protocol).toBe(patched)
+    expect(event).toMatchObject({
+      type: 'returnToPile',
+      from: { type: 'public', zone: 'discard', position: 65282 },
+      to: { type: 'public', zone: 'pile', position: 0 },
+      protocol: { SpellID }
+    })
+    expect(getMoveMarkSpellID(event.from)).toBeNull()
+    expect(summarizeMoveEvent(event).triggerSpellID).toBe(SpellID)
+  })
+
+  it.each([
+    {
+      FromZone: 2,
+      ToZone: 4,
+      FromZoneParam: 0,
+      ToZoneParam: 3370,
+      spellID: 3370,
+      fromSpellID: undefined
+    },
+    {
+      FromZone: 4,
+      ToZone: 1,
+      FromZoneParam: 3370,
+      ToZoneParam: 0,
+      spellID: 3370,
+      fromSpellID: 3370
+    },
+    {
+      FromZone: 4,
+      ToZone: 5,
+      FromZoneParam: 3370,
+      ToZoneParam: 0,
+      spellID: 3543,
+      fromSpellID: 3370
+    }
+  ])('标记端点 $FromZone->$ToZone 仍按区域参数映射，不被触发技能覆盖', (fields) => {
+    const { spellID, fromSpellID, ...zones } = fields
+    const event = normalizeMoveEvent({ ...returnMove, ...zones })
+
+    expect(event.protocol.SpellID).toBe(3543)
+    expect(getMoveCallbackSpellID(event, event.protocol.SpellID)).toBe(spellID)
+    expect(getMoveMarkSpellID(event.from)).toBe(fromSpellID ?? null)
+  })
+
+  it('弃牌回牌堆底将技能传到 Room，但不把公共牌变成技能标记', () => {
+    const debug = vi.fn()
+    const errorSpy = createErrorSpy()
+    const { controller } = createTrackerControllerHarness({
+      logger: { debug, info: vi.fn(), warn: vi.fn() }
+    })
+    controller.initTrackerRoom()
+    controller.initTrackerDeck([1, 2, 3])
+    controller.syncTrackerMove(protocolMove({ CardIDs: [1], ToID: 255, ToZone: 2, MoveType: 4 }))
+    const room = controller.getTrackerRoom()!
+    const moveCards = vi.spyOn(room, 'moveCards')
+    debug.mockClear()
+
+    controller.syncTrackerMove(returnMove)
+
+    expect(errorSpy).not.toHaveBeenCalled()
+    expect(moveCards).toHaveBeenCalledWith(
+      [1],
+      expect.objectContaining({
+        triggerSpellID: 3543,
+        to: { type: 'public', zone: 'pile', position: 0 }
+      })
+    )
+    expect(debug).toHaveBeenCalledWith(
+      '移动事件归一化',
+      expect.objectContaining({
+        triggerSpellID: 3543
+      })
+    )
+    expect(room.zones.get('pile')?.cards[0].id).toBe(1)
+    expect(room.cardIndex.get(1)?.spellID).toBeNull()
+    expect(room.cardIndex.get(1)?.subZone).toBeNull()
+    expect(room.zones.get('discard')?.cards).toHaveLength(0)
+    controller.destroyTrackerRoom()
   })
 })

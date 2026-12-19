@@ -27,50 +27,59 @@ describe('Room 移动事件装饰', () => {
     expectTypeOf<Parameters<Room['decorateMoveEvent']>[0]>().toEqualTypeOf<NormalizedMoveEvent>()
   })
 
-  it('装饰器读面从插件按注册顺序投影，兼容旧注册入口并去重重复技能', () => {
-    const room = createRoom()
-    const wildcard = vi.fn()
-    const shared = vi.fn()
-    const legacy = vi.fn()
-    room.registerSkillPlugin({ id: 'wildcard', decorateMove: wildcard })
-    room.registerSkillPlugin({ id: 'shared', spellIDs: [42, 99, 42], decorateMove: shared })
-    room.registerSkillPlugin({ id: 'lifecycle', spellIDs: [42], onCardsRevealed: vi.fn() })
-    room.registerMoveEventHandler(42, legacy)
-
-    expect(Array.from(room.moveEventHandlers)).toEqual([
-      ['*', [wildcard]],
-      [42, [shared, legacy]],
-      [99, [shared]]
-    ])
-
-    const later = vi.fn()
-    room.registerSkillPlugin({ id: 'later', spellIDs: [42], decorateMove: later })
-    expect(room.moveEventHandlers.get(42)).toEqual([shared, legacy, later])
-    room.decorateMoveEvent(createEvent())
-    expect(wildcard).toHaveBeenCalledOnce()
-    expect(shared).toHaveBeenCalledOnce()
-    expect(legacy).toHaveBeenCalledOnce()
-    expect(later).toHaveBeenCalledOnce()
-  })
-
-  it('先执行通配处理器，再按技能顺序执行，同技能入口去重', () => {
+  it('插件按注册顺序执行并去重重复技能', () => {
     const room = createRoom()
     const calls: string[] = []
-    room.registerMoveEventHandler('*', (event, currentRoom) => {
-      expect(currentRoom).toBe(room)
-      calls.push('*')
-      return { ...event, options: { ...event.options, combinationID: 'wildcard' } }
+    room.registerSkillPlugin({ id: 'wildcard', decorateMove: () => void calls.push('wildcard') })
+    room.registerSkillPlugin({
+      id: 'shared',
+      spellIDs: [42, 99, 42],
+      decorateMove: () => void calls.push('shared')
     })
-    room.registerMoveEventHandler(42, (event) => {
-      expect(event.options.combinationID).toBe('wildcard')
-      calls.push('42:first')
+    room.registerSkillPlugin({ id: 'lifecycle', spellIDs: [42], onCardsRevealed: vi.fn() })
+    room.registerSkillPlugin({
+      id: 'later',
+      spellIDs: [42],
+      decorateMove: () => void calls.push('later')
     })
-    room.registerMoveEventHandler(42, () => {
-      calls.push('42:second')
+
+    room.decorateMoveEvent(createEvent())
+    expect(calls).toEqual(['wildcard', 'shared', 'later'])
+  })
+
+  it('先执行通配插件，再按技能顺序执行，同技能入口去重', () => {
+    const room = createRoom()
+    const calls: string[] = []
+    room.registerSkillPlugin({
+      id: 'wildcard',
+      decorateMove: (event, currentRoom) => {
+        expect(currentRoom).toBe(room)
+        calls.push('*')
+        return { ...event, options: { ...event.options, combinationID: 'wildcard' } }
+      }
     })
-    room.registerMoveEventHandler(99, (event) => {
-      calls.push('99')
-      return event
+    room.registerSkillPlugin({
+      id: '42-first',
+      spellIDs: [42],
+      decorateMove: (event) => {
+        expect(event.options.combinationID).toBe('wildcard')
+        calls.push('42:first')
+      }
+    })
+    room.registerSkillPlugin({
+      id: '42-second',
+      spellIDs: [42],
+      decorateMove: () => {
+        calls.push('42:second')
+      }
+    })
+    room.registerSkillPlugin({
+      id: '99',
+      spellIDs: [99],
+      decorateMove: (event) => {
+        calls.push('99')
+        return event
+      }
     })
 
     let event = createEvent()
@@ -99,11 +108,19 @@ describe('Room 移动事件装饰', () => {
     event.cardCount = 3
     event = { ...event, to: { type: 'player', seatID: 1, subZone: 'mark', markSpellID: 99 } }
     const calls: number[] = []
-    room.registerMoveEventHandler(42, () => {
-      calls.push(42)
+    room.registerSkillPlugin({
+      id: 'spell-42',
+      spellIDs: [42],
+      decorateMove: () => {
+        calls.push(42)
+      }
     })
-    room.registerMoveEventHandler(99, () => {
-      calls.push(99)
+    room.registerSkillPlugin({
+      id: 'spell-99',
+      spellIDs: [99],
+      decorateMove: () => {
+        calls.push(99)
+      }
     })
 
     const decorated = room.decorateMoveEvent(event)
@@ -121,14 +138,18 @@ describe('Room 移动事件装饰', () => {
     expect(calls).toEqual([42, 99])
   })
 
-  it('空返回保留上一事件，后续处理器继续执行', () => {
+  it('空返回保留上一事件，后续插件继续执行', () => {
     const room = createRoom()
     const event = createEvent()
-    room.registerMoveEventHandler('*', () => undefined)
-    room.registerMoveEventHandler('*', () => null)
-    room.registerMoveEventHandler(42, (nextEvent) => {
-      expect(nextEvent).toBe(event)
-      return { ...nextEvent, cardCount: 2 }
+    room.registerSkillPlugin({ id: 'undef', decorateMove: () => undefined })
+    room.registerSkillPlugin({ id: 'null', decorateMove: () => null })
+    room.registerSkillPlugin({
+      id: 'mutate',
+      spellIDs: [42],
+      decorateMove: (nextEvent) => {
+        expect(nextEvent).toBe(event)
+        return { ...nextEvent, cardCount: 2 }
+      }
     })
 
     expect(room.decorateMoveEvent(event).cardCount).toBe(2)
@@ -177,14 +198,18 @@ describe('Room 移动事件装饰', () => {
     ])
   })
 
-  it('销毁清理处理器注册表，不影响其他 Room 的注册表', () => {
+  it('销毁后不再触发已注册插件，不影响其他 Room', () => {
     const room = createRoom()
     const otherRoom = createRoom()
-    room.registerMoveEventHandler(42, () => undefined)
-    otherRoom.registerMoveEventHandler(42, () => undefined)
+    const destroyedPlugin = vi.fn()
+    const activePlugin = vi.fn()
+    room.registerSkillPlugin({ id: 'p1', spellIDs: [42], decorateMove: destroyedPlugin })
+    otherRoom.registerSkillPlugin({ id: 'p2', spellIDs: [42], decorateMove: activePlugin })
 
     room.destroy()
-    expect(room.moveEventHandlers.size).toBe(0)
-    expect(otherRoom.moveEventHandlers.size).toBe(1)
+    room.decorateMoveEvent(createEvent())
+    otherRoom.decorateMoveEvent(createEvent())
+    expect(destroyedPlugin).not.toHaveBeenCalled()
+    expect(activePlugin).toHaveBeenCalledOnce()
   })
 })

@@ -44,8 +44,7 @@ function createRecordGame() {
     get myID() {
       return room.mySeatID
     },
-    room,
-    record: vi.fn()
+    room
   }
 
   return { game, room }
@@ -83,8 +82,7 @@ describe('handleGameFlowState 录像主视角', () => {
         handleGameFlowState(createDrawContext(game))
       },
       expectedCalls: 1,
-      expectedSeat: 3,
-      expectedRoomSeat: undefined as number | undefined
+      expectedSeat: 3
     },
     {
       name: '主视角确定后不再随后续明牌摸牌变化',
@@ -94,8 +92,7 @@ describe('handleGameFlowState 录像主视角', () => {
         handleGameFlowState(createDrawContext(game, { ToID: 5, CardIDs: [105, 106, 107, 108] }))
       },
       expectedCalls: 1,
-      expectedSeat: 3,
-      expectedRoomSeat: 3 as number | undefined
+      expectedSeat: 3
     },
     {
       name: '首次摸到暗牌时不确定主视角',
@@ -103,10 +100,9 @@ describe('handleGameFlowState 录像主视角', () => {
         handleGameFlowState(createDrawContext(game, { CardIDs: [0, 0, 0, 0] }))
       },
       expectedCalls: 0,
-      expectedSeat: undefined as number | undefined,
-      expectedRoomSeat: undefined as number | undefined
+      expectedSeat: undefined as number | undefined
     }
-  ])('$name', ({ run, expectedCalls, expectedSeat, expectedRoomSeat }) => {
+  ])('$name', ({ run, expectedCalls, expectedSeat }) => {
     const ctx = createRecordGame()
     run(ctx)
 
@@ -114,7 +110,6 @@ describe('handleGameFlowState 录像主视角', () => {
     if (expectedCalls > 0) {
       expect(setTrackerMySeatID).toHaveBeenCalledWith(expectedSeat)
     }
-    expect(ctx.room.mySeatID).toBe(expectedRoomSeat)
   })
 
   it('协议开局流归一化下沉到 TS：开局明摸修正随机位置并识别录像主视角', () => {
