@@ -9,7 +9,11 @@
 ![三国杀小抄 Lite](docs/assets/tracker.gif)
 
 ![GitHub Release](https://img.shields.io/github/v/release/llsccm/tracker)
+[![License: GPL-3.0-or-later](https://img.shields.io/github/license/llsccm/tracker)](LICENSE)
+<a href="https://deepwiki.com/llsccm/tracker"><img src="https://devin.ai/assets/askdeepwiki.png" alt="Ask DeepWiki" height="20"></a>
+<!-- DeepWiki 官方 SVG 徽章被 Vercel bot 挑战拦截、GitHub Camo 抓取失败，暂保留原标记待官方修复：
 [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/llsccm/tracker)
+-->
 
 </div>
 
