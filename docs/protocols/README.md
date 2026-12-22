@@ -13,6 +13,7 @@
 | 文档                                   | 协议 / 模式               | 场景                                                 | 关键识别                                               |
 | -------------------------------------- | ------------------------- | ---------------------------------------------------- | ------------------------------------------------------ |
 | [`move-position.md`](move-position.md) | `PubGsCMoveCard` 目标位置 | 公共区顶、底、随机与普通数值精确插槽                 | `ToPosition` 通用解析；普通整数按目标区底端零基定位     |
+| [`move-type.md`](move-type.md)         | `PubGsCMoveCard` MoveType | 协议数值、观测场景及归一展示标签                     | 多个数值会折叠为相同展示标签；事件类型还需结合区域等字段 |
 | [`hand-exchange.md`](hand-exchange.md) | `PubGsCMoveCard` 整手交换 | 双方整手牌经 `exchange(10)` 互易；示例 SpellID=`121` | `MoveType=11` + `5<->10` + 整手张数；不绑单一 SpellID  |
 
 ## `PubGsCMoveCard`
