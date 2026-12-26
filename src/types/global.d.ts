@@ -1,4 +1,36 @@
-export {}
+/** 游戏私有字段仅供 GameRuntime 定位对象，不扩展引擎自身的 Node。 */
+export interface GameNode extends Laya.Node {
+  readonly visible?: boolean
+  readonly alpha?: number
+  readonly ged?: Laya.EventDispatcher
+  readonly _ged?: Laya.EventDispatcher
+  readonly proxy?: Laya.EventDispatcher
+  readonly _proxy?: Laya.EventDispatcher
+  readonly vo?: unknown
+  readonly _vo?: unknown
+  readonly modeVO?: unknown
+  readonly modeVo?: unknown
+}
+
+/** 只描述定位阶段能确认的成员。场次、方案及开关需要在业务层另行核实。 */
+export interface GeneralPoolEnvironment {
+  readonly stage: Laya.Stage
+  readonly sceneManager?: { readonly CurrentScene?: GameNode; readonly IsGameScene?: boolean }
+  readonly poolWindow?: GameNode
+  readonly modeVO?: unknown
+  readonly shield?: {
+    readonly clientSchemeList?: unknown
+    readonly ShieldGeneralBatchState?: boolean | number
+    GetShieldGeneralGameModelNode(mode: number, section: number): unknown
+    GetShieldGeneralSChemeNode(target: number): unknown
+  }
+  readonly own?: {
+    readonly selfGeneralDict: unknown
+    getOwnGeneral(id: number): unknown
+    HasGeneral?(id: number): boolean | number
+  }
+  readonly ambiguous: boolean
+}
 
 declare global {
   interface Window {
@@ -7,8 +39,6 @@ declare global {
     /** 宿主游戏维护的内容缩放倍率，初始化前可能尚未赋值。 */
     PclobbyEnlargeNumber?: number
   }
-
-  const unsafeWindow: Window | undefined
 
   /**
    * 宿主页面提供的 LayaAir 2.13.3，覆盖项目使用的 API 与常用 UI 组件。
@@ -33,6 +63,8 @@ declare global {
       )
 
       caller: object | null
+      /** 部分宿主事件表只保留调用者的内部字段。 */
+      readonly _caller?: object | null
       method: Callback | null
       args: any[] | null
       once: boolean
@@ -495,6 +527,9 @@ declare global {
     }
 
     class ClassUtils {
+      /** 注册名可能含包路径；枚举时只读已有定义，不调用 getInstance。 */
+      static readonly _classMap?: Readonly<Record<string, unknown>>
+
       static regClass(className: string, classDef: any): void
       static getClass(className: string): any
 

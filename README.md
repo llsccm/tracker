@@ -23,6 +23,10 @@ work in progress
 
 > 注意事项 ：work in progress
 
+## 功能说明
+
+- [将池管理说明](docs/general-pool.md)：在大厅读取、校验、备份、导入导出并批量修改游戏将池。
+
 ## 安装方式
 
 1. 浏览器需先安装用户脚本管理器（如 [Tampermonkey](https://www.tampermonkey.net/)）

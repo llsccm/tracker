@@ -4,6 +4,21 @@ import { subscribeWindowResize } from './windowResize'
 
 const windowStates = new Map()
 
+// 原生弹窗由 CSS 居中，每次打开都从默认位置开始。
+export function bindDraggableDialog(dialog, handle) {
+  const state = {}
+  bindDrag(dialog, handle, state)
+  bindPositionCorrection(dialog, state)
+  dialog.addEventListener('close', () => {
+    state.cleanupDrag()
+    state.cleanupPosition()
+    dialog.style.removeProperty('left')
+    dialog.style.removeProperty('top')
+    dialog.style.removeProperty('right')
+    dialog.style.removeProperty('bottom')
+  }, { once: true })
+}
+
 export function createDraggableWindow({ id, styleId, styleText, markup, handleSelector }) {
   ensureStyle(styleId, `${getShellStyle(id)}${styleText}`)
 
@@ -100,6 +115,7 @@ function bindDrag(element, handle, state) {
   }
 
   const start = (event) => {
+    if (event.target.closest('button')) return false
     const rect = element.getBoundingClientRect()
     offsetX = event.clientX - rect.left
     offsetY = event.clientY - rect.top
@@ -155,6 +171,7 @@ function setPosition(element, left, top) {
   element.style.left = `${position.left}px`
   element.style.top = `${position.top}px`
   element.style.right = 'auto'
+  element.style.bottom = 'auto'
   return position
 }
 

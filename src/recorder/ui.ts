@@ -57,8 +57,8 @@ export function mountProtocolRecorderControls(): boolean {
   if (typeof document === 'undefined') return false
   if (document.getElementById(PANEL_ID)) return true
 
-  const anchor = document.getElementById('openWelfareBtn')
-  const parent = anchor?.parentElement
+  const parent = document.getElementById('tab-settings')
+  const anchor = parent?.querySelector('.pool-settings-actions, #openWelfareBtn')
   if (!anchor || !parent) return false
 
   ensureStyles()

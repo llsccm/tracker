@@ -9,6 +9,7 @@ import { drawCitiesUI } from './ui/CitiesUI'
 import { bindDelegatedTooltips } from './ui/domHelpers'
 import { addDragHint, initDragElement } from './ui/drag'
 import { getPanelContentInner, initInjectedInterface } from './ui/frameContent'
+import { mountGeneralPool } from './ui/generalPool'
 import { configureViewport, waitForFrameEnvironment } from './ui/lifecycle'
 import { createSeatOverlay, setSeatOverlayVisible, updateSeatOverlay } from './ui/seatOverlay'
 import { createMainShell } from './ui/shell'
@@ -125,6 +126,7 @@ async function addFrame() {
 
   const html = await loadInterfaceHtml()
   iframe.innerHTML = html
+  mountGeneralPool(iframe)
 
   initInjectedInterface({
     container: iframe,
