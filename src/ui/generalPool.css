@@ -132,17 +132,7 @@
   border-color: #b69a61;
 }
 
-#dxc-pool
-  :is(
-    select,
-    .pool-actions span,
-    #pool-apply,
-    #pool-save,
-    #pool-fetch,
-    #pool-publish,
-    #pool-backup,
-    #pool-import
-  ) {
+#dxc-pool :is(select, .pool-actions span, #pool-apply, #pool-save, #pool-backup, #pool-import) {
   flex: 1;
 }
 
@@ -162,7 +152,6 @@
   color: var(--pool-gold);
 }
 
-#dxc-pool #pool-fetch:enabled,
 #dxc-pool #pool-apply:enabled {
   color: #241b10;
   background: linear-gradient(#eed594, #cfab68);
@@ -249,7 +238,6 @@
 }
 
 #pool-summary,
-#pool-release,
 #pool-preview {
   background: #1b1815;
   white-space: pre-wrap;
@@ -259,21 +247,11 @@
   border-radius: 6px;
 }
 
-#pool-release,
 #pool-preview {
   white-space: normal;
   border: 1px solid var(--pool-line);
 }
 
-#pool-release .pool-actions {
-  margin-top: 10px;
-}
-
-#pool-cloud-status:empty {
-  display: none;
-}
-
-#pool-release strong,
 #pool-preview strong,
 #pool-summary,
 #pool-list .pool-open {

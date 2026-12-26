@@ -5,8 +5,6 @@ import {
   renamePoolBackup,
   savePoolBackup
 } from '@/generalPool/backups'
-import { createPoolCloud } from '@/generalPool/cloud'
-import { checkPublishData } from '@/generalPool/cloudCodec'
 import { applyPool, previewPool, readPoolFile, validatePoolData } from '@/generalPool/local'
 import { exportGeneralPool, readPoolState } from '@/generalPool/reader'
 import { laya } from '@/runtime/gameAdapter'
@@ -64,22 +62,6 @@ function createPoolDialog() {
         <button type="button" id="pool-backup">保存本地备份</button>
         <button type="button" id="pool-save">导出 JSON</button>
       </div>
-      <div class="pool-actions">
-        <button type="button" id="pool-fetch">获取群名单</button>
-        <button type="button" id="pool-publish">群主发布</button>
-        <small id="pool-cloud-status"></small>
-      </div>
-      <section id="pool-release" hidden>
-        <strong id="pool-game-source"></strong>
-        <div id="pool-remote"></div>
-        <div class="pool-warning">所有场次共用一份群名单，覆盖后旧名单将被替换。</div>
-        <div class="pool-actions">
-          <button type="button" id="pool-back">取消发布</button>
-          <button type="button" id="pool-code">选择发布码文件</button>
-          <input type="file" id="pool-secret" hidden />
-          <button type="button" id="pool-overwrite" disabled>覆盖群名单</button>
-        </div>
-      </section>
       <details id="pool-history">
         <summary>本地备份</summary>
         <small>仅保存在此浏览器的当前站点，同站点账号共享。清除站点数据会删除备份。</small>
@@ -160,13 +142,6 @@ export function mountGeneralPool(root) {
   const list = find('#pool-list')
   const search = find('input[type="search"]')
   const file = find('#pool-json')
-  const cloud = createPoolCloud()
-  const fetchPool = find('#pool-fetch')
-  const publish = find('#pool-publish')
-  const release = find('#pool-release')
-  const secret = find('#pool-secret')
-  const code = find('#pool-code')
-  const overwrite = find('#pool-overwrite')
   const history = find('#pool-history')
   const preview = find('#pool-preview')
   const apply = find('#pool-apply')
@@ -175,7 +150,6 @@ export function mountGeneralPool(root) {
   let snapshot
   let switchState
   let pending
-  let publication
   let generation = 0
   let submitting = false
   let cancelQuestion
@@ -245,27 +219,10 @@ export function mountGeneralPool(root) {
 
   function discardPreview() {
     cancelQuestion?.()
-    publication = undefined
-    release.hidden = true
-    secret.value = ''
-    code.textContent = '选择发布码文件'
-    overwrite.disabled = true
     pending = undefined
     preview.hidden = true
     find('#pool-current').hidden = false
     find('#pool-groups').replaceChildren()
-  }
-
-  function updateCloud(loading = false) {
-    const verified = snapshot && !snapshot.issues.length
-    fetchPool.textContent = cloud.unconfirmed ? '回读群名单' : '获取群名单'
-    fetchPool.disabled = loading || !cloud.configured || (!verified && !cloud.unconfirmed)
-    publish.disabled = loading || !cloud.configured || cloud.unconfirmed || !verified
-    find('#pool-cloud-status').textContent = !cloud.configured
-      ? '此版本未配置群名单'
-      : cloud.unconfirmed
-        ? '发布结果未确认，请先回读'
-        : ''
   }
 
   function clear(reason) {
@@ -273,7 +230,6 @@ export function mountGeneralPool(root) {
     discardPreview()
     snapshot = undefined
     switchState = undefined
-    updateCloud()
     save.disabled = backup.disabled = true
     summary.textContent = ''
     notice(reason)
@@ -308,7 +264,6 @@ export function mountGeneralPool(root) {
     if (pool.error) return notice(pool.error, true)
     summary.textContent = `${pool.mode}/${pool.section} · 绑定将池 ${pool.bound} · 当前目标 ${pool.target}\n已开启 ${pool.enabled}（含强制 ${pool.fixedOpen}） · 永久 ${pool.owned} · 最低 ${pool.minimum ?? '—'}`
     snapshot = pool
-    updateCloud()
     renderRows()
     if (pool.issues.length) return notice('未核实 · ' + pool.issues.join('，'), true)
     switchState = state
@@ -327,7 +282,7 @@ export function mountGeneralPool(root) {
     }
   }
 
-  function showPreview(data, label, cloudSource = false) {
+  function showPreview(data, label) {
     const state = refresh()
     if (!state) return
     const plan = previewPool(state.pool, data)
@@ -336,9 +291,7 @@ export function mountGeneralPool(root) {
     const { pool } = state
     const { groups, expected, blocked } = plan
 
-    find('#pool-source').textContent = cloudSource
-      ? label
-      : `${label} · 来源将池 ${plan.data.sourceScheme}`
+    find('#pool-source').textContent = `${label} · 来源将池 ${plan.data.sourceScheme}`
 
     find('#pool-change').textContent =
       `将池 ${target} · 开启人数 ${pool.enabled} → ${expected} · 开 ${groups.open.length} / 关 ${groups.close.length}`
@@ -404,110 +357,6 @@ export function mountGeneralPool(root) {
     if (JSON.stringify(previous) !== JSON.stringify(current))
       return { error: '将池已变化，请核对新名单再导出' }
     return current
-  }
-
-  function describePool(data) {
-    return `${data.mode}/${data.section} · ${data.enabledIds.length} 名`
-  }
-
-  function describeRemote(data) {
-    if (!data) return '群主尚未发布名单'
-    return `群名单 · ${describePool(data)} · ${new Date(data.updatedAt).toLocaleString()}`
-  }
-
-  async function loadCloud(forPublish) {
-    const recovering = cloud.unconfirmed
-    const state = refresh()
-    if (!state && !recovering) return
-    const token = generation
-    updateCloud(true)
-    notice('正在读取群名单…')
-
-    try {
-      const source = forPublish ? checkPublishData(exportGeneralPool(state.pool)) : null
-      const remote = await cloud.read(() => token === generation)
-      if (token !== generation) return
-      const label = describeRemote(remote.data)
-      if (recovering) {
-        const result = remote.matched ? '已确认上次发布' : '与上次提交不一致'
-        return notice(result + ' · ' + label, !remote.matched)
-      }
-      if (!forPublish && !remote.data) return notice(label)
-      if (!forPublish) return showPreview(remote.data, label, true)
-      publication = { state, source, remote }
-      find('#pool-game-source').textContent =
-        `发布游戏将池 ${source.sourceScheme} · ${describePool(source)}`
-      find('#pool-remote').textContent = label
-      history.open = false
-      release.hidden = false
-      notice('请核对游戏名单，发布码仅用于本次发布')
-    } catch (error) {
-      if (token === generation) notice(cloudError(error), true)
-    } finally {
-      if (token === generation) updateCloud()
-    }
-  }
-
-  function cloudError(error) {
-    if (error.name === 'NotSupportedError') return '浏览器不支持所需加密算法，请更新浏览器'
-    return error instanceof DOMException ? '无法读取文件或处理群名单，请检查配置' : error.message
-  }
-
-  fetchPool.onclick = () => loadCloud(false)
-  publish.onclick = () => loadCloud(true)
-  find('#pool-back').onclick = () => {
-    discardPreview()
-    notice('已取消发布，未修改群名单')
-  }
-  code.onclick = () => {
-    secret.value = ''
-    code.textContent = '选择发布码文件'
-    overwrite.disabled = true
-    secret.click()
-  }
-  secret.onchange = () => {
-    if (!publication || !secret.files.length) return
-    code.textContent = '已选择 · 重新选择'
-    overwrite.disabled = false
-  }
-  overwrite.onclick = async () => {
-    const selected = secret.files[0]
-    if (submitting || !publication || !selected) return
-    const { state, source, remote } = publication
-    if (
-      !(await askPool(
-        '覆盖群名单',
-        `用游戏将池 ${source.sourceScheme}（${describePool(source)}）覆盖群名单？\n${describeRemote(remote.data)}\n所有场次共用这一份名单。此次操作不会修改游戏。`
-      ))
-    )
-      return
-    const token = ++generation
-    discardPreview()
-    submitting = true
-    setControlsDisabled(true)
-    notice('正在核对并发布，提交后将回读群名单…')
-
-    try {
-      const result = await cloud.publish(source, selected, remote, () => {
-        if (generation !== token) throw Error('场景已切换，已取消发布')
-        const current = read()
-        if (
-          state.stage !== current.stage ||
-          state.shield !== current.shield ||
-          state.own !== current.own ||
-          JSON.stringify(source) !== JSON.stringify(exportGeneralPool(current.pool))
-        )
-          throw Error('游戏将池已变化，请刷新后重新核对')
-      })
-      notice('已发布并回读确认 · ' + describeRemote(result))
-    } catch (error) {
-      const suffix = cloud.unconfirmed ? '，发布结果未确认，请先回读群名单' : '，未提交'
-      notice(cloudError(error) + suffix, true)
-    } finally {
-      submitting = false
-      setControlsDisabled(false)
-      updateCloud()
-    }
   }
 
   function download(data) {
@@ -607,7 +456,6 @@ export function mountGeneralPool(root) {
     const selected = file.files[0]
     if (!selected) return
     discardPreview()
-    updateCloud()
     const token = ++generation
     const data = await readPoolFile(selected)
     if (token !== generation) return

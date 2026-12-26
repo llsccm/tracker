@@ -80,14 +80,16 @@ export function previewPool(pool, input) {
 
   groups.unknown = [...wanted]
   const { open, close, kept } = groups
+  // 本场未开通的武将计入名单人数，但不参与开关操作和实际开启人数复核。
+  const validCount = data.enabledIds.length - groups.unknown.length
   const expected = pool.enabled + open.length - close.length
   let blocked
 
   if (!open.length && !close.length) blocked = '当前将池与名单一致，无需修改'
   else if (!open.length && !kept.length) blocked = '名单没有匹配可调整的永久武将，已停止'
   else if (!pool.minimum) blocked = '未取得最低开启人数，无法应用'
-  else if (expected < pool.minimum)
-    blocked = `至少开启 ${pool.minimum} 名，还差 ${pool.minimum - expected} 名`
+  else if (expected < pool.minimum && validCount < pool.minimum)
+    blocked = `本场名单至少需要 ${pool.minimum} 名，还差 ${pool.minimum - validCount} 名`
   else if (unavailable) blocked = `无法确认武将 #${unavailable} 可操作，已停止`
 
   return { data, groups, expected, blocked }
