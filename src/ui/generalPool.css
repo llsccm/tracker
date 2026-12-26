@@ -194,6 +194,7 @@
 #dxc-pool .pool-question {
   width: min(360px, 82vw);
   max-height: 80vh;
+  overflow: auto;
   box-sizing: border-box;
   margin: auto;
   padding: 18px;
