@@ -1,0 +1,331 @@
+#tab-settings .pool-settings-actions {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  padding: 4px 2px;
+}
+
+#tab-settings .pool-settings-actions .calRes {
+  height: 28px;
+  padding: 0 2px;
+  color: var(--text-gold);
+  background: var(--bg-secondary);
+  border: 1px solid #8b7043;
+  font-size: 13px;
+  line-height: 26px;
+}
+
+#tab-settings .pool-settings-actions .calRes:hover {
+  background: var(--bg-hover);
+  border-color: var(--text-gold-light);
+}
+
+#dxc-pool {
+  --pool-gold: #f2de9c;
+  --pool-line: #574832;
+  position: fixed;
+  inset: 0;
+  transform: none;
+  margin: auto;
+  width: min(580px, 95vw);
+  max-height: 92vh;
+  max-height: 92dvh;
+  padding: 0;
+  color: #d3c4a4;
+  background: #231f1b;
+  border: 1px solid #8b7043;
+  border-radius: 12px;
+  box-shadow: 0 16px 70px #0009;
+  font:
+    14px/1.6 'Microsoft YaHei',
+    sans-serif;
+  text-align: left;
+  color-scheme: dark;
+  overflow: hidden;
+}
+
+#dxc-pool[open] {
+  display: flex;
+  flex-direction: column;
+}
+
+#dxc-pool::backdrop {
+  background: #0c0807a8;
+}
+
+#dxc-pool header,
+#dxc-pool .pool-actions,
+#pool-list > div {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+#dxc-pool header {
+  padding: 12px 16px;
+  background: linear-gradient(110deg, #433525, #241f1a);
+  cursor: grab;
+  touch-action: none;
+  user-select: none;
+}
+
+#dxc-pool.is-dragging header {
+  cursor: grabbing;
+}
+
+#pool-title {
+  margin: 0 auto 0 0;
+  color: var(--pool-gold);
+  font-size: 18px;
+  letter-spacing: 2px;
+}
+
+#pool-message {
+  padding: 6px 16px;
+  font-size: 13px;
+  background: #191613;
+  overflow-wrap: anywhere;
+}
+
+#dxc-pool fieldset {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  padding: 14px 16px;
+  margin: 0;
+  border: 0;
+  min-width: 0;
+  min-height: 0;
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+#dxc-pool :is(button, input, select) {
+  background: #302920;
+  color: #d3c4a4;
+  font: inherit;
+  min-width: 0;
+  padding: 5px 10px;
+  border: 1px solid var(--pool-line);
+  border-radius: 6px;
+}
+
+#dxc-pool button {
+  appearance: none;
+  box-shadow: none;
+}
+
+#dxc-pool .pool-actions > button,
+#pool-backups .pool-actions > button {
+  background: #30271f;
+  color: #d6bd8d;
+  border-color: #665237;
+  text-shadow: none;
+  font-weight: 500;
+}
+
+#dxc-pool .pool-actions > button:hover,
+#pool-backups .pool-actions > button:hover {
+  background: #45351f;
+  color: #f2de9c;
+  border-color: #b69a61;
+}
+
+#dxc-pool
+  :is(
+    select,
+    .pool-actions span,
+    #pool-apply,
+    #pool-save,
+    #pool-fetch,
+    #pool-publish,
+    #pool-backup,
+    #pool-import
+  ) {
+  flex: 1;
+}
+
+#dxc-pool :is(button, summary, select) {
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+#dxc-pool button:disabled {
+  cursor: default;
+  opacity: 0.5;
+}
+
+#dxc-pool button:enabled:hover:where(:not(.pool-tabs > button)) {
+  background: #493924;
+  border-color: #b69a61;
+  color: var(--pool-gold);
+}
+
+#dxc-pool #pool-fetch:enabled,
+#dxc-pool #pool-apply:enabled {
+  color: #241b10;
+  background: linear-gradient(#eed594, #cfab68);
+  border-color: #edcf8b;
+  font-weight: 600;
+}
+
+#dxc-pool .pool-tabs {
+  display: flex;
+  box-shadow: inset 0 -1px var(--pool-line);
+}
+
+#dxc-pool .pool-tabs > button {
+  flex: 1;
+  padding: 8px 0;
+  background: transparent;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  border-radius: 0;
+  color: #d3c4a4;
+  font-weight: 500;
+}
+
+#dxc-pool .pool-tabs > button:enabled:hover {
+  color: var(--pool-gold);
+  background: rgb(255 215 128 / 6%);
+}
+
+#dxc-pool .pool-tabs > button[aria-pressed='true'] {
+  color: var(--pool-gold);
+  border-bottom-color: currentColor;
+  font-weight: 700;
+}
+
+#dxc-pool .pool-tabs > button:focus-visible {
+  outline: 2px solid var(--pool-gold);
+  outline-offset: -3px;
+}
+
+#dxc-pool .pool-question {
+  width: min(360px, 82vw);
+  max-height: 80vh;
+  box-sizing: border-box;
+  margin: auto;
+  padding: 18px;
+  color: #d3c4a4;
+  background: #231f1b;
+  border: 1px solid #947647;
+  border-radius: 10px;
+  box-shadow: 0 12px 36px #0009;
+  font: inherit;
+  overflow-wrap: anywhere;
+}
+
+#dxc-pool .pool-question::backdrop {
+  background: rgb(0 0 0 / 45%);
+}
+
+#dxc-pool .pool-question form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  margin: 0;
+  white-space: pre-line;
+}
+
+#dxc-pool .pool-question strong {
+  color: var(--pool-gold);
+}
+
+#dxc-pool .pool-question footer {
+  display: flex;
+  justify-content: flex-end;
+  gap: 8px;
+}
+
+#dxc-pool .pool-question button[type='submit'] {
+  color: #241b10;
+  background: var(--pool-gold);
+}
+
+#dxc-pool .pool-warning {
+  color: #ffa993;
+}
+
+#pool-summary,
+#pool-release,
+#pool-preview {
+  background: #1b1815;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 6px;
+}
+
+#pool-release,
+#pool-preview {
+  white-space: normal;
+  border: 1px solid var(--pool-line);
+}
+
+#pool-release .pool-actions {
+  margin-top: 10px;
+}
+
+#pool-cloud-status:empty {
+  display: none;
+}
+
+#pool-release strong,
+#pool-preview strong,
+#pool-summary,
+#pool-list .pool-open {
+  color: var(--pool-gold);
+}
+
+#pool-summary:empty {
+  display: none;
+}
+
+#pool-current input {
+  width: 100%;
+  box-sizing: border-box;
+}
+
+#pool-list,
+#pool-backups,
+#pool-groups {
+  max-height: 30vh;
+  overflow: auto;
+  margin-top: 6px;
+  font-size: 13px;
+}
+
+#pool-groups {
+  margin-bottom: 10px;
+}
+
+#pool-list > div,
+#pool-backups > div,
+#pool-groups details {
+  padding: 5px 4px;
+  border-bottom: 1px solid var(--pool-line);
+}
+
+#pool-backups span {
+  min-width: 145px;
+  overflow-wrap: anywhere;
+}
+
+#pool-list > div > span {
+  margin-left: auto;
+}
+
+#dxc-pool summary {
+  color: var(--pool-gold);
+  padding: 3px 0;
+}
+
+#dxc-pool #generalPoolTooltip {
+  white-space: normal !important;
+  width: max-content;
+  max-width: 75%;
+  overflow-wrap: anywhere;
+}

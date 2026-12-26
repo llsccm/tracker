@@ -2,6 +2,8 @@ import { globalConfig } from '@/appState'
 import { Game } from '@/tracker/Game'
 import { wait } from '@/utils'
 
+/** @typedef {import('@/types/global').GameNode} GameNode */
+
 // 每回合都可以发动
 const ROUND_ZHAN_FA_IDS = new Set([
   2100, 2101, 2108, 2109, 2110, 2312, 2313, 2317, 2319, 2320, 2321, 2322
@@ -26,28 +28,16 @@ export function redefine(obj, prop, value) {
   return true
 }
 
-/**
- * 辅助工具函数：根据事件名称在监听者列表中检索对应的 caller 对象
- *
- * @param {any} emitter 事件派发器
- * @param {string} eventName 事件名称
- * @param {string} [propKey] 可选的特征属性过滤，确认获取到的是正确的类/实例
- * @returns {any} 返回对应的 caller 实例
- */
-function getCallerFromEvent(emitter, eventName, propKey = null) {
-  const handlers = emitter?._events?.[eventName]
-  if (!handlers) return undefined
-  const list = Array.isArray(handlers) ? handlers : [handlers]
-  return list
-    .map((e) => e?.caller)
-    .filter(Boolean)
-    .find(
-      (caller) =>
-        !propKey ||
-        Object.prototype.hasOwnProperty.call(caller, propKey) ||
-        (caller.constructor && Object.prototype.hasOwnProperty.call(caller.constructor, propKey)) ||
-        propKey in caller
-    )
+/** 枚举注册表和单例时仅读取数据属性，避免触发宿主的懒初始化。 */
+function ownValue(owner, key) {
+  return Object.getOwnPropertyDescriptor(owner, key)?.value
+}
+
+function poolModeConfig(poolWindow) {
+  for (const key of ['modeVO', 'modeVo', 'vo', '_vo']) {
+    const modeVO = poolWindow?.[key]
+    if (modeVO != null) return modeVO
+  }
 }
 
 /**
@@ -116,7 +106,7 @@ const classResolvers = {
   WindowManager(runtime) {
     const ged = runtime.class('GameEventDispatcher')
     if (!ged) return undefined
-    return getCallerFromEvent(ged, 'HIDE_WINDOW', 'WindowInstanceDict')
+    return runtime.getCallerFromEvent(ged, 'HIDE_WINDOW', 'WindowInstanceDict')
   },
   ServerProxy(runtime) {
     return runtime.class('WindowManager')?.proxy
@@ -124,12 +114,12 @@ const classResolvers = {
   SceneManager(runtime) {
     const ged = runtime.class('GameEventDispatcher')
     if (!ged) return undefined
-    return getCallerFromEvent(ged, 'SWITCH_SCENE', 'CurrentScene')
+    return runtime.getCallerFromEvent(ged, 'SWITCH_SCENE', 'CurrentScene')
   },
   RogueLikePveManager(runtime) {
     const proxy = runtime.class('ServerProxy')
     if (!proxy) return undefined
-    return getCallerFromEvent(proxy, 'decodeRogueLikeDataSync')
+    return runtime.getCallerFromEvent(proxy, 'decodeRogueLikeDataSync')
   }
 }
 
@@ -199,6 +189,172 @@ export class GameRuntime {
    */
   _powerSloganBlocked = false
 
+  // 只读已初始化的派发器，避免查询管理器时创建临时窗口。切场后重新查找监听者。
+  #poolManager(event, matches) {
+    const windowManager =
+      this.classes.WindowManager ??
+      (this.classes.GameEventDispatcher && this.class('WindowManager'))
+    const proxy = windowManager?.proxy ?? this.classes.ServerProxy
+    return this.eventCallers(proxy, event).find(
+      (caller) => typeof caller === 'object' && !caller.destroyed && matches(caller)
+    )
+  }
+
+  /** @returns {import('@/types/global').GeneralPoolEnvironment['shield']} */
+  shield() {
+    return this.#poolManager(
+      'decodeShieldGeneralAllData',
+      (value) => typeof value.GetShieldGeneralGameModelNode === 'function'
+    )
+  }
+
+  /** @returns {import('@/types/global').GeneralPoolEnvironment['own']} */
+  own() {
+    return this.#poolManager(
+      'decodeUpGeneralPoolData',
+      (value) => 'selfGeneralDict' in value && typeof value.getOwnGeneral === 'function'
+    )
+  }
+
+  /**
+   * 打开将池或切换场景后按需调用。只定位已有对象，不加载方案，不缓存跨场景引用。
+   * @returns {import('@/types/global').GeneralPoolEnvironment | undefined}
+   */
+  getPoolEnvironment() {
+    const stage = this.stage
+    if (!stage) return undefined
+
+    // 首次解析 ged 会构造临时 PopUpWindow，交给 init() 完成，查询时不触发。
+    const ged = this.classes.GameEventDispatcher
+    const sceneManager = ged ? this.sceneManager : this.classes.SceneManager
+    const windowManager = ged ? this.class('WindowManager') : this.classes.WindowManager
+    const cached = windowManager ? this.GetWindow('ModeGeneralPoolWindow') : null
+    const registry = this.indexRegisteredClasses()
+
+    // 窗口缓存可能仍指向已关闭的窗口，只接受当前舞台上可见的实例。
+    const windows = []
+
+    for (const { node, visible, name } of this.nodes(stage, registry)) {
+      if (visible && (node === cached || name === 'ModeGeneralPoolWindow')) windows.push(node)
+    }
+
+    const poolWindow = windows.length === 1 ? windows[0] : undefined
+
+    return {
+      stage,
+      sceneManager,
+      poolWindow,
+      modeVO: poolModeConfig(poolWindow),
+      shield: this.shield(),
+      own: this.own(),
+      ambiguous: windows.length > 1
+    }
+  }
+
+  /** 舞台可能晚于脚本初始化，始终获取当前页面的实例。 */
+  get stage() {
+    return window.Laya?.stage
+  }
+
+  /** Laya 的原始注册表，与运行时的 classes 缓存分开。 */
+  get classMap() {
+    return window.Laya?.ClassUtils?._classMap
+  }
+
+  /**
+   * 枚举完整注册名和短名，不创建实例，也不覆盖同名的管理器缓存。
+   * @returns {Generator<{fullName: string, name: string, definition: {readonly prototype: object}}>}
+   */
+  *registeredClasses() {
+    const registry = this.classMap
+    if (!registry) return
+    for (const fullName of Object.getOwnPropertyNames(registry)) {
+      const definition = ownValue(registry, fullName)
+      if (
+        typeof definition !== 'function' ||
+        !definition.prototype ||
+        typeof definition.prototype !== 'object'
+      )
+        continue
+      yield { fullName, name: fullName.slice(fullName.lastIndexOf('.') + 1), definition }
+    }
+  }
+
+  /** 一次读取内共用原型索引，优先保留带命名空间的注册名。 */
+  indexRegisteredClasses() {
+    const registry = new Map()
+    for (const entry of this.registeredClasses()) {
+      const prototype = entry.definition.prototype
+      if (!registry.has(prototype) || entry.fullName.includes('.')) registry.set(prototype, entry)
+    }
+    return registry
+  }
+
+  /**
+   * 通过注册原型识别压缩后的场景和窗口，并标记节点是否可见。
+   * @param {GameNode} [root]
+   * @param {ReturnType<GameRuntime['indexRegisteredClasses']>} [registry]
+   * @returns {Generator<{node: GameNode, visible: boolean, name: string | undefined}>}
+   */
+  *nodes(root = this.stage, registry = this.indexRegisteredClasses()) {
+    if (!root) return
+    const stack = [{ node: root, parentVisible: true }]
+    const seen = new WeakSet()
+    for (let entry = stack.pop(); entry; entry = stack.pop()) {
+      const { node, parentVisible } = entry
+      if (seen.has(node) || node.destroyed) continue
+      seen.add(node)
+      const visible = parentVisible && node.visible !== false && node.alpha !== 0
+      yield { node, visible, name: registry.get(Object.getPrototypeOf(node))?.name }
+      for (const child of node._children ?? []) {
+        if (child) stack.push({ node: child, parentVisible: visible })
+      }
+    }
+  }
+
+  /**
+   * @param {Laya.EventDispatcher} emitter
+   * @param {string} eventName
+   * @returns {object[]}
+   */
+  eventCallers(emitter, eventName) {
+    const handlers = emitter?._events?.[eventName]
+    const list = Array.isArray(handlers) ? handlers : [handlers]
+    return list.map((handler) => handler?.caller ?? handler?._caller).filter(Boolean)
+  }
+
+  /** 按实例或构造函数上的特征属性定位监听者。 */
+  getCallerFromEvent(emitter, eventName, propKey = null) {
+    return this.eventCallers(emitter, eventName).find(
+      (caller) =>
+        !propKey ||
+        propKey in caller ||
+        (caller.constructor && Object.prototype.hasOwnProperty.call(caller.constructor, propKey))
+    )
+  }
+
+  /**
+   * 展开宿主库存、物品和方案使用的字典包装。
+   * @param {unknown} collection
+   * @returns {readonly unknown[]}
+   */
+  collectionValues(collection) {
+    const seen = new WeakSet()
+    while (collection && typeof collection === 'object' && !seen.has(collection)) {
+      seen.add(collection)
+      if (Array.isArray(collection)) return collection
+      if (collection instanceof Map) return [...collection.values()]
+      const inner = ownValue(collection, '_maps') ?? ownValue(collection, '_values')
+      if (inner == null) {
+        return Object.getOwnPropertyNames(collection)
+          .filter((key) => /^\d+$/.test(key))
+          .map((key) => ownValue(collection, key))
+      }
+      collection = inner
+    }
+    return []
+  }
+
   /**
    * 重置运行时状态标志和排序数组
    */
@@ -231,6 +387,7 @@ export class GameRuntime {
 
   // 发生卡顿时可能很晚才进入场景
   onSwitchScene() {
+    window.dispatchEvent(new Event('dxc-switch-scene'))
     // 大厅等非游戏场景不保留昵称刷新请求。
     this.needsPlayerNameRefresh = this.isGameScene
     this.refreshPlayerNames()
@@ -347,12 +504,12 @@ export class GameRuntime {
   /**
    * 在 Laya 舞台（stage）上链式过滤查找特定节点
    *
-   * @param  {...any} keys 查找链参数。若第一个参数是普通对象，则以该对象为起点，否则从 window.Laya.stage 开始。后续参数依次作为查找 key。
+   * @param  {...any} keys 查找链参数。若第一个参数是普通对象，则以该对象为起点，否则从宿主舞台开始。后续参数依次作为查找 key。
    * @returns {any[]|any|null} 匹配到的节点，若未找到返回 null
    */
   find(...keys) {
     const isPlainObject = (obj) => Object.prototype.toString.call(obj) === '[object Object]'
-    const start = isPlainObject(keys[0]) ? keys.shift() : window.Laya?.stage
+    const start = isPlainObject(keys[0]) ? keys.shift() : this.stage
 
     const result = keys.reduce((acc, key) => {
       if (!(acc instanceof Object)) return []
@@ -388,7 +545,11 @@ export class GameRuntime {
    * @returns {any}
    */
   get scene() {
-    return this.class('SceneManager')?.CurrentScene || this.find('SceneLayer', null)
+    return this.sceneManager?.CurrentScene || this.find('SceneLayer', null)
+  }
+
+  get sceneManager() {
+    return this.class('SceneManager')
   }
 
   /**
@@ -400,13 +561,13 @@ export class GameRuntime {
   }
 
   get isGameScene() {
-    return Boolean(this.class('SceneManager')?.IsGameScene)
+    return Boolean(this.sceneManager?.IsGameScene)
   }
 
   ShowWindow(name) {
     const GameEventDispatcher = this.ged
     if (!GameEventDispatcher) return
-    GameEventDispatcher.A?.(name)
+    GameEventDispatcher.N?.(name)
   }
 
   // 不能使用 WindowManager.GetWindow 此方法会找不到窗口会创建一个 造成污染
