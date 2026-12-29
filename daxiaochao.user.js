@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         三国杀小抄 Lite
 // @namespace    https://greasyfork.org/scripts/448004
-// @version      0.21.4
+// @version      0.22.0
 // @author       三国杀小抄
 // @description  三国杀记牌器
 // @license      GPL-3.0-or-later
@@ -32,16 +32,6 @@
 
 (function() {
 	"use strict";
-	var __defProp = Object.defineProperty;
-	var __exportAll = (all, no_symbols) => {
-		let target = {};
-		for (var name in all) __defProp(target, name, {
-			get: all[name],
-			enumerable: true
-		});
-		if (!no_symbols) __defProp(target, Symbol.toStringTag, { value: "Module" });
-		return target;
-	};
 	function sleep(time, value) {
 		return new Promise((resolve) => setTimeout(() => resolve(value), time));
 	}
@@ -408,33 +398,6 @@
 		sdifname = "";
 		diflv = 0;
 		seasonID = 0;
-		get DifID() {
-			return this.difID || 0;
-		}
-		get Bdif() {
-			return this.bdif || 0;
-		}
-		get Sdif() {
-			return this.sdif || 0;
-		}
-		get BdescList() {
-			return this.bdesc ? this.bdesc.split(",") : [];
-		}
-		get PreID() {
-			return this.preID || 0;
-		}
-		get Bdifname() {
-			return this.bdifname || "";
-		}
-		get Sdifname() {
-			return this.sdifname || "";
-		}
-		get Diflv() {
-			return this.diflv || 0;
-		}
-		get SeasonID() {
-			return this.seasonID || 0;
-		}
 	};
 	var ROGUE_LEVEL_KEYS = [
 		"",
@@ -1428,6 +1391,297 @@
 		if (!ProtoObj) return;
 		if (Array.isArray(ProtoObj.msgList)) ProtoObj.msgList.length = 0;
 	}
+	function readDebugLogSwitch() {
+		let rawValue;
+		try {
+			if (typeof localStorage === "undefined") return false;
+			rawValue = localStorage.getItem("DEBUG_LOG_SWITCH");
+		} catch {
+			return false;
+		}
+		if (rawValue === null) return false;
+		try {
+			return Boolean(JSON.parse(rawValue));
+		} catch {
+			return false;
+		}
+	}
+	function isLoggerEnabled() {
+		return Boolean(readDebugLogSwitch());
+	}
+	function createLogger(scope) {
+		const prefix = `[DXC][${scope}]`;
+		const print = (method, args) => {
+			if (!isLoggerEnabled()) return;
+			(console[method] || console.info).call(console, prefix, ...args);
+		};
+		return {
+			get enabled() {
+				return isLoggerEnabled();
+			},
+			debug(...args) {
+				print("debug", args);
+			},
+			info(...args) {
+				print("info", args);
+			},
+			warn(...args) {
+				print("warn", args);
+			},
+			error(...args) {
+				print("error", args);
+			},
+			group(label, ...args) {
+				if (!isLoggerEnabled()) return;
+				(console.groupCollapsed || console.group || console.info).call(console, `${prefix} ${label}`, ...args);
+			},
+			groupEnd() {
+				if (!isLoggerEnabled()) return;
+				console.groupEnd?.();
+			}
+		};
+	}
+	var trackerLogger = createLogger("tracker");
+	var ORDER_LABELS = [
+		"",
+		"一",
+		"二",
+		"三",
+		"四",
+		"五",
+		"六",
+		"七",
+		"八"
+	];
+	function getDisplayIdLabel(displayID, orderLabels = ORDER_LABELS) {
+		return orderLabels[displayID] || String(displayID);
+	}
+	function formatPlayerSeatLabel(player, options = {}) {
+		const orderLabel = `${getDisplayIdLabel(player.fixedViewId || 1, options.orderLabels)}号位`;
+		const getGeneralName = options.getGeneralName ?? getConfiguredGeneralName;
+		const generalNames = player.generals.map((generalID) => getGeneralName(generalID)).filter((name) => Boolean(name));
+		return `${generalNames.length > 0 ? generalNames.join(" ") : orderLabel}|${orderLabel}`;
+	}
+	function getConfiguredGeneralName(generalID) {
+		return CharacterConfig.GetInstance().getGeneralName(generalID);
+	}
+	var GameState = class {
+		isRecord = false;
+		isGameStart = false;
+		isPassed = true;
+		currentGameKey = null;
+		recordMatchName = null;
+		stateStore = new Map();
+		stateStoreView = this.stateStore;
+		needShowName = false;
+		myGenerals = [];
+		camps = [];
+		zhanfaSet = new Set();
+		lifecycleListener = null;
+		generalChangeListener = null;
+		constructor({ orderLabels = ORDER_LABELS } = {}) {
+			this.orderLabels = orderLabels;
+			this.room = null;
+			this.reset();
+		}
+		resetSessionState() {
+			this.turn = 0;
+			this.round = 0;
+			this.phase = 0;
+			this.currentID = void 0;
+			this.isRecord = false;
+			this.isGameStart = false;
+			this.isPassed = true;
+			this.clearStateStore();
+			this.resetConfigHandCards();
+		}
+		bindRoom(room) {
+			const nextRoom = room ?? null;
+			if (nextRoom !== this.room) this.clearStateStore();
+			this.room = nextRoom;
+			if (!nextRoom) {
+				this.resetRoomState();
+				return;
+			}
+			this.syncRoomSeats(nextRoom);
+		}
+		get myID() {
+			return this.room?.mySeatID ?? void 0;
+		}
+		getCurrentTimestamp() {
+			return {
+				turn: this.turn ?? 0,
+				round: this.round ?? 0,
+				phase: this.phase ?? 0
+			};
+		}
+		resetRoomState() {
+			this.seatIDs = [];
+			this.orderIDs = [];
+			this.myGenerals.length = 0;
+			this.size = void 0;
+			this.zhanfaSet.clear();
+		}
+		resetGameInfo() {
+			this.currentGameKey = null;
+			this.recordMatchName = null;
+			this.resetModeState();
+		}
+		resetModeState() {
+			this.isShanHeTu = false;
+			this.isGuoZhan = false;
+			this.isDouDiZhu = false;
+			this.isRoguelike1v1 = false;
+			this.isSWJG = false;
+			this.isShenFen = false;
+			this.isHuaiJiu = false;
+			this.needShowName = false;
+		}
+		setGeneral(seatID, generalID, index = 0, _an = false) {
+			if (generalID === void 0) return;
+			const player = this.room?.getPlayer(seatID);
+			if (!player) return;
+			if (player.generals.length === 0) player.generals = Array(this.isGuoZhan ? 2 : 1).fill(0);
+			player.generals[index] = generalID;
+			if (seatID === this.myID) this.myGenerals[index] = generalID;
+			this.generalChangeListener?.(player, this.orderLabels);
+		}
+		setGeneralChangeListener(listener) {
+			this.generalChangeListener = listener;
+		}
+		setLifecycleListener(listener) {
+			this.lifecycleListener = listener;
+		}
+		readState(scope, stateKey) {
+			return this.stateStore.get(getStateStoreKey(scope, stateKey));
+		}
+		ensureState(scope, stateKey, createState) {
+			const storeKey = getStateStoreKey(scope, stateKey);
+			if (this.stateStore.has(storeKey)) return this.stateStore.get(storeKey);
+			const state = createState();
+			this.stateStore.set(storeKey, state);
+			return state;
+		}
+		setState(scope, stateKey, state) {
+			this.stateStore.set(getStateStoreKey(scope, stateKey), state);
+		}
+		deleteState(scope, stateKey) {
+			this.stateStore.delete(getStateStoreKey(scope, stateKey));
+		}
+		getSpellState(spellID) {
+			return this.readState("spell", spellID);
+		}
+		setSpellState(spellID, value) {
+			this.setState("spell", spellID, value);
+		}
+		ensureSpellState(spellID, createState) {
+			return this.ensureState("spell", spellID, createState);
+		}
+		deleteSpellState(spellID) {
+			this.deleteState("spell", spellID);
+		}
+		syncRoomSeats(room = this.room) {
+			if (!room) return;
+			this.seatIDs = room.seatIDs.slice();
+			this.size = room.size;
+		}
+		resetConfigHandCards() {
+			this.configHandCards = [];
+			this.configHandCardsMode = "all";
+			this.configHandCardsRejected = false;
+		}
+		updateRecordInfo({ gameId, matchName }) {
+			const gameKey = gameId ? getGameKey(gameId) : null;
+			if (gameKey && gameKey !== this.currentGameKey) {
+				this.resetGameInfo();
+				this.currentGameKey = gameKey;
+			}
+			if (!matchName || matchName === this.recordMatchName) return;
+			this.recordMatchName = matchName;
+			this.applyRecordMode();
+		}
+		isCurrentGame(gameId) {
+			return getGameKey(gameId) === this.currentGameKey;
+		}
+		isOtherGame(gameId) {
+			return this.currentGameKey !== null && !this.isCurrentGame(gameId);
+		}
+		applyRecordMode() {
+			const matchName = this.recordMatchName;
+			if (!matchName) return;
+			this.isShenFen = matchName.includes("身份演武");
+			this.isHuaiJiu = matchName.includes("怀旧身份");
+			this.isDouDiZhu = matchName.includes("斗地主");
+			this.isRoguelike1v1 = matchName === "单骑无双";
+			this.needShowName = this.isDouDiZhu || this.isRoguelike1v1 || matchName === "新欢乐排位" || matchName.includes("cmk");
+			this.isShanHeTu = !this.needShowName && (/\[\d+\]$/.test(matchName) || matchName.includes("山河图"));
+		}
+		init() {
+			this.resetGameInfo();
+			this.beginPlayback();
+		}
+		beginPlayback() {
+			this.resetSessionState();
+			this.resetRoomState();
+			this.resetModeState();
+			this.applyRecordMode();
+			this.isGameStart = true;
+			this.isPassed = false;
+			this.lifecycleListener?.({ type: "beginPlayback" });
+		}
+		end() {
+			this.clearStateStore();
+			this.resetGameInfo();
+			if (this.isGameStart && !this.isPassed) {
+				this.isRecord = false;
+				this.isGameStart = false;
+				this.isPassed = true;
+				this.resetRoomState();
+			}
+		}
+		start() {
+			this.room?.seatIDs;
+			this.room?.mySeatID;
+			if (this.isGameStart) return;
+			this.isGameStart = true;
+			this.isPassed = false;
+		}
+		enter(round, seat) {
+			const previousSeatID = this.currentID;
+			if (round === 0) {
+				if (!this.turn) this.start();
+				this.currentID = seat;
+				this.round++;
+				this.phase = 0;
+			} else this.phase++;
+			this.lifecycleListener?.({
+				type: "enter",
+				round,
+				previousSeatID
+			});
+		}
+		setTurn(turn) {
+			this.turn = turn;
+			this.round = 0;
+			this.lifecycleListener?.({ type: "turn" });
+		}
+		reset() {
+			this.resetSessionState();
+			this.resetRoomState();
+			this.resetGameInfo();
+		}
+		clearStateStore() {
+			this.stateStore.clear();
+		}
+	};
+	function getGameKey(gameId) {
+		return `${gameId.high >>> 0}:${gameId.low >>> 0}`;
+	}
+	function getStateStoreKey(scope, stateKey) {
+		const numericKey = Number(stateKey);
+		return `${scope}:${Number.isNaN(numericKey) ? String(stateKey) : String(numericKey)}`;
+	}
+	var Game = new GameState();
 	var ACTIVE_CONFIG_ENTRIES = [
 		[
 			"padding",
@@ -1638,321 +1892,32 @@
 			"八"
 		]
 	};
-	var DEFAULT_USER_DATA = {
-		userID: 0,
-		nickname: ""
-	};
-	function createUserModel(initialData = {}) {
-		return {
-			...DEFAULT_USER_DATA,
-			...initialData
-		};
+	function resetGameUIState() {
+		UI.seatUIs = [];
+		UI.friendGeneral = 0;
 	}
-	var user = createUserModel();
-	function readDebugLogSwitch() {
-		let rawValue;
-		try {
-			if (typeof localStorage === "undefined") return false;
-			rawValue = localStorage.getItem("DEBUG_LOG_SWITCH");
-		} catch {
-			return false;
+	function applyGameStateEffects(game, event) {
+		if (event.type === "turn") {
+			game.deleteSpellState(3090);
+			return;
 		}
-		if (rawValue === null) return false;
-		try {
-			return Boolean(JSON.parse(rawValue));
-		} catch {
-			return false;
+		if (event.type !== "enter" || event.round !== 0) return;
+		if (event.previousSeatID === game.myID) {
+			game.setSpellState("手到擒来", 0);
+			game.setSpellState("多多益善", 0);
 		}
+		game.deleteSpellState(2143);
 	}
-	function isLoggerEnabled() {
-		return Boolean(readDebugLogSwitch());
+	function shaCounter(game) {
+		game.setSpellState("三板斧", (game.getSpellState("三板斧") || 0) + 1);
 	}
-	function createLogger(scope) {
-		const prefix = `[DXC][${scope}]`;
-		const print = (method, args) => {
-			if (!isLoggerEnabled()) return;
-			(console[method] || console.info).call(console, prefix, ...args);
-		};
-		return {
-			get enabled() {
-				return isLoggerEnabled();
-			},
-			debug(...args) {
-				print("debug", args);
-			},
-			info(...args) {
-				print("info", args);
-			},
-			warn(...args) {
-				print("warn", args);
-			},
-			error(...args) {
-				print("error", args);
-			},
-			group(label, ...args) {
-				if (!isLoggerEnabled()) return;
-				(console.groupCollapsed || console.group || console.info).call(console, `${prefix} ${label}`, ...args);
-			},
-			groupEnd() {
-				if (!isLoggerEnabled()) return;
-				console.groupEnd?.();
-			}
-		};
+	function useCounter(game) {
+		game.setSpellState("手到擒来", (game.getSpellState("手到擒来") || 0) + 1);
 	}
-	var trackerLogger = createLogger("tracker");
-	var ORDER_LABELS = [
-		"",
-		"一",
-		"二",
-		"三",
-		"四",
-		"五",
-		"六",
-		"七",
-		"八"
-	];
-	function getDisplayIdLabel(displayID, orderLabels = ORDER_LABELS) {
-		return orderLabels[displayID] || String(displayID);
+	function drawCounter(game, count) {
+		game.setSpellState("神龙摆尾", (game.getSpellState("神龙摆尾") || 0) + count);
+		game.setSpellState("多多益善", (game.getSpellState("多多益善") || 0) + 1);
 	}
-	function formatPlayerSeatLabel(player, options = {}) {
-		const orderLabel = `${getDisplayIdLabel(player.fixedViewId || 1, options.orderLabels)}号位`;
-		const getGeneralName = options.getGeneralName ?? getConfiguredGeneralName;
-		const generalNames = player.generals.map((generalID) => getGeneralName(generalID)).filter((name) => Boolean(name));
-		return `${generalNames.length > 0 ? generalNames.join(" ") : orderLabel}|${orderLabel}`;
-	}
-	function getConfiguredGeneralName(generalID) {
-		return CharacterConfig.GetInstance().getGeneralName(generalID);
-	}
-	var GameState = class {
-		isRecord = false;
-		isGameStart = false;
-		isPassed = true;
-		currentGameKey = null;
-		recordMatchName = null;
-		stateStore = new Map();
-		stateStoreView = this.stateStore;
-		needShowName = false;
-		myGenerals = [];
-		camps = [];
-		zhanfaSet = new Set();
-		generalChangeListener = null;
-		constructor({ orderLabels = ORDER_LABELS } = {}) {
-			this.orderLabels = orderLabels;
-			this.room = null;
-			this.reset();
-		}
-		resetSessionState() {
-			this.turn = 0;
-			this.round = 0;
-			this.phase = 0;
-			this.currentID = void 0;
-			this.isRecord = false;
-			this.isGameStart = false;
-			this.isPassed = true;
-			this.clearStateStore();
-			this.resetConfigHandCards();
-		}
-		bindRoom(room) {
-			const nextRoom = room ?? null;
-			if (nextRoom !== this.room) this.clearStateStore();
-			this.room = nextRoom;
-			if (!nextRoom) {
-				this.resetRoomState();
-				return;
-			}
-			this.syncRoomSeats(nextRoom);
-		}
-		get myID() {
-			return this.room?.mySeatID ?? void 0;
-		}
-		get myDisplayID() {
-			return this.room?.getMyDisplayID();
-		}
-		getCurrentTimestamp() {
-			return {
-				turn: this.turn ?? 0,
-				round: this.round ?? 0,
-				phase: this.phase ?? 0
-			};
-		}
-		resetRoomState() {
-			this.seatIDs = [];
-			this.orderIDs = [];
-			this.myGenerals.length = 0;
-			this.size = void 0;
-			this.zhanfaSet.clear();
-		}
-		resetGameInfo() {
-			this.currentGameKey = null;
-			this.recordMatchName = null;
-			this.resetModeState();
-		}
-		resetModeState() {
-			this.isShanHeTu = false;
-			this.isGuoZhan = false;
-			this.isDouDiZhu = false;
-			this.isRoguelike1v1 = false;
-			this.isSWJG = false;
-			this.isShenFen = false;
-			this.isHuaiJiu = false;
-			this.needShowName = false;
-		}
-		setGeneral(seatID, generalID, index = 0, _an = false) {
-			if (generalID === void 0) return;
-			const player = this.room?.getPlayer(seatID);
-			if (!player) return;
-			if (player.generals.length === 0) player.generals = Array(this.isGuoZhan ? 2 : 1).fill(0);
-			player.generals[index] = generalID;
-			if (seatID === this.myID) this.myGenerals[index] = generalID;
-			this.generalChangeListener?.(player, this.orderLabels);
-		}
-		setGeneralChangeListener(listener) {
-			this.generalChangeListener = listener;
-		}
-		readState(scope, stateKey) {
-			return this.stateStore.get(getStateStoreKey(scope, stateKey));
-		}
-		ensureState(scope, stateKey, createState) {
-			const storeKey = getStateStoreKey(scope, stateKey);
-			if (this.stateStore.has(storeKey)) return this.stateStore.get(storeKey);
-			const state = createState();
-			this.stateStore.set(storeKey, state);
-			return state;
-		}
-		setState(scope, stateKey, state) {
-			this.stateStore.set(getStateStoreKey(scope, stateKey), state);
-		}
-		deleteState(scope, stateKey) {
-			this.stateStore.delete(getStateStoreKey(scope, stateKey));
-		}
-		getSpellState(spellID) {
-			return this.readState("spell", spellID);
-		}
-		setSpellState(spellID, value) {
-			this.setState("spell", spellID, value);
-		}
-		ensureSpellState(spellID, createState) {
-			return this.ensureState("spell", spellID, createState);
-		}
-		deleteSpellState(spellID) {
-			this.deleteState("spell", spellID);
-		}
-		syncRoomSeats(room = this.room) {
-			if (!room) return;
-			this.seatIDs = room.seatIDs.slice();
-			this.size = room.size;
-		}
-		resetConfigHandCards() {
-			this.configHandCards = [];
-			this.configHandCardsMode = "all";
-			this.configHandCardsRejected = false;
-		}
-		updateRecordInfo({ gameId, matchName }) {
-			const gameKey = gameId ? getGameKey(gameId) : null;
-			if (gameKey && gameKey !== this.currentGameKey) {
-				this.resetGameInfo();
-				this.currentGameKey = gameKey;
-			}
-			if (!matchName || matchName === this.recordMatchName) return;
-			this.recordMatchName = matchName;
-			this.applyRecordMode();
-		}
-		isCurrentGame(gameId) {
-			return getGameKey(gameId) === this.currentGameKey;
-		}
-		isOtherGame(gameId) {
-			return this.currentGameKey !== null && !this.isCurrentGame(gameId);
-		}
-		applyRecordMode() {
-			const matchName = this.recordMatchName;
-			if (!matchName) return;
-			this.isShenFen = matchName.includes("身份演武");
-			this.isHuaiJiu = matchName.includes("怀旧身份");
-			this.isDouDiZhu = matchName.includes("斗地主");
-			this.isRoguelike1v1 = matchName === "单骑无双";
-			this.needShowName = this.isDouDiZhu || this.isRoguelike1v1 || matchName === "新欢乐排位" || matchName.includes("cmk");
-			this.isShanHeTu = !this.needShowName && (/\[\d+\]$/.test(matchName) || matchName.includes("山河图"));
-		}
-		init() {
-			this.resetGameInfo();
-			this.beginPlayback();
-		}
-		beginPlayback() {
-			this.resetSessionState();
-			this.resetRoomState();
-			this.resetModeState();
-			this.applyRecordMode();
-			this.isGameStart = true;
-			this.isPassed = false;
-			UI.seatUIs = [];
-			UI.friendGeneral = 0;
-		}
-		end() {
-			this.clearStateStore();
-			this.resetGameInfo();
-			if (this.isGameStart && !this.isPassed) {
-				this.isRecord = false;
-				this.isGameStart = false;
-				this.isPassed = true;
-				this.resetRoomState();
-			}
-		}
-		start() {
-			this.room?.seatIDs;
-			this.room?.mySeatID;
-			if (this.isGameStart) return;
-			this.isGameStart = true;
-			this.isPassed = false;
-		}
-		enter(round, seat) {
-			if (round === 0) {
-				if (!this.turn) this.start();
-				if (this.currentID === this.myID) {
-					this.setSpellState("手到擒来", 0);
-					this.setSpellState("多多益善", 0);
-				}
-				this.currentID = seat;
-				this.round++;
-				this.phase = 0;
-				this.deleteSpellState(2143);
-			} else this.phase++;
-		}
-		setTurn(turn) {
-			this.turn = turn;
-			this.round = 0;
-			this.deleteSpellState(3090);
-		}
-		shaCounter() {
-			const count = this.getSpellState("三板斧") || 0;
-			this.setSpellState("三板斧", count + 1);
-		}
-		useCounter() {
-			const count = this.getSpellState("手到擒来") || 0;
-			this.setSpellState("手到擒来", count + 1);
-		}
-		drawCounter(count) {
-			const drawCount = this.getSpellState("神龙摆尾") || 0;
-			const drawTimes = this.getSpellState("多多益善") || 0;
-			this.setSpellState("神龙摆尾", drawCount + count);
-			this.setSpellState("多多益善", drawTimes + 1);
-		}
-		reset() {
-			this.resetSessionState();
-			this.resetRoomState();
-			this.resetGameInfo();
-		}
-		clearStateStore() {
-			this.stateStore.clear();
-		}
-	};
-	function getGameKey(gameId) {
-		return `${gameId.high >>> 0}:${gameId.low >>> 0}`;
-	}
-	function getStateStoreKey(scope, stateKey) {
-		const numericKey = Number(stateKey);
-		return `${scope}:${Number.isNaN(numericKey) ? String(stateKey) : String(numericKey)}`;
-	}
-	var Game = new GameState({ orderLabels: UI.ORDER_LABELS });
 	var POSITION_TOP = 65280;
 	var POSITION_RANDOM = 65282;
 	function getProtocolInsertionIndex(position, cardCount) {
@@ -2022,224 +1987,6 @@
 			type: "playerCandidates",
 			seatIDs: unique,
 			...playerArea
-		};
-	}
-	function normalizeCandidateSpellID(spellID) {
-		if (spellID === null || spellID === void 0 || spellID === "") return null;
-		const value = Number(spellID);
-		return Number.isNaN(value) ? null : value;
-	}
-	function normalizeSubZoneCandidate(candidate = {}) {
-		const seatID = Number(candidate.seatID);
-		const subZone = candidate.subZone ?? "hand";
-		if (Number.isNaN(seatID) || !subZone) return null;
-		return {
-			seatID,
-			subZone,
-			spellID: normalizeCandidateSpellID(candidate.spellID)
-		};
-	}
-	function getSubZoneName(subZone) {
-		if (subZone === "equip") return "装备";
-		if (subZone === "judge") return "判定区";
-		if (subZone === "mark") return "标记";
-		return "手牌";
-	}
-	var frozenLocationCandidateKeys = new WeakMap();
-	function isPlayerLocationCandidate(candidate) {
-		return candidate?.type === "player";
-	}
-	function isPublicLocationCandidate(candidate) {
-		return candidate?.type === "public";
-	}
-	function isContainerLocationCandidate(candidate) {
-		return candidate?.type === "container";
-	}
-	function normalizeLocationCandidate(candidate = {}) {
-		if (!candidate) return null;
-		const type = candidate.type ?? (candidate.seatID !== void 0 ? "player" : "public");
-		if (type === "popup") {
-			const spaceID = normalizeCandidateSpellID(candidate.spaceID);
-			return spaceID === null ? null : {
-				type,
-				spaceID
-			};
-		}
-		if (type === "player") {
-			const normalized = normalizeSubZoneCandidate(candidate);
-			if (!normalized) return null;
-			return {
-				type: "player",
-				seatID: normalized.seatID,
-				subZone: normalized.subZone,
-				spellID: normalized.spellID
-			};
-		}
-		if (type === "public") {
-			const zone = candidate.zone === null || candidate.zone === void 0 ? "" : String(candidate.zone);
-			if (!zone) return null;
-			const count = Number(candidate.count);
-			return {
-				type: "public",
-				zone,
-				position: candidate.position ?? "any",
-				count: Number.isFinite(count) && count > 0 ? count : null,
-				label: candidate.label ?? null
-			};
-		}
-		if (type === "container") {
-			const cardID = Number(candidate.cardID ?? candidate.containerCardID);
-			const containerType = candidate.containerType ?? "equipment";
-			if (!Number.isFinite(cardID) || cardID <= 0 || !containerType) return null;
-			return {
-				type: "container",
-				containerType,
-				cardID,
-				spellID: normalizeCandidateSpellID(candidate.spellID)
-			};
-		}
-		if (type === "outside") {
-			const zone = candidate.zone ?? "outside";
-			const batchID = candidate.batchID == null ? "" : String(candidate.batchID);
-			if (batchID && zone !== "exchange") return null;
-			return batchID ? {
-				type: "outside",
-				zone,
-				batchID
-			} : {
-				type: "outside",
-				zone
-			};
-		}
-		return null;
-	}
-	function createLocationCandidateKey(candidate = {}) {
-		const cached = candidate ? frozenLocationCandidateKeys.get(candidate) : void 0;
-		if (cached !== void 0) return cached;
-		const normalized = normalizeLocationCandidate(candidate);
-		if (!normalized) return "";
-		const key = formatLocationCandidateKey(normalized);
-		if (candidate && Object.isFrozen(candidate)) frozenLocationCandidateKeys.set(candidate, key);
-		return key;
-	}
-	function formatLocationCandidateKey(normalized) {
-		if (normalized.type === "popup") return `popup:${normalized.spaceID}`;
-		if (normalized.type === "player") return [
-			"player",
-			normalized.seatID,
-			normalized.subZone,
-			normalized.spellID === null ? "none" : normalized.spellID
-		].join(":");
-		if (normalized.type === "public") return [
-			"public",
-			normalized.zone,
-			normalized.position ?? "any",
-			normalized.count === null ? "any" : normalized.count
-		].join(":");
-		if (normalized.type === "container") return [
-			"container",
-			normalized.containerType,
-			normalized.cardID,
-			normalized.spellID === null ? "none" : normalized.spellID
-		].join(":");
-		if (normalized.type === "outside") {
-			const baseKey = ["outside", normalized.zone ?? "outside"];
-			if (normalized.batchID) baseKey.push(normalized.batchID);
-			return baseKey.join(":");
-		}
-		return "";
-	}
-	function parseLocationCandidateKey(key) {
-		const parts = String(key).split(":");
-		const type = parts[0];
-		if (type === "popup") return normalizeLocationCandidate({
-			type,
-			spaceID: Number(parts[1])
-		});
-		if (type === "player") return normalizeLocationCandidate({
-			type,
-			seatID: Number(parts[1]),
-			subZone: parts[2],
-			spellID: parts[3] === "none" ? null : Number(parts[3])
-		});
-		if (type === "public") return normalizeLocationCandidate({
-			type,
-			zone: parts[1],
-			position: parts[2] === "any" ? null : parts[2],
-			count: parts[3] === "any" ? null : Number(parts[3])
-		});
-		if (type === "container") return normalizeLocationCandidate({
-			type,
-			containerType: parts[1],
-			cardID: Number(parts[2]),
-			spellID: parts[3] === "none" ? null : Number(parts[3])
-		});
-		if (type === "outside") return normalizeLocationCandidate({
-			type,
-			zone: parts[1],
-			batchID: parts.length > 2 ? parts.slice(2).join(":") : null
-		});
-		return null;
-	}
-	function projectSeatsFromLocationCandidates(candidates = []) {
-		const seats = new Set();
-		candidates.forEach((candidate) => {
-			if (candidate.type === "player") seats.add(candidate.seatID);
-		});
-		return seats;
-	}
-	function getPlayerLocationCandidates(candidates = []) {
-		return candidates.filter(isPlayerLocationCandidate);
-	}
-	function getPublicLocationCandidates(candidates = []) {
-		return candidates.filter(isPublicLocationCandidate);
-	}
-	function getContainerLocationCandidates(candidates = []) {
-		return candidates.filter(isContainerLocationCandidate);
-	}
-	function fromSubZoneCandidate(candidate = {}) {
-		return normalizeLocationCandidate({
-			...candidate,
-			type: "player"
-		});
-	}
-	function fromPublicCandidate(candidate = {}) {
-		return normalizeLocationCandidate({
-			...candidate,
-			type: "public"
-		});
-	}
-	function toPublicCandidate(candidate = {}, getLabel = null) {
-		const normalized = normalizeLocationCandidate(candidate);
-		if (normalized?.type !== "public") return null;
-		const label = normalized.label ?? (typeof getLabel === "function" ? getLabel(normalized.zone, normalized.position, normalized.count) ?? null : null);
-		return {
-			zone: normalized.zone,
-			position: normalized.position,
-			count: normalized.count,
-			label
-		};
-	}
-	function normalizePublicPosition(position) {
-		if (position === 0 || position === "bottom") return "bottom";
-		if (position === 65280 || position === "top") return "top";
-		return "random";
-	}
-	function getPublicCandidateLabel(zone, position, count) {
-		const zoneName = zone === "pile" ? "牌堆" : zone;
-		const normalizedPosition = normalizePublicPosition(position);
-		const countText = count ?? "未知";
-		if (normalizedPosition === "top") return `${zoneName}顶前${countText}张`;
-		if (normalizedPosition === "bottom") return `${zoneName}底${countText}张`;
-		return `${zoneName}随机${countText}张`;
-	}
-	function createPublicCandidate(zone, position, count) {
-		const normalizedPosition = normalizePublicPosition(position);
-		return {
-			zone,
-			position: normalizedPosition,
-			count,
-			label: getPublicCandidateLabel(zone, normalizedPosition, count)
 		};
 	}
 	function summarizeMoveEvent(event, options = {}) {
@@ -2391,19 +2138,13 @@
 	function isPileSingleCardShow(event) {
 		return event.MoveType === MOVE_TYPE.SHOW && event.CardCount === 1 && event.FromID === 255 && event.FromZone === 1 && event.ToID === 255 && event.ToZone === 1;
 	}
-	function isTianhouAmbiguousPileShow(event) {
-		return event.SpellID === 3903 && isPileSingleCardShow(event);
-	}
-	function shouldIgnoreSameZoneShow(event) {
-		return event.SpellID === 7011 && event.MoveType === MOVE_TYPE.GENERAL_MOVE || event.SpellID === 3744 && event.MoveType === MOVE_TYPE.SHOW;
-	}
-	function inferEventType(event, cardIDs) {
+	function inferEventType(event, cardIDs, sameZoneShowRule) {
 		const { FromZone: fromZone, ToZone: toZone, MoveType: moveType } = event;
 		const known = cardIDs.some((id) => id > 0);
 		if (fromZone === 2 && toZone === 9) return "shuffleDiscardIntoPile";
-		if (isTianhouAmbiguousPileShow(event)) return "noop";
+		if (sameZoneShowRule?.(event) === "plugin") return "noop";
 		if (isSameZoneShowEvent(event)) {
-			if (shouldIgnoreSameZoneShow(event) || !known) return "noop";
+			if (sameZoneShowRule?.(event) === "ignore" || !known) return "noop";
 			return "showCards";
 		}
 		if (fromZone === 1 && toZone === 5) return known ? "drawKnown" : "drawUnknown";
@@ -2473,11 +2214,11 @@
 			}
 		};
 	}
-	function normalizeMoveEvent(patched, raw = patched) {
+	function normalizeMoveEvent(patched, raw = patched, sameZoneShowRule) {
 		const cardIDs = patched.CardIDs;
 		if (trackerLogger.enabled) logMoveEventValidationWarnings(validateMoveEvent(patched, cardIDs), raw);
 		const cardCount = patched.CardCount;
-		const type = inferEventType(patched, cardIDs);
+		const type = inferEventType(patched, cardIDs, sameZoneShowRule);
 		return {
 			type,
 			cardIDs,
@@ -2499,6 +2240,3170 @@
 			raw
 		};
 	}
+	function isSpecialZoneMove(move) {
+		if (move.ToZone === 12 || move.FromZone === 12) return true;
+		if (move.FromZone === 0 && move.ToZone === 1 && move.ToPosition === 65280 && move.MoveType === 19) return true;
+		return move.FromZone === 2 && move.ToZone === 9 && move.MoveType === 255;
+	}
+	function applyOpeningMoveFlow(patched, game) {
+		if (patched.ToZone === 12 || patched.FromZone === 12) return { isSpecialZone: true };
+		if (patched.FromZone === 0 && patched.ToZone === 1 && patched.ToPosition === 65280 && patched.MoveType === 19) {
+			if (!game.isGameStart) game.isGameStart = null;
+			return { isSpecialZone: true };
+		}
+		if (patched.FromZone === 2 && patched.ToZone === 9 && patched.MoveType === 255) {
+			game.isPassed = false;
+			return { isSpecialZone: true };
+		}
+		if (patched.FromZone === 1 && patched.MoveType === 19 && patched.SpellID === 0 && !game.isGameStart && !game.isPassed) {
+			if (game.isPassed === false) game.isPassed = null;
+			if (game.isGameStart !== null) patched.FromPosition = POSITION_RANDOM;
+		}
+		if (patched.FromZone === 1 && patched.ToZone === 5 && patched.MoveType === 1) {
+			const isFaceUpDraw = patched.CardCount > 0 && patched.CardIDs.filter((id) => id > 0).length === patched.CardCount;
+			let inferredRecordSeatID;
+			if (game.isRecord && game.myID === void 0 && isFaceUpDraw) inferredRecordSeatID = patched.ToID;
+			if (!game.isGameStart && !game.isPassed) {
+				if (game.isGameStart === null) game.isGameStart = false;
+				if (isFaceUpDraw) patched.FromPosition = POSITION_RANDOM;
+			}
+			return {
+				isSpecialZone: false,
+				inferredRecordSeatID
+			};
+		}
+		return { isSpecialZone: false };
+	}
+	var GUI_FU_ROLE_DATA_ID = 3709;
+	var FULL_HAND_ROLE_OPT_SPELL_IDS = new Set([
+		4,
+		5,
+		357,
+		372,
+		501,
+		811,
+		921,
+		3119,
+		3437,
+		3876,
+		4025
+	]);
+	var PARTIAL_HAND_ROLE_OPT_SPELL_IDS = new Set([
+		774,
+		851,
+		3310
+	]);
+	function shouldIgnoreTrackerMove({ CardCount, MoveType, ToZone, isSend }) {
+		return CardCount === 0 || MoveType === 0 || ToZone === 11 || !!isSend;
+	}
+	function hasMixedTrackerMoveVisibility({ CardIDs, CardCount }) {
+		const knownCount = CardIDs.filter((cardID) => cardID > 0).length;
+		return knownCount !== CardCount && knownCount !== 0;
+	}
+	function normalizeTrackerMovePosition(input, positionRule) {
+		const { CardIDs, CardCount, FromZone, FromPosition, ToID, ToZone, ToPosition, MoveType, SpellID } = input;
+		const positions = positionRule?.(input);
+		let fromPosition = positions?.FromPosition ?? FromPosition;
+		let toPosition = positions?.ToPosition ?? ToPosition;
+		if (FromZone === 1 && FromPosition === 65282 && MoveType === 13 && CardCount === 1) fromPosition = POSITION_TOP;
+		if (FromZone === 1 && FromPosition === 65281 && ToZone === 5 && SpellID === 0 && MoveType === 1 && CardCount === 4 && CardIDs.length === CardCount && CardIDs.every((id) => CardConfig.GetInstance().getCard(id)?.type == 8)) fromPosition = POSITION_RANDOM;
+		if (ToZone === 1 && ToID === 255 && ToPosition === 65280 && CardIDs.some((cardID) => cardID === 4400 || cardID === 4401)) toPosition = POSITION_RANDOM;
+		if (FromZone === 5 && ToZone === 1 && SpellID === 0 && MoveType === 19) toPosition = POSITION_RANDOM;
+		return {
+			FromPosition: fromPosition,
+			ToPosition: toPosition
+		};
+	}
+	function shouldRevealAsFullHand({ handCount, observedHandCount, localHandCount }) {
+		const count = Number(handCount) || 0;
+		if (count <= 0) return false;
+		if (observedHandCount !== void 0 && observedHandCount !== null) return count === Number(observedHandCount);
+		const fallbackCount = Number(localHandCount) || 0;
+		return fallbackCount > 0 && count === fallbackCount;
+	}
+	function getPositiveIDs(cardIDs = []) {
+		return Array.from(new Set(cardIDs.filter((id) => id > 0)));
+	}
+	var BaseCard = class {
+		constructor(id) {
+			this.setCardInfo(id);
+		}
+		setCardInfo(id) {
+			this.id = id;
+			const cardInfo = CardConfig.GetInstance().getCard(id);
+			this.name = cardInfo?.name ?? "";
+			this.color = cardInfo?.color ?? 0;
+			this.number = cardInfo?.number ?? 0;
+			this.type = cardInfo?.type ?? 0;
+			this.spellId = cardInfo?.spellId ?? 0;
+			this.ncn = cardInfo?.ncn ?? this.name;
+			return this;
+		}
+	};
+	var CARD_INSTANCE_STATUS = {
+		UNKNOWN: 0,
+		APPEARED: 1,
+		DISCARD: 2,
+		REMOVED: 3
+	};
+	var CARD_INSTANCE_STATUSES = [
+		CARD_INSTANCE_STATUS.UNKNOWN,
+		CARD_INSTANCE_STATUS.APPEARED,
+		CARD_INSTANCE_STATUS.DISCARD,
+		CARD_INSTANCE_STATUS.REMOVED
+	];
+	var CardInstance = class extends BaseCard {
+		constructor(id) {
+			super(id);
+			this.status = CARD_INSTANCE_STATUS.UNKNOWN;
+		}
+	};
+	var CardCounter = class {
+		statusIndexCache;
+		cardsByStatusCache;
+		cardInstancesCache;
+		registeredCards;
+		cursor = null;
+		revision = 0;
+		cardStatuses = new WeakMap();
+		roomCardCursor;
+		constructor(room) {
+			this.room = room;
+			this.nameIndex = {};
+			this.colorIndex = Array.from({ length: 7 }, () => new Set());
+			this.numberIndex = Array.from({ length: 14 }, () => new Set());
+			this.typeIndex = Array.from({ length: 4 }, () => new Set());
+			this.statusIndexCache = this.createStatusIndex();
+			this.cardsByStatusCache = this.createCardsByStatus();
+			this.currentQuery = null;
+			this.cardInstancesCache = [];
+			this.registeredCards = new Set();
+			this.roomCardCursor = 0;
+			this.initInstances();
+			this.roomCardCursor = this.room.cards.length;
+			this.cursor = room.dirtyCardLog.cursor;
+		}
+		get statusIndex() {
+			this.update();
+			return this.statusIndexCache;
+		}
+		get cardsByStatus() {
+			this.update();
+			return this.cardsByStatusCache;
+		}
+		get cardInstances() {
+			this.update();
+			return this.cardInstancesCache;
+		}
+		get querySet() {
+			const query = this.currentQuery;
+			if (!query) return new Set();
+			this.update();
+			const matchingIDs = this[query.dimension][query.key];
+			if (!matchingIDs) return new Set();
+			if (query.status === void 0) return new Set(matchingIDs);
+			const statusIDs = this.statusIndexCache[query.status];
+			return new Set(Array.from(matchingIDs).filter((id) => statusIDs.has(id)));
+		}
+		initInstances() {
+			this.room.unlocatedIdentities.forEach((cardID) => {
+				this.registerIdentity(cardID);
+			});
+			this.room.trackedCards.forEach((card) => {
+				this.addCard(card);
+			});
+		}
+		addCard(card) {
+			if (!card) return;
+			this.registerCard(card);
+			if (card.id > 0) this.registerIdentity(card.id);
+			this.syncCardStatus(card);
+			this.advanceRoomCardCursor();
+		}
+		removeCard(card) {
+			this.removeCardStatus(card);
+			this.registeredCards.delete(card);
+			this.cardStatuses.delete(card);
+			this.revision += 1;
+			if (this.room.unlocatedIdentities.has(card.id)) {
+				this.registerIdentity(card.id).status = CARD_INSTANCE_STATUS.UNKNOWN;
+				this.statusIndexCache[CARD_INSTANCE_STATUS.UNKNOWN].add(card.id);
+			}
+		}
+		update() {
+			if (this.room.dirtyCardLog.isCurrent(this.cursor) && this.roomCardCursor === this.room.cards.length) return;
+			const changes = this.room.dirtyCardLog.consume(this.cursor);
+			const newRoomCards = this.collectNewRoomCards();
+			const affectedCards = changes.overflowed ? new Set(this.room.trackedCards) : changes.statusCards;
+			newRoomCards.forEach((card) => affectedCards.add(card));
+			for (const event of changes.events) {
+				const previousCardID = event.detail.previousCardID;
+				if (typeof previousCardID === "number" && this.room.unlocatedIdentities.has(previousCardID)) this.restoreUnknownIdentity(previousCardID);
+			}
+			if (changes.overflowed) this.room.unlocatedIdentities.forEach((cardID) => this.restoreUnknownIdentity(cardID));
+			if (!changes.overflowed) affectedCards.forEach((card) => {
+				const previous = this.cardStatuses.get(card);
+				if (previous?.id === card.id && previous.status === this.getCardStatus(card)) affectedCards.delete(card);
+			});
+			affectedCards.forEach((card) => {
+				if (!this.registeredCards.has(card) && !this.room.hasCardEntity(card)) return;
+				if (card.id > 0 && this.room.cardIndex.get(card.id) !== card && this.room.unlocatedIdentities.has(card.id)) return;
+				this.addCard(card);
+			});
+			this.cursor = changes.cursor;
+		}
+		restoreUnknownIdentity(cardID) {
+			if (this.cardInstancesCache[cardID]?.status === CARD_INSTANCE_STATUS.UNKNOWN) return;
+			this.revision += 1;
+			this.statusIndexCache.forEach((set) => set.delete(cardID));
+			this.registerIdentity(cardID).status = CARD_INSTANCE_STATUS.UNKNOWN;
+			this.statusIndexCache[CARD_INSTANCE_STATUS.UNKNOWN].add(cardID);
+		}
+		registerCard(card) {
+			if (this.registeredCards.has(card)) return false;
+			this.registeredCards.add(card);
+			return true;
+		}
+		registerIdentity(cardID) {
+			const existing = this.cardInstancesCache[cardID];
+			if (existing) return existing;
+			this.revision += 1;
+			const instance = new CardInstance(cardID);
+			this.cardInstancesCache[cardID] = instance;
+			if (!(instance.name in this.nameIndex)) this.nameIndex[instance.name] = new Set();
+			this.nameIndex[instance.name].add(cardID);
+			this.colorIndex[instance.color].add(cardID);
+			this.numberIndex[instance.number].add(cardID);
+			this.typeIndex[instance.type].add(cardID);
+			if (instance.color === 3 && instance.number >= 2 && instance.number <= 9) this.numberIndex[0].add(cardID);
+			if (instance.spellId === 1) this.colorIndex[Math.ceil(instance.color / 2) + 4].add(cardID);
+			this.statusIndexCache[CARD_INSTANCE_STATUS.UNKNOWN].add(cardID);
+			return instance;
+		}
+		collectNewRoomCards() {
+			if (this.roomCardCursor > this.room.cards.length) this.roomCardCursor = 0;
+			const appendedCards = this.room.cards.slice(this.roomCardCursor);
+			if (appendedCards.length > 0) {}
+			const newCards = appendedCards.filter((card) => !this.registeredCards.has(card));
+			this.roomCardCursor = this.room.cards.length;
+			return newCards;
+		}
+		advanceRoomCardCursor() {
+			if (this.roomCardCursor > this.room.cards.length) this.roomCardCursor = 0;
+			while (this.roomCardCursor < this.room.cards.length && this.registeredCards.has(this.room.cards[this.roomCardCursor])) this.roomCardCursor += 1;
+		}
+		createStatusIndex() {
+			return Array.from(CARD_INSTANCE_STATUSES, () => new Set());
+		}
+		createCardsByStatus() {
+			return Array.from(CARD_INSTANCE_STATUSES, () => new Set());
+		}
+		getCardStatus(card) {
+			if (card.location === "pile" || card.location === "player" && card.subZone === "hand" && card.isKnown !== true) return CARD_INSTANCE_STATUS.UNKNOWN;
+			if (card.location === "player" || card.location === "process" || card.location === "exchange" || card.location === "popup" || card.location === "suspended") return CARD_INSTANCE_STATUS.APPEARED;
+			if (card.location === "discard") return CARD_INSTANCE_STATUS.DISCARD;
+			return CARD_INSTANCE_STATUS.REMOVED;
+		}
+		syncCardStatus(card) {
+			const previous = this.cardStatuses.get(card);
+			const status = this.getCardStatus(card);
+			if (previous?.id === card.id && previous.status === status) return;
+			this.revision += 1;
+			this.removeCardStatus(card);
+			this.addCardStatus(card);
+			this.cardStatuses.set(card, {
+				id: card.id,
+				status
+			});
+		}
+		addCardStatus(card) {
+			const status = this.getCardStatus(card);
+			const instance = card.id > 0 ? this.cardInstancesCache[card.id] ?? null : null;
+			this.cardsByStatusCache[status].add(card);
+			if (!instance) return;
+			instance.status = status;
+			if (card.id > 0) this.statusIndexCache[status].add(card.id);
+		}
+		removeCardStatus(card) {
+			this.cardsByStatusCache.forEach((set) => set.delete(card));
+			if (card.id > 0) this.statusIndexCache.forEach((set) => set.delete(card.id));
+		}
+		query(dimension, key, status) {
+			this.currentQuery = {
+				dimension,
+				key,
+				status
+			};
+		}
+	};
+	function getCount(event) {
+		return event.cardCount;
+	}
+	function hasPositiveID(cardIDs = []) {
+		return cardIDs.some((id) => id > 0);
+	}
+	function nextGroupID(room, spellID, label) {
+		return `${label}_${spellID}_${++room.constraintGroupSeq}`;
+	}
+	function patchEvent(event, patch = {}) {
+		return {
+			...event,
+			type: patch.type ?? event.type,
+			cardIDs: patch.cardIDs ?? event.cardIDs,
+			cardCount: patch.cardCount ?? event.cardCount,
+			from: patch.from ?? event.from,
+			to: patch.to ?? event.to,
+			options: {
+				...event.options,
+				...patch.options ?? {}
+			}
+		};
+	}
+	function getSourceZoneCards(event, room) {
+		if (event.from.type !== "public") return [];
+		return [...room.zones.get(event.from.zone)?.cards ?? []];
+	}
+	function getEventSourceCards(event, room) {
+		const count = getCount(event);
+		const knownCards = room.findCardsByIDs(event.cardIDs);
+		if (knownCards.length > 0) return knownCards.slice(0, count);
+		if (event.from.type === "player") return getUnknownPlayerCards(room, event.from.seatID, count, event.from.subZone);
+		return getTopFirstCards(getSourceZoneCards(event, room)).slice(0, count);
+	}
+	function getUnknownPlayerCards(room, seatID, count, subZone = "hand") {
+		if (seatID === void 0) return [];
+		const playerCards = [];
+		if (!(count > 0)) return playerCards;
+		const unknownCards = room.counter?.cardsByStatus?.[CARD_INSTANCE_STATUS.UNKNOWN] ?? room.cards;
+		for (const card of unknownCards) if (card.location === "player" && card.subZone === subZone && card.seats.has(seatID) && card.isKnown !== true) {
+			playerCards.push(card);
+			if (playerCards.length >= count) break;
+		}
+		return playerCards;
+	}
+	function getTopFirstCards(cards = []) {
+		return cards.slice().reverse();
+	}
+	function defineSkillState(key, dispose) {
+		return {
+			read(room) {
+				return room.readSkillState(key);
+			},
+			ensure(room, create) {
+				return room.ensureSkillState(key, create);
+			},
+			set(room, state) {
+				room.setSkillState(key, state);
+			},
+			clear(room) {
+				const state = room.readSkillState(key);
+				if (state !== void 0) dispose?.(room, state);
+				room.deleteSkillState(key);
+			}
+		};
+	}
+	function deleteSpellState(room, key, spellID) {
+		const state = room.readSkillState(key);
+		if (!state) return;
+		delete state.bySpell[String(spellID)];
+		if (Object.keys(state.bySpell).length === 0) room.deleteSkillState(key);
+	}
+	var chengLieDiscardQueue = defineSkillState("chengLieDiscardQueue");
+	function decorateChengLieMove(event, room) {
+		const move = event.protocol;
+		if (event.type === "noop" || move.SpellID !== 3208) return event;
+		const fromZone = move.FromZone;
+		const toZone = move.ToZone;
+		const fromZoneParam = move.FromZoneParam;
+		const moveType = move.MoveType;
+		const pendingIDs = chengLieDiscardQueue.read(room);
+		if (hasPositiveID(event.cardIDs)) {
+			if (pendingIDs) {
+				const ids = new Set(getPositiveIDs(event.cardIDs));
+				chengLieDiscardQueue.set(room, pendingIDs.filter((id) => !ids.has(id)));
+			}
+			return event;
+		}
+		if (fromZone === 4 && fromZoneParam === 3208 && toZone === 2 && moveType === 15 && pendingIDs) {
+			const availableIDs = pendingIDs.filter((id) => room.cardIndex.get(id)?.location === "outside");
+			const cardIDs = availableIDs.slice(0, getCount(event));
+			const remainingIDs = availableIDs.slice(cardIDs.length);
+			if (remainingIDs.length > 0) chengLieDiscardQueue.set(room, remainingIDs);
+			else chengLieDiscardQueue.clear(room);
+			return patchEvent(event, {
+				cardIDs,
+				options: { pileIdentityCardIDs: cardIDs }
+			});
+		}
+		if (fromZone === 10) {
+			if (toZone === 10) return event;
+			const exchange = room.getZone("exchange");
+			const knownCards = exchange.cards.filter((card) => card.id > 0);
+			const placeholders = room.createExternalCards([], knownCards.length);
+			knownCards.forEach((card, index) => {
+				const placeholder = placeholders[index];
+				placeholder.moveToPublicZone("exchange");
+				exchange.replaceCard(card, placeholder);
+				if (pendingIDs?.includes(card.id)) {
+					room.removeCardsFromConstraintGroups([card]);
+					card.moveToPublicZone("outside");
+				} else room.identity.suspendKnownCard(card, "chengLie:hiddenExchange");
+			});
+			return event;
+		}
+		if (moveType !== MOVE_TYPE.EXCHANGE || fromZone !== 1 || toZone !== 10) return event;
+		const cards = room.getPublicEndpointCards("pile", getCount(event), POSITION_TOP);
+		const knownCards = new Set(cards.filter((card) => card.id > 0 && card.isKnown === true));
+		const cardIDs = Array.from(knownCards, (card) => card.id);
+		chengLieDiscardQueue.set(room, [...new Set([...pendingIDs ?? [], ...cardIDs])]);
+		return patchEvent(event, {
+			cardIDs,
+			from: event.from.type === "public" ? {
+				...event.from,
+				position: POSITION_TOP
+			} : event.from,
+			options: {
+				sourceCards: cards.filter((card) => !knownCards.has(card)),
+				pileIdentityCardIDs: cardIDs
+			}
+		});
+	}
+	var chengLiePlugin = {
+		id: "chengLie",
+		spellIDs: [3208],
+		excludesGenericHandExchange: true,
+		positionRule: (event) => event.FromZone === 1 && event.FromPosition === 65282 ? { FromPosition: POSITION_TOP } : void 0,
+		decorateMove: decorateChengLieMove
+	};
+	var DUO_QI_GAIN_ALL_SPELL_ID = 3730;
+	var DUO_QI_RANDOM_GAIN_SPELL_ID = 3731;
+	var DUO_QI_STATE_KEY = "duoQi";
+	var duoQiState = defineSkillState(DUO_QI_STATE_KEY);
+	function getDuoQiState(room) {
+		const state = duoQiState.read(room);
+		return state?.active === true ? state : void 0;
+	}
+	function getHandCards$1(room, seatID) {
+		return room.cards.filter((card) => card.location === "player" && card.subZone === "hand" && card.seats.has(seatID));
+	}
+	function getKnownInitialCardsForSeat(state, seatID) {
+		let cardIDs = state.initialCardIDsBySeat.get(seatID);
+		if (!cardIDs) {
+			cardIDs = new Set();
+			state.initialCardIDsBySeat.set(seatID, cardIDs);
+		}
+		return cardIDs;
+	}
+	function bindInitialCardID(state, cardID, seatID) {
+		if (!state.allCardIDs.has(cardID)) return false;
+		if (state.initialSeatByCardID.get(cardID) !== void 0) return false;
+		state.initialSeatByCardID.set(cardID, seatID);
+		getKnownInitialCardsForSeat(state, seatID).add(cardID);
+		state.unresolvedCardIDs.delete(cardID);
+		return true;
+	}
+	function convergeInitialSeats(state) {
+		let changed = true;
+		while (changed && state.unresolvedCardIDs.size > 0) {
+			changed = false;
+			const seatsWithCapacity = Array.from(state.initialHandCountsBySeat, ([seatID, count]) => {
+				const knownCount = state.initialCardIDsBySeat.get(seatID)?.size ?? 0;
+				return {
+					seatID,
+					remaining: Math.max(0, count - knownCount)
+				};
+			}).filter(({ remaining }) => remaining > 0);
+			if (seatsWithCapacity.length !== 1) return;
+			const [{ seatID, remaining }] = seatsWithCapacity;
+			if (remaining !== state.unresolvedCardIDs.size) return;
+			Array.from(state.unresolvedCardIDs).forEach((cardID) => {
+				changed = bindInitialCardID(state, cardID, seatID) || changed;
+			});
+		}
+	}
+	function initializeDuoQiState(game, cardIDs) {
+		const room = game.room;
+		const normalizedCardIDs = getPositiveIDs(cardIDs);
+		if (!room || normalizedCardIDs.length === 0) return void 0;
+		const state = {
+			active: true,
+			initialized: true,
+			allCardIDs: new Set(normalizedCardIDs),
+			initialHandCountsBySeat: new Map(),
+			initialCardIDsBySeat: new Map(),
+			initialSeatByCardID: new Map(),
+			initialSeatByEntity: new Map(),
+			unresolvedCardIDs: new Set(normalizedCardIDs),
+			activations: new Map(),
+			pendingRandomHandGroups: [],
+			sequence: 0
+		};
+		room.seatIDs.forEach((seatID) => {
+			const handCards = getHandCards$1(room, seatID);
+			state.initialHandCountsBySeat.set(seatID, handCards.length);
+			state.initialCardIDsBySeat.set(seatID, new Set());
+			handCards.forEach((card) => {
+				state.initialSeatByEntity.set(card, seatID);
+				if (card.id > 0 && card.isKnown === true && state.allCardIDs.has(card.id)) bindInitialCardID(state, card.id, seatID);
+			});
+		});
+		convergeInitialSeats(state);
+		duoQiState.set(room, state);
+		return state;
+	}
+	function recordDuoQiActivation(game, msg) {
+		if (msg.SpellID !== 3731) return void 0;
+		const room = game.room;
+		if (!room) return void 0;
+		const state = getDuoQiState(room);
+		if (!state) return void 0;
+		const effectIndex = Number(msg.EffectIndex);
+		if (effectIndex !== 2) return void 0;
+		const ownerSeatID = msg.SkillOwerSeatID ?? msg.SeatID ?? msg.SrcSeatID;
+		const targetSeatID = msg.DestSeatIDs?.[0];
+		if (ownerSeatID === void 0 || targetSeatID === void 0 || ownerSeatID === targetSeatID) return;
+		const activation = {
+			ownerSeatID,
+			targetSeatID,
+			effectIndex,
+			sequence: ++state.sequence,
+			skipInference: ownerSeatID === room.mySeatID
+		};
+		state.activations.set(msg.SpellID, activation);
+		return activation;
+	}
+	function recordDuoQiRoleDataTarget(game, msg) {
+		const room = game.room;
+		if (!room) return void 0;
+		if (msg.Datas?.length < 2) return void 0;
+		const state = getDuoQiState(room);
+		if (!state) return void 0;
+		const targetSeatID = msg.SeatID;
+		const ownerSeatID = msg.Datas[1];
+		if (targetSeatID === ownerSeatID) return;
+		const activation = {
+			ownerSeatID,
+			targetSeatID,
+			effectIndex: 1,
+			sequence: ++state.sequence,
+			skipInference: ownerSeatID === room.mySeatID
+		};
+		state.activations.set(DUO_QI_GAIN_ALL_SPELL_ID, activation);
+		return activation;
+	}
+	function activationMatchesMove(activation, event) {
+		if (getMoveZone(event.to) !== "player" || getMoveSubZone(event.to) !== "hand" || getMoveSeat(event.to) !== activation.ownerSeatID) return false;
+		if (getMoveZone(event.from) === "discard") return true;
+		return event.from.type === "player" && getMoveSubZone(event.from) === "hand" && getMoveSeat(event.from) === activation.targetSeatID;
+	}
+	function getInitialCardIDsForSeat(state, seatID) {
+		return Array.from(state.initialCardIDsBySeat.get(seatID) ?? []);
+	}
+	function getInitialEntitiesForSeat(state, seatID) {
+		return Array.from(state.initialSeatByEntity).filter(([, initialSeatID]) => initialSeatID === seatID).map(([card]) => card);
+	}
+	function isCardInOwnerHand(card, ownerSeatID) {
+		return card.location === "player" && card.subZone === "hand" && card.seats.size === 1 && card.seats.has(ownerSeatID);
+	}
+	function decorateGainAll(event, room, state) {
+		const activation = state.activations.get(DUO_QI_GAIN_ALL_SPELL_ID);
+		if (!activation || activation.skipInference || !activationMatchesMove(activation, event)) return event;
+		if (event.cardIDs.some((cardID) => cardID > 0)) return event;
+		const sourceZone = getMoveZone(event.from) === "discard" ? 2 : 5;
+		resolveRandomHandCandidatesForGainAll(event, room, state, activation, sourceZone);
+		const sourceCards = collectGainAllSourceCards(room, state, activation.targetSeatID, activation.ownerSeatID, sourceZone);
+		const cardCount = getCount(event);
+		if (sourceCards.length !== cardCount) return event;
+		return patchEvent(event, { options: {
+			sourceCards,
+			pileIdentityCardIDs: sourceCards.filter((card) => card.id > 0).map((card) => card.id)
+		} });
+	}
+	function resolveRandomHandCandidatesForGainAll(event, room, state, activation, sourceZone) {
+		const cardCount = getCount(event);
+		if (cardCount <= 0) return;
+		const definiteSourceCards = collectGainAllSourceCards(room, state, activation.targetSeatID, activation.ownerSeatID, sourceZone);
+		const groups = state.pendingRandomHandGroups.filter((group) => group.ownerSeatID === activation.ownerSeatID && group.targetSeatID === activation.targetSeatID && group.gainedCount > 0);
+		if (groups.length !== 1) return;
+		const [group] = groups;
+		const candidateCards = Array.from(group.candidateCardIDs).map((cardID) => room.cardIndex.get(cardID)).filter((card) => Boolean(card)).filter((card) => isCardInGainAllSource(card, activation.targetSeatID, sourceZone));
+		const alreadyTargetCards = candidateCards.filter((card) => state.initialSeatByEntity.get(card) === activation.targetSeatID);
+		const unresolvedCandidateCards = candidateCards.filter((card) => !alreadyTargetCards.includes(card)).filter((card) => !definiteSourceCards.includes(card));
+		const missingCount = cardCount - definiteSourceCards.length;
+		if (missingCount < 0 || unresolvedCandidateCards.length !== missingCount) return;
+		const confirmedCards = [...alreadyTargetCards, ...unresolvedCandidateCards];
+		if (confirmedCards.length === 0 || confirmedCards.length > group.gainedCount) return;
+		const reassignments = planInitialEntitySeatReassignments(state, group, unresolvedCandidateCards, activation.targetSeatID);
+		if (!reassignments) return;
+		applyInitialEntitySeatReassignments(state, reassignments, activation.targetSeatID);
+		confirmedCards.forEach((card) => {
+			bindInitialCardID(state, card.id, activation.targetSeatID);
+			group.candidateCardIDs.delete(card.id);
+		});
+		group.gainedCount -= confirmedCards.length;
+		if (group.gainedCount <= 0) state.pendingRandomHandGroups = state.pendingRandomHandGroups.filter((candidate) => candidate !== group);
+	}
+	function planInitialEntitySeatReassignments(state, group, cards, targetSeatID) {
+		const replacements = Array.from(group.candidateEntities).filter((candidate) => candidate.id <= 0 && !cards.includes(candidate) && state.initialSeatByEntity.get(candidate) === targetSeatID);
+		const reassignments = [];
+		for (const card of cards) {
+			const previousSeatID = state.initialSeatByEntity.get(card);
+			if (previousSeatID === targetSeatID) continue;
+			const replacement = replacements.shift();
+			if (!replacement) return null;
+			reassignments.push({
+				card,
+				replacement,
+				previousSeatID
+			});
+		}
+		return reassignments;
+	}
+	function applyInitialEntitySeatReassignments(state, reassignments, targetSeatID) {
+		reassignments.forEach(({ card, replacement, previousSeatID }) => {
+			if (previousSeatID === void 0) state.initialSeatByEntity.delete(replacement);
+			else state.initialSeatByEntity.set(replacement, previousSeatID);
+			state.initialSeatByEntity.set(card, targetSeatID);
+		});
+	}
+	function collectGainAllSourceCards(room, state, targetSeatID, ownerSeatID, sourceZone) {
+		const targetCards = new Set(getInitialEntitiesForSeat(state, targetSeatID));
+		getInitialCardIDsForSeat(state, targetSeatID).map((cardID) => room.cardIndex.get(cardID)).filter((card) => Boolean(card)).forEach((card) => targetCards.add(card));
+		return Array.from(targetCards).filter((card) => !isCardInOwnerHand(card, ownerSeatID)).filter((card) => isCardInGainAllSource(card, targetSeatID, sourceZone));
+	}
+	function isCardInGainAllSource(card, targetSeatID, sourceZone) {
+		if (sourceZone === 2) return card.location === "discard";
+		return card.location === "player" && card.subZone === "hand" && card.seats.has(targetSeatID);
+	}
+	function collectRecentDiscardSourceCards(event, room, state, activation) {
+		const targetInitialCardIDs = getInitialCardIDsForSeat(state, activation.targetSeatID);
+		const targetInitialCardIDsInDiscard = new Set(targetInitialCardIDs.filter((cardID) => room.cardIndex.get(cardID)?.location === "discard"));
+		const sourceCandidates = room.getZone("discard").cards.filter((card) => targetInitialCardIDsInDiscard.has(card.id));
+		const gainedCount = getCount(event);
+		if (gainedCount <= 0 || sourceCandidates.length < gainedCount) return [];
+		return sourceCandidates.slice(-gainedCount).reverse();
+	}
+	function decorateRandomDiscardGain(event, room, state) {
+		const activation = state.activations.get(DUO_QI_RANDOM_GAIN_SPELL_ID);
+		if (!activation || activation.skipInference || !activationMatchesMove(activation, event)) return event;
+		if (getMoveZone(event.from) !== "discard" || event.cardIDs.some((cardID) => cardID > 0)) return event;
+		const gainedCount = getCount(event);
+		const sourceCards = collectRecentDiscardSourceCards(event, room, state, activation);
+		if (gainedCount <= 0 || sourceCards.length !== gainedCount) return event;
+		return patchEvent(event, { options: {
+			sourceCards,
+			pileIdentityCardIDs: sourceCards.filter((card) => card.id > 0).map((card) => card.id)
+		} });
+	}
+	function decorateDuoQiMove(event, room) {
+		const state = getDuoQiState(room);
+		if (!state) return event;
+		const spellID = event.protocol.SpellID;
+		if (spellID === 3730) return decorateGainAll(event, room, state);
+		if (spellID === 3731) return decorateRandomHandGain(decorateRandomDiscardGain(event, room, state), state);
+		return event;
+	}
+	function decorateRandomHandGain(event, state) {
+		const activation = state.activations.get(DUO_QI_RANDOM_GAIN_SPELL_ID);
+		if (!activation || activation.skipInference || !activationMatchesMove(activation, event)) return event;
+		if (event.from.type !== "player" || getMoveSubZone(event.from) !== "hand" || event.cardIDs.some((cardID) => cardID > 0) || event.options.sourceCards?.length) return event;
+		const count = getCount(event);
+		const candidateEntities = new Set(getInitialEntitiesForSeat(state, activation.targetSeatID).filter((card) => card.location === "player" && card.subZone === "hand" && card.seats.has(activation.targetSeatID)));
+		if (count <= 0 || candidateEntities.size < count) return event;
+		const group = {
+			ownerSeatID: activation.ownerSeatID,
+			targetSeatID: activation.targetSeatID,
+			candidateEntities,
+			candidateCardIDs: new Set(),
+			gainedCount: count,
+			sequence: activation.sequence
+		};
+		state.pendingRandomHandGroups.push(group);
+		return patchEvent(event, { options: {
+			forceRandomHandTransferCandidates: true,
+			pluginMeta: {
+				...event.options.pluginMeta,
+				duoQi: { sequence: group.sequence }
+			}
+		} });
+	}
+	function decorateDuoQiKnownMove(event, room) {
+		const state = getDuoQiState(room);
+		if (!state || state.pendingRandomHandGroups.length === 0) return event;
+		const fromSeatID = getMoveSeat(event.from);
+		if (getMoveSubZone(event.from) !== "hand" || !Number.isFinite(fromSeatID) || !event.cardIDs.some((cardID) => cardID > 0)) return event;
+		const group = state.pendingRandomHandGroups.slice().reverse().find((candidate) => candidate.ownerSeatID === fromSeatID && candidate.gainedCount > 0);
+		if (!group) return event;
+		const candidateIDs = event.cardIDs.filter((cardID) => cardID > 0).filter((cardID) => state.allCardIDs.has(cardID) && !state.initialSeatByCardID.has(cardID));
+		if (candidateIDs.length === 0) return event;
+		return patchEvent(event, { options: { pluginMeta: {
+			...event.options.pluginMeta,
+			duoQi: {
+				candidateIDs,
+				sequence: group.sequence
+			}
+		} } });
+	}
+	function decorateDuoQiEntitySafety(event, room) {
+		const state = getDuoQiState(room);
+		if (!state) return event;
+		const move = event.protocol;
+		const spellID = move.SpellID;
+		const fromSeatID = move.FromID;
+		if (!(move.FromZone === 5 && !event.cardIDs.some((cardID) => cardID > 0)) || spellID === 3730) return event;
+		if (spellID === 3731) return event;
+		const selectionCount = getCount(event);
+		const sourcePlayer = room.getPlayer(fromSeatID);
+		const physicalHandCards = getHandCards$1(room, fromSeatID);
+		const sourceHandCount = sourcePlayer?.hasObservedHandCount ? sourcePlayer.observedHandCount : physicalHandCards.length;
+		if (sourceHandCount <= 0 || selectionCount >= sourceHandCount) return event;
+		physicalHandCards.forEach((card) => {
+			if (card.id > 0 && state.initialSeatByCardID.has(card.id)) return;
+			state.initialSeatByEntity.delete(card);
+		});
+		return event;
+	}
+	function findInitialSeatByCard(state, room, cardID) {
+		const existingSeatID = state.initialSeatByCardID.get(cardID);
+		if (existingSeatID !== void 0) return existingSeatID;
+		const card = room.cardIndex.get(cardID);
+		if (!card) return void 0;
+		if (state.pendingRandomHandGroups.some((group) => group.candidateCardIDs.has(cardID))) return;
+		const entitySeatID = state.initialSeatByEntity.get(card);
+		if (entitySeatID !== void 0) return entitySeatID;
+	}
+	function observeDuoQiKnownCardIDs(room, cardIDs) {
+		const state = getDuoQiState(room);
+		if (!state) return;
+		getPositiveIDs(cardIDs).forEach((cardID) => {
+			if (!state.allCardIDs.has(cardID)) return;
+			const initialSeatID = findInitialSeatByCard(state, room, cardID);
+			if (initialSeatID !== void 0) bindInitialCardID(state, cardID, initialSeatID);
+		});
+		convergeInitialSeats(state);
+	}
+	function commitDuoQiMove(room, event) {
+		const state = getDuoQiState(room);
+		commitRandomHandCandidates(state, event);
+		finishRandomHandGroupsAfterGainAll(state, event);
+	}
+	function finishRandomHandGroupsAfterGainAll(state, event) {
+		if (!state || state.pendingRandomHandGroups.length === 0) return;
+		if (event.protocol.SpellID !== 3730 || getMoveSubZone(event.from) !== "hand" || !Number.isFinite(getMoveSeat(event.from))) return;
+		const activation = state.activations.get(DUO_QI_GAIN_ALL_SPELL_ID);
+		if (!activation || !activationMatchesMove(activation, event)) return;
+		state.pendingRandomHandGroups = state.pendingRandomHandGroups.filter((group) => group.ownerSeatID !== activation.ownerSeatID || group.targetSeatID !== activation.targetSeatID);
+	}
+	function commitRandomHandCandidates(state, event) {
+		if (!state || state.pendingRandomHandGroups.length === 0) return;
+		const metadata = event.options.pluginMeta?.duoQi;
+		const sequence = metadata?.sequence;
+		const group = state.pendingRandomHandGroups.find((candidate) => candidate.sequence === sequence);
+		if (!group) return;
+		const candidateIDs = metadata?.candidateIDs;
+		if (!Array.isArray(candidateIDs)) return;
+		getPositiveIDs(candidateIDs).forEach((cardID) => {
+			if (state.allCardIDs.has(cardID) && !state.initialSeatByCardID.has(cardID)) group.candidateCardIDs.add(cardID);
+		});
+	}
+	var DUO_QI_IGNORED_COMMIT_EVENT_TYPES = new Set([
+		"showCards",
+		"revealPublicCandidate",
+		"shuffleDiscardIntoPile",
+		"noop",
+		"resolveConstraints"
+	]);
+	var duoQiEntitySafetyPlugin = {
+		id: "duoQiEntitySafety",
+		priority: -10,
+		decorateMove: decorateDuoQiEntitySafety
+	};
+	var duoQiPlugin = {
+		id: "duoQi",
+		priority: -10,
+		decorateMove: decorateDuoQiKnownMove,
+		afterMoveCommitted(event, room) {
+			if (!DUO_QI_IGNORED_COMMIT_EVENT_TYPES.has(event.type)) commitDuoQiMove(room, event);
+		},
+		onCardsRevealed: (ids, room) => observeDuoQiKnownCardIDs(room, ids),
+		onProtocolEvent(event, room) {
+			if (event.type === "useSpell") recordDuoQiActivation(room.game, event.message);
+			if (event.type === "roleData" && event.message.DataID === 8 && event.message.Datas?.[0] === 3730) recordDuoQiRoleDataTarget(room.game, event.message);
+			if (event.type === "choice" && event.message.Type === 72 && event.message.Datas?.length) {
+				const game = room.game;
+				if (game.isGameStart && !game.round && !game.phase) initializeDuoQiState(game, event.message.Datas);
+			}
+		},
+		onDeckInitialized: (room) => room.deleteSkillState(DUO_QI_STATE_KEY)
+	};
+	var duoQiMovePlugin = {
+		id: "duoQiMove",
+		spellIDs: [DUO_QI_GAIN_ALL_SPELL_ID, DUO_QI_RANDOM_GAIN_SPELL_ID],
+		decorateMove: decorateDuoQiMove
+	};
+	var FEN_CHAO_SPELL_ID = 3752;
+	var FEN_CHAO_CARD_SPELL_IDS = new Set([
+		1,
+		8,
+		9,
+		10,
+		83
+	]);
+	function decorateFenChao(event, room) {
+		const move = event.protocol;
+		if (hasPositiveID(event.cardIDs) || move.FromZone !== PROTOCOL_ZONE.DISCARD || move.ToZone !== PROTOCOL_ZONE.HAND || move.MoveType !== MOVE_TYPE.GAIN || move.FromPosition !== 65282) return event;
+		const cardCount = getCount(event);
+		if (cardCount === 0) return event;
+		const sourceCards = [];
+		for (const card of room.getZone("discard").cards) {
+			if (!FEN_CHAO_CARD_SPELL_IDS.has(card.spellId)) continue;
+			sourceCards.push(card);
+			if (sourceCards.length === cardCount) break;
+		}
+		if (sourceCards.length === 0) return event;
+		return patchEvent(event, { options: {
+			sourceCards,
+			combinationID: nextGroupID(room, FEN_CHAO_SPELL_ID, "fenchao_discard_candidate")
+		} });
+	}
+	var fenChaoPlugin = {
+		id: "fenChao",
+		spellIDs: [FEN_CHAO_SPELL_ID],
+		decorateMove: decorateFenChao
+	};
+	function normalizePublicPosition(position) {
+		if (position === 0 || position === "bottom") return "bottom";
+		if (position === 65280 || position === "top") return "top";
+		return "random";
+	}
+	function getPublicCandidateLabel(zone, position, count) {
+		const zoneName = zone === "pile" ? "牌堆" : zone;
+		const normalizedPosition = normalizePublicPosition(position);
+		const countText = count ?? "未知";
+		if (normalizedPosition === "top") return `${zoneName}顶前${countText}张`;
+		if (normalizedPosition === "bottom") return `${zoneName}底${countText}张`;
+		return `${zoneName}随机${countText}张`;
+	}
+	function createPublicCandidate(zone, position, count) {
+		const normalizedPosition = normalizePublicPosition(position);
+		return {
+			zone,
+			position: normalizedPosition,
+			count,
+			label: getPublicCandidateLabel(zone, normalizedPosition, count)
+		};
+	}
+	var PROTOCOL_PILE_ZONE = 1;
+	var PROTOCOL_HAND_ZONE = 5;
+	var PILE_TOP_REVEAL_TARGET = Object.freeze({
+		type: "public",
+		zoneName: "pile",
+		reposition: true,
+		cardIDsTopFirst: true
+	});
+	var protocolRevealsPlugin = {
+		id: "protocolReveals",
+		onProtocolEvent(event) {
+			if (event.type === "targetNotice") {
+				const { SpellID, Param, Params, SrcSeatID, targetSeatID } = event.message;
+				if (FULL_HAND_ROLE_OPT_SPELL_IDS.has(SpellID)) {
+					if (targetSeatID === void 0 || targetSeatID === 255 || !Params?.length) return;
+					return {
+						type: "reveal",
+						target: {
+							type: "player",
+							seatID: targetSeatID,
+							fullHand: true
+						},
+						cardIDs: Params
+					};
+				}
+				if (PARTIAL_HAND_ROLE_OPT_SPELL_IDS.has(SpellID)) {
+					if (targetSeatID === void 0 || targetSeatID === 255) return;
+					if (Param !== 0 || !Params?.length) return;
+					return {
+						type: "reveal",
+						target: {
+							type: "player",
+							seatID: targetSeatID
+						},
+						cardIDs: Params
+					};
+				}
+				if (SpellID === 943 && Param === 0 && Params?.length === 1) return {
+					type: "reveal",
+					target: PILE_TOP_REVEAL_TARGET,
+					cardIDs: Params
+				};
+				if (SpellID === 898 && SrcSeatID !== void 0 && SrcSeatID !== 255 && Param === 0 && Params?.length > 2) return {
+					type: "reveal",
+					target: {
+						type: "player",
+						seatID: SrcSeatID
+					},
+					cardIDs: Params.slice(1, Params[0] + 1)
+				};
+				return;
+			}
+			if (event.type === "choice") {
+				const { Datas, SeatID, SpellID, Type } = event.message;
+				if (!Array.isArray(Datas)) return;
+				if (SpellID === 3659 && SeatID !== void 0) return {
+					type: "revealInZone",
+					protocolZone: {
+						id: SeatID,
+						zone: PROTOCOL_HAND_ZONE
+					},
+					cardIDs: Datas
+				};
+				if (SpellID === 3868 && Type === 50) return {
+					type: "revealInZone",
+					protocolZone: {
+						id: 255,
+						zone: PROTOCOL_PILE_ZONE
+					},
+					cardIDs: Datas
+				};
+				if (SpellID === 7009 && Type === 30 && Datas.length > 0) return {
+					type: "revealInZone",
+					protocolZone: {
+						id: 255,
+						zone: PROTOCOL_PILE_ZONE
+					},
+					cardIDs: Datas
+				};
+				if (SpellID === 3336 && Type === 50) return {
+					type: "revealInZone",
+					protocolZone: {
+						id: 255,
+						zone: PROTOCOL_PILE_ZONE,
+						pos: 0
+					},
+					cardIDs: [...Datas].reverse()
+				};
+			}
+		}
+	};
+	function planExchangeKnownCards(room, cardIDs, candidates) {
+		const cards = [];
+		const selected = new Set();
+		const anonymousTargets = candidates.filter((card) => card.isAnonymous);
+		const plannedCardsByID = new Map();
+		const commits = [];
+		for (const cardID of getPositiveIDs(cardIDs)) {
+			const existing = candidates.find((card) => card.id === cardID);
+			const planned = plannedCardsByID.get(cardID);
+			const target = anonymousTargets[0] ?? null;
+			const card = existing ?? planned ?? room.probeMaterialize(cardID, target);
+			if (!card || !candidates.includes(card) || selected.has(card)) continue;
+			const materialize = !existing && !planned && card === target;
+			if (materialize) {
+				anonymousTargets.shift();
+				plannedCardsByID.set(cardID, card);
+			}
+			selected.add(card);
+			cards.push(card);
+			commits.push({
+				card,
+				cardID,
+				materialize
+			});
+		}
+		return {
+			cards,
+			commits
+		};
+	}
+	function commitExchangeKnownCards(room, plan) {
+		if (!plan.commits.every(({ card, cardID, materialize }) => materialize ? room.probeMaterialize(cardID, card) === card : card.id === cardID)) return false;
+		plan.commits.forEach(({ card, cardID, materialize }) => {
+			if (materialize) {
+				room.materialize(cardID, card);
+				return;
+			}
+			card.confirmKnown();
+		});
+		return true;
+	}
+	function splitExchangeCards(cards) {
+		const knownIDs = [];
+		const unknownCards = [];
+		cards.forEach((card) => {
+			if (card.isKnown === true && card.id > 0) {
+				knownIDs.push(card.id);
+				return;
+			}
+			unknownCards.push(card);
+		});
+		return {
+			knownIDs,
+			unknownCards
+		};
+	}
+	function getExchangeSourceCards(cardIDs, cards) {
+		const knownIDs = new Set(getPositiveIDs(cardIDs));
+		return cards.filter((card) => !knownIDs.has(card.id));
+	}
+	function clearExchangeBatches(room, keys) {
+		for (const key of keys) if (key !== null) room.publicZones.deleteExchangeBatch(key);
+	}
+	var GUAN_XU_STATE_KEY = "guanXuExchange";
+	var GUAN_XU_SPELL_IDS = new Set([987, 988]);
+	var guanXuState = defineSkillState(GUAN_XU_STATE_KEY);
+	function getBatch$1(room, spellID) {
+		return guanXuState.read(room)?.bySpell[String(spellID)];
+	}
+	function clearBatch$1(room, spellID) {
+		const state = guanXuState.read(room);
+		if (!state) return;
+		clearExchangeBatches(room, Object.values(state.bySpell[String(spellID)]?.buckets ?? {}).map((bucket) => bucket.batchKey));
+		deleteSpellState(room, GUAN_XU_STATE_KEY, spellID);
+	}
+	function clearBatchIfEmpty(room, spellID, batch) {
+		if (Object.keys(batch.buckets).length === 0) clearBatch$1(room, spellID);
+	}
+	function getHandCards(room, seatID) {
+		return room.refreshPlayerSnapshot().filter((card) => card.subZone === "hand" && card.seats.has(seatID));
+	}
+	function selectCardsForKnownMove(event, room, candidates) {
+		const count = getCount(event);
+		const protocolKnownCount = getPositiveIDs(event.cardIDs ?? []).length;
+		const knownResolution = planExchangeKnownCards(room, event.cardIDs, candidates);
+		const selected = [...knownResolution.cards];
+		if (selected.length !== protocolKnownCount) return {
+			cards: [],
+			knownResolution
+		};
+		const selectedSet = new Set(selected);
+		candidates.forEach((card) => {
+			if (selected.length >= count || selectedSet.has(card) || card.isKnown === true) return;
+			selectedSet.add(card);
+			selected.push(card);
+		});
+		return {
+			cards: selected.slice(0, count),
+			knownResolution
+		};
+	}
+	function stagePileToExchange$1(event, room, spellID) {
+		const move = event.protocol;
+		const count = getCount(event);
+		const pileBucketID = move.ToID;
+		const selectedCards = room.getZone("pile").cards.slice(-count);
+		if (!(count > 0) || !Number.isFinite(pileBucketID) || selectedCards.length !== count) {
+			clearBatch$1(room, spellID);
+			return event;
+		}
+		const knownResolution = planExchangeKnownCards(room, event.cardIDs, selectedCards);
+		if (knownResolution.cards.length !== getPositiveIDs(event.cardIDs).length || !commitExchangeKnownCards(room, knownResolution)) {
+			clearBatch$1(room, spellID);
+			return event;
+		}
+		clearBatch$1(room, spellID);
+		const batchKey = `${spellID}:pile:${pileBucketID}`;
+		room.publicZones.getExchangeBatch(batchKey).stage(selectedCards);
+		guanXuState.ensure(room, () => ({ bySpell: {} })).bySpell[String(spellID)] = {
+			buckets: { [String(pileBucketID)]: {
+				batchKey,
+				expectedCount: count
+			} },
+			pileRangeCards: new Set(),
+			pileBucketID,
+			spellID
+		};
+		return patchEvent(event, {
+			from: event.from.type === "public" ? {
+				...event.from,
+				position: POSITION_TOP
+			} : event.from,
+			options: { sourceCards: getExchangeSourceCards(event.cardIDs, selectedCards) }
+		});
+	}
+	function stageHandToExchange$1(event, room, spellID) {
+		const move = event.protocol;
+		const batch = getBatch$1(room, spellID);
+		const fromSeat = move.FromID;
+		const bucketID = move.ToID;
+		if (!batch || !Number.isFinite(fromSeat) || !Number.isFinite(bucketID)) return event;
+		const selection = selectCardsForKnownMove(event, room, getHandCards(room, fromSeat));
+		if (selection.cards.length !== getCount(event) || !commitExchangeKnownCards(room, selection.knownResolution)) {
+			clearBatch$1(room, spellID);
+			return event;
+		}
+		const selectedCards = selection.cards;
+		const batchKey = `${spellID}:seat:${bucketID}`;
+		room.publicZones.getExchangeBatch(batchKey).stage(selectedCards);
+		batch.buckets[String(bucketID)] = {
+			batchKey,
+			expectedCount: getCount(event)
+		};
+		const sourceCards = getExchangeSourceCards(event.cardIDs, selectedCards);
+		return patchEvent(event, { options: { ...sourceCards.length > 0 ? { sourceCards } : {} } });
+	}
+	function transferExchangeBucket(event, room, spellID) {
+		const move = event.protocol;
+		const batch = getBatch$1(room, spellID);
+		const fromKey = String(move.FromID);
+		const toKey = String(move.ToID);
+		const sourceBucket = batch?.buckets[fromKey];
+		const targetBucket = batch?.buckets[toKey];
+		if (!batch || !sourceBucket || !targetBucket || fromKey === toKey) return event;
+		const sourceBatch = room.publicZones.getExchangeBatch(sourceBucket.batchKey);
+		const targetBatch = room.publicZones.getExchangeBatch(targetBucket.batchKey);
+		const exchangeCards = sourceBatch.cards;
+		const selection = selectCardsForKnownMove(event, room, exchangeCards);
+		if (selection.cards.length !== getCount(event) || !commitExchangeKnownCards(room, selection.knownResolution)) return event;
+		const selectedCards = selection.cards;
+		const targetIsPileBucket = move.ToID === batch.pileBucketID;
+		const insertedAtExactPosition = sourceBatch.transferTo(targetBatch, selectedCards, targetIsPileBucket ? move.ToPosition : POSITION_RANDOM);
+		if (move.FromID === batch.pileBucketID) selectedCards.forEach((card) => batch.pileRangeCards.delete(card));
+		if (targetIsPileBucket) selectedCards.forEach((card) => {
+			if (insertedAtExactPosition) {
+				batch.pileRangeCards.delete(card);
+				return;
+			}
+			batch.pileRangeCards.add(card);
+		});
+		const sourceCards = getExchangeSourceCards(event.cardIDs, selectedCards);
+		return patchEvent(event, { options: { ...sourceCards.length > 0 ? { sourceCards } : {} } });
+	}
+	function returnBucketToPile(event, room, spellID) {
+		const move = event.protocol;
+		const batch = getBatch$1(room, spellID);
+		const bucketKey = String(move.FromID);
+		const bucket = batch?.buckets[bucketKey];
+		if (!batch || !bucket || move.FromID !== batch.pileBucketID) return event;
+		const cardsBottomFirst = room.publicZones.getExchangeBatch(bucket.batchKey).cards;
+		if (cardsBottomFirst.length !== getCount(event) || cardsBottomFirst.length !== bucket.expectedCount) return event;
+		const protocolKnownIDs = getPositiveIDs(event.cardIDs ?? []);
+		const protocolKnownIDSet = new Set(protocolKnownIDs);
+		const hasCompletePileOrder = protocolKnownIDs.length === cardsBottomFirst.length && protocolKnownIDSet.size === cardsBottomFirst.length && cardsBottomFirst.every((card) => protocolKnownIDSet.has(card.id));
+		const pileCandidate = createPublicCandidate("pile", POSITION_TOP, bucket.expectedCount);
+		const postMovePublicCandidates = hasCompletePileOrder ? [] : cardsBottomFirst.filter((card) => batch.pileRangeCards.has(card) && card.id > 0 && card.isKnown === true).map((card) => ({
+			card,
+			candidate: pileCandidate
+		}));
+		room.publicZones.deleteExchangeBatch(bucket.batchKey);
+		delete batch.buckets[bucketKey];
+		clearBatchIfEmpty(room, spellID, batch);
+		return patchEvent(event, {
+			to: event.to.type === "public" ? {
+				...event.to,
+				position: POSITION_TOP
+			} : event.to,
+			options: {
+				sourceCards: getExchangeSourceCards(event.cardIDs, cardsBottomFirst),
+				...postMovePublicCandidates.length > 0 ? { postMovePublicCandidates } : {}
+			}
+		});
+	}
+	function returnBucketToHand(event, room, spellID) {
+		const move = event.protocol;
+		const batch = getBatch$1(room, spellID);
+		const bucketKey = String(move.FromID);
+		const bucket = batch?.buckets[bucketKey];
+		if (!batch || !bucket || move.FromID === batch.pileBucketID) return event;
+		const cards = room.publicZones.getExchangeBatch(bucket.batchKey).cards;
+		if (cards.length !== getCount(event) || cards.length !== bucket.expectedCount) return event;
+		const knownIDSet = new Set([...getPositiveIDs(event.cardIDs ?? []), ...cards.filter((card) => card.isKnown === true && card.id > 0).map((card) => card.id)]);
+		const sourceCards = cards.filter((card) => !knownIDSet.has(card.id));
+		room.publicZones.deleteExchangeBatch(bucket.batchKey);
+		delete batch.buckets[bucketKey];
+		clearBatchIfEmpty(room, spellID, batch);
+		return patchEvent(event, { options: { ...sourceCards.length > 0 ? { sourceCards } : {} } });
+	}
+	function isGuanXuSpellID(spellID) {
+		return GUAN_XU_SPELL_IDS.has(spellID);
+	}
+	function decorateGuanXu(event, room) {
+		const move = event.protocol;
+		const spellID = move.SpellID;
+		if (!isGuanXuSpellID(spellID)) return event;
+		if (event.moveType !== MOVE_TYPE.EXCHANGE) return event;
+		const fromZone = move.FromZone;
+		const toZone = move.ToZone;
+		if (fromZone === 1 && toZone === 10) return stagePileToExchange$1(event, room, spellID);
+		if (fromZone === 5 && toZone === 10) return stageHandToExchange$1(event, room, spellID);
+		if (fromZone === 10 && toZone === 10) return transferExchangeBucket(event, room, spellID);
+		if (fromZone === 10 && toZone === 1) return returnBucketToPile(event, room, spellID);
+		if (fromZone === 10 && toZone === 5) return returnBucketToHand(event, room, spellID);
+		return event;
+	}
+	var guanXuPlugin = {
+		id: "guanXu",
+		spellIDs: [987, 988],
+		excludesGenericHandExchange: true,
+		decorateMove: decorateGuanXu,
+		onProtocolEvent(event) {
+			if (event.type !== "targetNotice" || !isGuanXuSpellID(event.message.SpellID)) return;
+			const { Param, Params, targetSeatID } = event.message;
+			if (targetSeatID === void 0 || Param !== 1 || !Params || Params.length <= 2) return;
+			const pileCount = Number(Params[0]) || 0;
+			const handCount = Number(Params[1]) || 0;
+			const intents = [];
+			if (pileCount > 0) intents.push({
+				type: "reveal",
+				target: PILE_TOP_REVEAL_TARGET,
+				cardIDs: Params.slice(2, 2 + pileCount)
+			});
+			if (handCount > 0 && targetSeatID !== 255) intents.push({
+				type: "reveal",
+				target: {
+					type: "player",
+					seatID: targetSeatID
+				},
+				cardIDs: Params.slice(2 + pileCount, 2 + pileCount + handCount)
+			});
+			return intents;
+		}
+	};
+	function deferGuiFuMove(room, raw, move) {
+		const previous = room.readSkillState(GUI_FU_ROLE_DATA_ID);
+		if (previous) {
+			room.deleteSkillState(GUI_FU_ROLE_DATA_ID);
+			if (trackerLogger.enabled !== false) trackerLogger.warn("诡伏移动未收到相邻角色数据，已丢弃待补全移动", {
+				previous,
+				next: move
+			});
+		}
+		const fromZone = move.FromZone;
+		const cardIDs = move.CardIDs;
+		if (move.SpellID !== 3709 || move.MoveType !== MOVE_TYPE.GAIN || fromZone !== 1 && fromZone !== 2 || move.ToZone !== 5 || move.ToID == null || move.ToID === 255 || move.CardCount <= 0 || cardIDs.some((cardID) => cardID > 0)) return false;
+		room.setSkillState(GUI_FU_ROLE_DATA_ID, {
+			raw,
+			patched: move
+		});
+		return true;
+	}
+	function completeGuiFuMove(room, seatID, cardIDs) {
+		const pending = room.readSkillState(GUI_FU_ROLE_DATA_ID);
+		if (!pending) return null;
+		room.deleteSkillState(GUI_FU_ROLE_DATA_ID);
+		const { raw, patched } = pending;
+		const count = patched.CardCount;
+		const gainedIDs = cardIDs.filter((cardID) => !isHeldGuiFuCard(room, seatID, cardID));
+		if (patched.ToID !== seatID || gainedIDs.length !== count || new Set(gainedIDs).size !== count || patched.FromZone === 2 && !hasDiscardSourceCards(room, gainedIDs)) {
+			if (trackerLogger.enabled !== false) trackerLogger.warn("诡伏相邻角色数据与待补全移动不匹配，已取消移动", {
+				pending,
+				seatID,
+				cardIDs
+			});
+			return null;
+		}
+		return {
+			raw,
+			patched: {
+				...patched,
+				CardIDs: gainedIDs
+			}
+		};
+	}
+	function isHeldGuiFuCard(room, seatID, cardID) {
+		const locations = room.cardIndex.get(cardID)?.getPossibleLocations() ?? [];
+		const location = locations[0];
+		return locations.length === 1 && location.type === "player" && location.seatID === seatID && location.subZone === "hand";
+	}
+	function hasDiscardSourceCards(room, cardIDs) {
+		const discard = room.getZone("discard");
+		return cardIDs.every((cardID) => {
+			const card = room.cardIndex.get(cardID);
+			return card?.location === "discard" && card.isKnown && discard.cards.includes(card);
+		});
+	}
+	function parseGuiFuCardIDs(datas) {
+		if (!Array.isArray(datas)) return [];
+		const count = datas[0];
+		const cardIDs = datas.slice(1, count + 1);
+		return cardIDs.length === count && cardIDs.every((cardID) => cardID > 0) ? cardIDs : [];
+	}
+	var guiFuPlugin = {
+		id: "guiFu",
+		priority: -10,
+		beforeNormalizeMove(patched, raw, room) {
+			if (deferGuiFuMove(room, raw, patched)) return "defer";
+		},
+		onProtocolEvent(event, room) {
+			if (event.type !== "roleData" || event.message.DataID !== 3709) return;
+			const { SeatID, Datas } = event.message;
+			if (SeatID == null || SeatID === 255 || room.mySeatID == null || SeatID === room.mySeatID) return;
+			const move = completeGuiFuMove(room, SeatID, parseGuiFuCardIDs(Datas));
+			if (move) return {
+				type: "move",
+				move
+			};
+		},
+		onDeckInitialized: (room) => room.deleteSkillState(GUI_FU_ROLE_DATA_ID)
+	};
+	var HAND_EXCHANGE_STATE_KEY = "handExchangeBatches";
+	var handExchangeState = defineSkillState(HAND_EXCHANGE_STATE_KEY);
+	function resolveSpellID(event) {
+		const spellID = event.protocol.SpellID;
+		return Number.isFinite(spellID) ? spellID : 0;
+	}
+	function ensureRoomExchangeState(room) {
+		return handExchangeState.ensure(room, () => ({
+			bySpell: {},
+			nextBatchSeq: 0
+		}));
+	}
+	function ensureSpellExchangeState(room, spellID) {
+		const roomState = ensureRoomExchangeState(room);
+		const key = String(spellID);
+		if (!roomState.bySpell[key]) roomState.bySpell[key] = {
+			batches: {},
+			candidateRecords: new Map()
+		};
+		return roomState.bySpell[key];
+	}
+	function readSpellExchangeState(room, spellID) {
+		return handExchangeState.read(room)?.bySpell[String(spellID)];
+	}
+	function clearSpellExchangeStateIfEmpty(room, spellID) {
+		const roomState = handExchangeState.read(room);
+		if (!roomState) return;
+		const state = roomState.bySpell[String(spellID)];
+		if (state && (Object.keys(state.batches).length > 0 || state.candidateRecords.size > 0)) return;
+		deleteSpellState(room, HAND_EXCHANGE_STATE_KEY, spellID);
+	}
+	function getPlayerHandCards(room, seatID) {
+		return room.refreshPlayerSnapshot().filter((card) => card.subZone === "hand" && card.seats.has(seatID));
+	}
+	function isHandCandidate(candidate, seatID) {
+		return candidate.type === "player" && candidate.subZone === "hand" && candidate.seatID === seatID;
+	}
+	function isBatchCandidate(candidate) {
+		return candidate.type === "outside" && candidate.zone === "exchange" && Boolean(candidate.batchID);
+	}
+	function createCandidateRecord(card) {
+		if (card.locationCandidates.length <= 1) return null;
+		return {
+			card,
+			spellID: card.spellID,
+			subZone: card.subZone
+		};
+	}
+	function projectCandidateRecord(room, record) {
+		const candidates = record.card.locationCandidates;
+		const hasPlayerCandidate = candidates.some((candidate) => candidate.type === "player");
+		const hasBatchCandidate = candidates.some(isBatchCandidate);
+		if (hasPlayerCandidate || hasBatchCandidate) room.clearCardsFromPublicZones([record.card]);
+		if (hasPlayerCandidate) {
+			record.card.subZone = record.subZone;
+			record.card.spellID = record.spellID;
+		} else if (hasBatchCandidate) {
+			record.card.location = "exchange";
+			record.card.subZone = null;
+			record.card.spellID = null;
+		}
+		room.notifyCardChanged(record.card, { type: "hand-exchange-candidate-projected" });
+	}
+	function stageCandidateAlternatives(room, state, handCards, fromSeat, batchID, protocolKnownIDs) {
+		handCards.forEach((card) => {
+			if (protocolKnownIDs.has(card.id) || state.candidateRecords.has(card)) return;
+			if (!(card.isKnown === true && card.id > 0)) return;
+			const record = createCandidateRecord(card);
+			if (record && card.locationCandidates.some((candidate) => isHandCandidate(candidate, fromSeat))) state.candidateRecords.set(card, record);
+		});
+		const stagedCandidates = new Set();
+		state.candidateRecords.forEach((record) => {
+			let staged = false;
+			const nextCandidates = record.card.locationCandidates.map((candidate) => {
+				if (!isHandCandidate(candidate, fromSeat)) return candidate;
+				staged = true;
+				return {
+					type: "outside",
+					zone: "exchange",
+					batchID
+				};
+			});
+			if (!staged) return;
+			stagedCandidates.add(record.card);
+			record.card.setLocationCandidates(nextCandidates, "handExchange:candidateStage");
+			projectCandidateRecord(room, record);
+		});
+		return stagedCandidates;
+	}
+	function returnCandidateAlternatives(room, state, batchID, toSeat, protocolKnownIDs, revealsWholeBatch) {
+		const logicallyResolvedKnownIDs = new Set();
+		state.candidateRecords.forEach((record, card) => {
+			const currentCandidates = card.locationCandidates;
+			const belongsToBatch = currentCandidates.some((candidate) => isBatchCandidate(candidate) && candidate.batchID === batchID);
+			if (protocolKnownIDs.has(card.id) && belongsToBatch) {
+				card.setLocationCandidates([{
+					type: "player",
+					seatID: toSeat,
+					subZone: "hand",
+					spellID: null
+				}], "handExchange:candidateKnownReturn");
+				projectCandidateRecord(room, record);
+				state.candidateRecords.delete(card);
+				logicallyResolvedKnownIDs.add(card.id);
+				return;
+			}
+			let returned = false;
+			const nextCandidates = currentCandidates.map((candidate) => {
+				if (!isBatchCandidate(candidate) || candidate.batchID !== batchID) return candidate;
+				returned = true;
+				if (revealsWholeBatch) return null;
+				return {
+					type: "player",
+					seatID: toSeat,
+					subZone: "hand",
+					spellID: null
+				};
+			}).filter((candidate) => candidate !== null);
+			if (!returned) return;
+			card.setLocationCandidates(nextCandidates, "handExchange:candidateReturn");
+			projectCandidateRecord(room, record);
+			if (nextCandidates.length === 0 || !nextCandidates.some(isBatchCandidate)) state.candidateRecords.delete(card);
+		});
+		return logicallyResolvedKnownIDs;
+	}
+	function nextBatchID(roomState, spellID, fromSeat) {
+		return `${spellID}:${fromSeat}:${++roomState.nextBatchSeq}`;
+	}
+	function isWholeHandExchangeStage(event, room, fromSeat, handCards) {
+		const cardCount = getCount(event);
+		const player = room.getPlayer(fromSeat);
+		if (cardCount === 0) return handCards.length === 0 && player?.hasObservedHandCount === true && player.observedHandCount === 0;
+		if (handCards.length === 0) return false;
+		if (player?.hasObservedHandCount === true) return cardCount === player.observedHandCount;
+		return cardCount === handCards.length;
+	}
+	function alignProtocolKnownCards(event, cards) {
+		const protocolKnownIDs = new Set(getPositiveIDs(event.cardIDs ?? []));
+		if (protocolKnownIDs.size > 0) cards.forEach((card) => {
+			if (protocolKnownIDs.has(card.id) && card.isKnown !== true) card.confirmKnown();
+		});
+	}
+	function buildExchangePatch(event, room, cards, spellID, label, hasCandidateAlternatives = false, logicallyResolvedKnownIDs = new Set(), moveOnlyStagedCards = false) {
+		const { knownIDs: stagedKnownIDs, unknownCards } = splitExchangeCards(cards);
+		const protocolKnownIDs = getPositiveIDs(event.cardIDs ?? []).filter((id) => !logicallyResolvedKnownIDs.has(id));
+		const knownIDs = Array.from(new Set([...stagedKnownIDs, ...protocolKnownIDs]));
+		const protocolCardCount = getCount(event);
+		const separatesEntityMovement = hasCandidateAlternatives || moveOnlyStagedCards;
+		const cardCount = separatesEntityMovement ? cards.length : Math.max(protocolCardCount, cards.length);
+		const isPureBatch = cards.length > 0 && (knownIDs.length === 0 || unknownCards.length === 0);
+		return patchEvent(event, {
+			cardIDs: knownIDs,
+			options: {
+				...unknownCards.length > 0 ? { sourceCards: unknownCards } : {},
+				cardCount,
+				...separatesEntityMovement ? { handMoveCount: protocolCardCount } : {},
+				...isPureBatch ? { combinationID: nextGroupID(room, spellID, label) } : {}
+			}
+		});
+	}
+	function stageHandToExchange(event, room, spellID) {
+		const fromSeat = event.protocol.FromID;
+		if (!Number.isFinite(fromSeat)) return event;
+		const handCards = getPlayerHandCards(room, fromSeat);
+		if (!isWholeHandExchangeStage(event, room, fromSeat, handCards)) return event;
+		alignProtocolKnownCards(event, handCards);
+		const roomState = ensureRoomExchangeState(room);
+		const state = ensureSpellExchangeState(room, spellID);
+		const batchKey = String(fromSeat);
+		const batchStack = state.batches[batchKey] ?? [];
+		const batchID = nextBatchID(roomState, spellID, fromSeat);
+		const stagedCandidates = stageCandidateAlternatives(room, state, handCards, fromSeat, batchID, new Set(getPositiveIDs(event.cardIDs ?? [])));
+		const batchCards = handCards.filter((card) => !stagedCandidates.has(card));
+		room.publicZones.getExchangeBatch(batchID).stage([...batchCards, ...stagedCandidates]);
+		batchStack.push({
+			batchID,
+			hasCandidateAlternatives: stagedCandidates.size > 0,
+			fromSeat,
+			spellID
+		});
+		state.batches[batchKey] = batchStack;
+		if (handCards.length === 0 && stagedCandidates.size === 0) return event;
+		return buildExchangePatch(event, room, batchCards, spellID, "hand_exchange_stage", stagedCandidates.size > 0);
+	}
+	function returnExchangeBatchToHand(event, room, spellID) {
+		const move = event.protocol;
+		const batchKey = String(move.FromID);
+		const state = readSpellExchangeState(room, spellID);
+		const batchStack = state?.batches[batchKey];
+		const batch = batchStack?.pop();
+		if (!batch || !state || !batchStack) return event;
+		const stagedCards = room.publicZones.getExchangeBatch(batch.batchID).cards;
+		if (batchStack.length === 0) delete state.batches[batchKey];
+		const protocolKnownIDs = new Set(getPositiveIDs(event.cardIDs ?? []));
+		const protocolCardCount = getCount(event);
+		const revealsWholeBatch = protocolCardCount > 0 && protocolKnownIDs.size >= protocolCardCount;
+		const logicallyResolvedKnownIDs = returnCandidateAlternatives(room, state, batch.batchID, move.ToID, protocolKnownIDs, revealsWholeBatch);
+		clearSpellExchangeStateIfEmpty(room, spellID);
+		room.publicZones.deleteExchangeBatch(batch.batchID);
+		alignProtocolKnownCards(event, stagedCards);
+		return buildExchangePatch(event, room, stagedCards, spellID, "hand_exchange_return", batch.hasCandidateAlternatives, logicallyResolvedKnownIDs, true);
+	}
+	function decorateHandExchange(event, room) {
+		const move = event.protocol;
+		if (event.moveType !== MOVE_TYPE.EXCHANGE) return event;
+		const fromZone = move.FromZone;
+		const toZone = move.ToZone;
+		const spellID = resolveSpellID(event);
+		if (fromZone === 5 && toZone === 10) return stageHandToExchange(event, room, spellID);
+		if (fromZone === 10 && toZone === 5) return returnExchangeBatchToHand(event, room, spellID);
+		return event;
+	}
+	function createHandExchangePlugin(excludedPlugins) {
+		const excludedSpellIDs = new Set(excludedPlugins.filter((plugin) => plugin.excludesGenericHandExchange).flatMap((plugin) => (plugin.spellIDs ?? []).filter((id) => typeof id === "number")));
+		return {
+			id: "genericMove",
+			priority: -10,
+			decorateMove(event, room) {
+				if (excludedSpellIDs.has(event.protocol.SpellID)) return event;
+				return decorateHandExchange(event, room);
+			}
+		};
+	}
+	function parseJieLiNotice(msg) {
+		const { Params, SeatID, SrcSeatID, targetSeatID } = msg;
+		if (targetSeatID === void 0 || !Array.isArray(Params) || Params.length === 0) return null;
+		const actorSeat = SrcSeatID ?? SeatID;
+		const targetSeat = targetSeatID;
+		const [pileCount, handCount] = Params;
+		if (!Number.isInteger(pileCount) || pileCount <= 0) return null;
+		if (Params.length === 1) return {
+			actorSeat,
+			targetSeat,
+			pileCount,
+			hasFullInformation: false,
+			pileCardIDs: null,
+			handCardIDs: null
+		};
+		if (!Number.isInteger(handCount) || handCount < 0 || Params.length !== 2 + pileCount + handCount) return null;
+		return {
+			actorSeat,
+			targetSeat,
+			pileCount,
+			hasFullInformation: true,
+			pileCardIDs: Params.slice(2, 2 + pileCount),
+			handCardIDs: Params.slice(2 + pileCount)
+		};
+	}
+	var JIE_LI_SPELL_ID = 3483;
+	var jieLiState = defineSkillState(JIE_LI_SPELL_ID);
+	function getBatch(room) {
+		return jieLiState.read(room)?.batch;
+	}
+	function clearJieLiState(room) {
+		jieLiState.clear(room);
+	}
+	function recordJieLiContext(room, data) {
+		const state = jieLiState.ensure(room, () => ({}));
+		state.context = data;
+		delete state.batch;
+		delete state.observerBatch;
+	}
+	function recordJieLiSelection(room, data) {
+		const batch = getBatch(room);
+		if (!batch || batch.actorSeat !== data.actorSeat || batch.targetSeat !== data.targetSeat || batch.handCards.length !== data.handCardIDs.length || data.handCardIDs.length !== data.pileCardIDs.length) return false;
+		const handCardByID = new Map(batch.handCards.map((card) => [card.id, card]));
+		const pileSlotByProtocolID = new Map(batch.pileProtocolCardIDs.map((cardID, index) => [cardID, batch.pileSlots[index]]));
+		const handToPileCards = data.handCardIDs.map((cardID) => handCardByID.get(cardID)).filter((card) => Boolean(card));
+		const pileToHandSlots = data.pileCardIDs.map((cardID) => pileSlotByProtocolID.get(cardID)).filter((card) => Boolean(card));
+		if (handToPileCards.length !== data.handCardIDs.length || pileToHandSlots.length !== data.pileCardIDs.length || new Set(handToPileCards).size !== handToPileCards.length || new Set(pileToHandSlots).size !== pileToHandSlots.length) return false;
+		batch.selection = {
+			handToPileCards,
+			pileToHandCardIDs: data.pileCardIDs.slice(),
+			pileToHandSlots
+		};
+		return true;
+	}
+	function handleJieLiChoice(room, msg) {
+		const { Datas, Type } = msg;
+		if (Type !== 53 || !Array.isArray(Datas) || room.mySeatID !== Datas[1]) return false;
+		const [actorSeat, targetSeat, handCount] = Datas;
+		const handEnd = 3 + handCount;
+		const pileStart = handEnd + 1;
+		const pileCount = Datas[handEnd];
+		if (!Number.isInteger(handCount) || !Number.isInteger(pileCount) || handCount <= 0 || pileCount <= 0 || handCount !== pileCount || Datas.length !== pileStart + pileCount) return false;
+		return recordJieLiSelection(room, {
+			actorSeat,
+			targetSeat,
+			handCardIDs: Datas.slice(3, handEnd),
+			pileCardIDs: Datas.slice(pileStart, pileStart + pileCount)
+		});
+	}
+	function resolveViewMode(room, eventActorSeat) {
+		const context = jieLiState.read(room)?.context;
+		const actorSeat = eventActorSeat != null && eventActorSeat !== 255 ? eventActorSeat : context?.actorSeat ?? null;
+		if (actorSeat !== null && room.mySeatID === actorSeat) return "default";
+		if (context && actorSeat === context.actorSeat && room.mySeatID === context.targetSeat) return "target-limited";
+		if (context && actorSeat === context.actorSeat && room.mySeatID !== void 0 && room.mySeatID !== context.actorSeat && room.mySeatID !== context.targetSeat) return context.hasFullInformation ? "default" : "observer-limited";
+		return "skip";
+	}
+	function noOp(event) {
+		return patchEvent(event, { type: "noop" });
+	}
+	function resolveOnlyMove(event) {
+		return patchEvent(event, { type: "resolveConstraints" });
+	}
+	function failObserverInference(event, room) {
+		clearJieLiState(room);
+		return noOp(event);
+	}
+	function collectObserverTargetHandCards(room, targetSeat) {
+		const knownHandCards = room.locationIndex.knownHandBySeat.get(targetSeat) ?? [];
+		const candidateHandCards = room.locationIndex.candidateHandBySeat.get(targetSeat) ?? [];
+		return Array.from(new Set([...knownHandCards, ...candidateHandCards])).filter((card) => card.id > 0 && card.isKnown === true);
+	}
+	function hasTargetHandBranch(card, targetSeat) {
+		const locationCandidates = card.locationCandidates;
+		if (locationCandidates.length > 0) return locationCandidates.some((candidate) => candidate.type === "player" && candidate.seatID === targetSeat && candidate.subZone === "hand");
+		return card.location === "player" && card.subZone === "hand" && card.seats.has(targetSeat);
+	}
+	function stageObserverPile(event, room) {
+		const move = event.protocol;
+		const context = jieLiState.read(room)?.context;
+		const count = getCount(event);
+		const actorSeat = move.ToID;
+		if (!context || context.actorSeat !== actorSeat || context.pileCount !== count || !(count > 0)) return failObserverInference(event, room);
+		jieLiState.ensure(room, () => ({})).observerBatch = {
+			actorSeat,
+			targetSeat: context.targetSeat,
+			pileCount: count,
+			exchangeCount: 0,
+			targetHandCards: [],
+			phase: "pile-staged"
+		};
+		return noOp(event);
+	}
+	function stageObserverTargetHand(event, room) {
+		const move = event.protocol;
+		const batch = jieLiState.read(room)?.observerBatch;
+		const count = getCount(event);
+		if (!batch || batch.phase !== "pile-staged" || move.ToID !== batch.actorSeat || move.FromID !== batch.targetSeat || !(count > 0) || count > batch.pileCount) return failObserverInference(event, room);
+		batch.exchangeCount = count;
+		batch.targetHandCards = collectObserverTargetHandCards(room, batch.targetSeat);
+		batch.phase = "hand-staged";
+		return noOp(event);
+	}
+	function returnObserverCardsToPile(event, room) {
+		const move = event.protocol;
+		const batch = jieLiState.read(room)?.observerBatch;
+		if (!batch || batch.phase !== "hand-staged" || move.FromID !== batch.actorSeat || move.ToID !== 255 || getCount(event) !== batch.pileCount) return failObserverInference(event, room);
+		batch.phase = "pile-returned";
+		return noOp(event);
+	}
+	function returnObserverCardsToTargetHand(event, room) {
+		const move = event.protocol;
+		const batch = jieLiState.read(room)?.observerBatch;
+		if (!batch || batch.phase !== "pile-returned" || move.FromID !== batch.actorSeat || move.ToID !== batch.targetSeat || getCount(event) !== batch.exchangeCount) return failObserverInference(event, room);
+		const pileCandidate = createPublicCandidate("pile", POSITION_TOP, batch.pileCount);
+		let changed = false;
+		batch.targetHandCards.forEach((card) => {
+			if (!hasTargetHandBranch(card, batch.targetSeat)) return;
+			changed = card.addPublicCandidate(pileCandidate) || changed;
+		});
+		clearJieLiState(room);
+		return changed ? resolveOnlyMove(event) : noOp(event);
+	}
+	function failTargetInference(event, room, informationMode) {
+		clearJieLiState(room);
+		return informationMode === "full" ? event : noOp(event);
+	}
+	function getKnownPileIdentityIDs(cards) {
+		return cards.filter((card) => card.id > 0 && card.isKnown === true).map((card) => card.id);
+	}
+	function stagePileToExchange(event, room, informationMode) {
+		const move = event.protocol;
+		const context = jieLiState.read(room)?.context;
+		const count = getCount(event);
+		const pileProtocolCardIDs = getPositiveIDs(event.cardIDs);
+		const actorSeat = move.ToID;
+		const physicalPileSlots = room.getZone("pile").cards.slice(-count);
+		if (!context || context.actorSeat !== actorSeat || context.targetSeat !== room.mySeatID || context.pileCount !== count || !(count > 0) || pileProtocolCardIDs.length !== count || physicalPileSlots.length !== count) return failTargetInference(event, room, informationMode);
+		let pileSlots = physicalPileSlots;
+		if (informationMode === "full") {
+			const existingCards = getEventSourceCards(event, room);
+			if (existingCards.length === count && existingCards.every((card, index) => card.id === pileProtocolCardIDs[index])) pileSlots = existingCards;
+			else {
+				const probedCards = pileProtocolCardIDs.map((cardID, index) => room.probeMaterialize(cardID, physicalPileSlots[index]));
+				if (probedCards.some((card) => !card) || new Set(probedCards).size !== probedCards.length) return failTargetInference(event, room, informationMode);
+				pileSlots = pileProtocolCardIDs.map((cardID, index) => room.materialize(cardID, physicalPileSlots[index])).filter((card) => Boolean(card));
+				if (pileSlots.length !== count) return failTargetInference(event, room, informationMode);
+			}
+		}
+		jieLiState.ensure(room, () => ({})).batch = {
+			actorSeat,
+			targetSeat: context.targetSeat,
+			informationMode,
+			pileProtocolCardIDs,
+			pileSlots,
+			handCards: [],
+			selection: null,
+			returnedToPile: false
+		};
+		if (informationMode === "full") return event;
+		return patchEvent(event, {
+			cardIDs: [],
+			options: {
+				sourceCards: pileSlots,
+				pileIdentityCardIDs: getKnownPileIdentityIDs(pileSlots)
+			}
+		});
+	}
+	function stageTargetHandToExchange(event, room, informationMode) {
+		const move = event.protocol;
+		const batch = getBatch(room);
+		const count = getCount(event);
+		const cardIDs = getPositiveIDs(event.cardIDs);
+		const actorSeat = move.ToID;
+		const targetSeat = move.FromID;
+		const handCards = getEventSourceCards(event, room);
+		if (!batch || batch.informationMode !== informationMode || actorSeat !== batch.actorSeat || targetSeat !== batch.targetSeat || targetSeat !== room.mySeatID || !(count > 0) || cardIDs.length !== count || handCards.length !== count) return failTargetInference(event, room, informationMode);
+		batch.handCards = handCards;
+		return event;
+	}
+	function buildFinalPileOrder(batch) {
+		const selection = batch.selection;
+		if (!selection) return null;
+		const replacementByPileSlot = new Map(selection.pileToHandSlots.map((pileSlot, index) => [pileSlot, selection.handToPileCards[index]]));
+		return batch.pileSlots.map((card) => replacementByPileSlot.get(card) ?? card);
+	}
+	function returnTargetViewCardsToPile(event, room, informationMode) {
+		const move = event.protocol;
+		const batch = getBatch(room);
+		if (!batch || batch.informationMode !== informationMode || move.FromID !== batch.actorSeat) return failTargetInference(event, room, informationMode);
+		if (informationMode === "full" && getPositiveIDs(event.cardIDs).length > 0) {
+			clearJieLiState(room);
+			return event;
+		}
+		const pileSlots = batch.pileSlots.filter((card) => card.location === "exchange");
+		const handCards = batch.handCards.filter((card) => card.location === "exchange");
+		const finalPileCards = buildFinalPileOrder(batch);
+		if (getCount(event) !== batch.pileSlots.length || pileSlots.length !== batch.pileSlots.length || handCards.length !== batch.handCards.length || getMovePosition(event.to) !== 65280 || !finalPileCards || finalPileCards.some((card) => card.location !== "exchange")) return failTargetInference(event, room, informationMode);
+		batch.returnedToPile = true;
+		return patchEvent(event, {
+			...informationMode === "limited" ? { cardIDs: [] } : {},
+			options: {
+				sourceCards: finalPileCards,
+				pileIdentityCardIDs: getKnownPileIdentityIDs(finalPileCards)
+			}
+		});
+	}
+	function returnCardsToTargetHand(event, room, informationMode) {
+		const move = event.protocol;
+		const batch = getBatch(room);
+		const selection = batch?.selection;
+		if (!batch || !selection || batch.informationMode !== informationMode || !batch.returnedToPile || move.FromID !== batch.actorSeat || move.ToID !== batch.targetSeat) return failTargetInference(event, room, informationMode);
+		const cardIDs = getPositiveIDs(event.cardIDs);
+		const pileSlotByResultID = new Map(selection.pileToHandCardIDs.map((cardID, index) => [cardID, selection.pileToHandSlots[index]]));
+		const handResultSlots = cardIDs.map((cardID) => pileSlotByResultID.get(cardID)).filter((card) => Boolean(card));
+		clearJieLiState(room);
+		if (cardIDs.length !== getCount(event) || handResultSlots.length !== selection.pileToHandSlots.length || handResultSlots.length !== cardIDs.length || handResultSlots.some((card) => card.location !== "exchange")) return informationMode === "full" ? event : noOp(event);
+		return patchEvent(event, {
+			from: event.from.type === "public" ? {
+				...event.from,
+				position: POSITION_TOP
+			} : event.from,
+			options: { sourceCards: handResultSlots }
+		});
+	}
+	function decorateJieLi(event, room) {
+		const move = event.protocol;
+		if (move.SpellID !== 3483) return event;
+		const moveType = event.moveType;
+		const fromZone = move.FromZone;
+		const toZone = move.ToZone;
+		const viewMode = resolveViewMode(room, fromZone === 1 || fromZone === 5 ? move.ToID : move.FromID);
+		if (moveType === MOVE_TYPE.SHOW) return viewMode === "target-limited" || viewMode === "observer-limited" || viewMode === "skip" ? noOp(event) : event;
+		if (moveType !== MOVE_TYPE.EXCHANGE) return event;
+		const isFinalReturn = fromZone === 10 && toZone === 5;
+		if (viewMode === "default") {
+			if (isFinalReturn) clearJieLiState(room);
+			return event;
+		}
+		if (viewMode === "skip") {
+			if (isFinalReturn) clearJieLiState(room);
+			return noOp(event);
+		}
+		if (viewMode === "observer-limited") {
+			if (fromZone === 1 && toZone === 10) return stageObserverPile(event, room);
+			if (fromZone === 5 && toZone === 10) return stageObserverTargetHand(event, room);
+			if (fromZone === 10 && toZone === 1) return returnObserverCardsToPile(event, room);
+			if (fromZone === 10 && toZone === 5) return returnObserverCardsToTargetHand(event, room);
+			return noOp(event);
+		}
+		const informationMode = viewMode === "target-full" ? "full" : "limited";
+		if (fromZone === 1 && toZone === 10) return stagePileToExchange(event, room, informationMode);
+		if (fromZone === 5 && toZone === 10) return stageTargetHandToExchange(event, room, informationMode);
+		if (fromZone === 10 && toZone === 1) return returnTargetViewCardsToPile(event, room, informationMode);
+		if (fromZone === 10 && toZone === 5) return returnCardsToTargetHand(event, room, informationMode);
+		return noOp(event);
+	}
+	var jieLiPlugin = {
+		id: "jieLi",
+		spellIDs: [JIE_LI_SPELL_ID],
+		excludesGenericHandExchange: true,
+		decorateMove: decorateJieLi,
+		onProtocolEvent(event, room) {
+			const msg = event.message;
+			if (!("SpellID" in msg) || msg.SpellID !== 3483) return;
+			if (event.type === "targetNotice") {
+				const noticeMsg = event.message;
+				if (noticeMsg.targetSeatID !== void 0 && noticeMsg.Param == 1 && noticeMsg.Params && noticeMsg.Params.length > 0) {
+					const notice = parseJieLiNotice(noticeMsg);
+					if (!notice) {
+						clearJieLiState(room);
+						return;
+					}
+					recordJieLiContext(room, {
+						actorSeat: notice.actorSeat,
+						targetSeat: notice.targetSeat,
+						pileCount: notice.pileCount,
+						hasFullInformation: notice.hasFullInformation
+					});
+					if (!notice.pileCardIDs) return;
+					const intents = [{
+						type: "reveal",
+						target: PILE_TOP_REVEAL_TARGET,
+						cardIDs: notice.pileCardIDs
+					}];
+					if (notice.handCardIDs && notice.handCardIDs.length > 0 && notice.targetSeat !== 255) intents.push({
+						type: "reveal",
+						target: {
+							type: "player",
+							seatID: notice.targetSeat,
+							inferFullHand: true
+						},
+						cardIDs: notice.handCardIDs
+					});
+					return intents;
+				}
+				return;
+			}
+			if (event.type === "choice") handleJieLiChoice(room, event.message);
+		}
+	};
+	function defineStoredCardsPlugin({ id, spellIDs, prepare, record }) {
+		return {
+			id,
+			spellIDs,
+			beforeNormalizeMove: (patched, raw, room) => prepare(patched, room),
+			onProtocolEvent(event, room) {
+				if (event.type === "useSpell" && spellIDs.includes(event.message.SpellID)) record(room, event.message);
+			},
+			onDeckInitialized: (room) => spellIDs.forEach((spellID) => room.deleteSkillState(spellID))
+		};
+	}
+	function recordSharedCardIDs(room, msg) {
+		if (room.mySeatID === void 0 || msg.SeatID === room.mySeatID) return;
+		if (msg.dest_Count === 1 && msg.DestSeatIDs?.[0] === room.mySeatID) return;
+		if (msg.CardIDs && msg.CardIDs.length === msg.card_count) room.setSkillState(msg.SpellID, [...msg.CardIDs]);
+	}
+	var qianFuPlugin = defineStoredCardsPlugin({
+		id: "qianFu",
+		spellIDs: [3750],
+		prepare: handleQianFu,
+		record: recordQianFu
+	});
+	function recordQianFu(room, msg) {
+		if (msg.EffectIndex === 2 && !msg.DestSeatIDs?.length) room.setSkillState(msg.SpellID, [...msg.CardIDs ?? []]);
+	}
+	function handleQianFu(patched, room) {
+		const spellCards = room.readSkillState(patched.SpellID);
+		if (patched.FromZone == 2 && patched.ToZone == 1 && patched.MoveType == 15 && patched.CardCount == spellCards?.length && patched.CardIDs.filter((id) => id > 0).length == 0) {
+			patched.CardIDs = [...spellCards];
+			room.deleteSkillState(patched.SpellID);
+		}
+	}
+	var qingYiLianJuPlugin = defineStoredCardsPlugin({
+		id: "qingYiLianJu",
+		spellIDs: [3157, 3511],
+		prepare: handleQingYiLianJu,
+		record: recordSharedCardIDs
+	});
+	function handleQingYiLianJu(patched, room) {
+		const spellCards = room.readSkillState(patched.SpellID);
+		if (patched.FromZone == 2 && patched.ToZone == 5 && patched.CardCount == spellCards?.length && patched.CardIDs.filter((id) => id > 0).length == 0) {
+			spellCards.forEach((id, i) => {
+				patched.CardIDs[i] = id;
+			});
+			room.deleteSkillState(patched.SpellID);
+		}
+	}
+	var QUAN_BIAN_SPELL_ID = 7011;
+	function isQuanBianView(move) {
+		return move.SpellID === 7011 && move.MoveType === MOVE_TYPE.SHOW && move.FromZone === 1 && move.ToZone === 1 && move.FromID === 255 && move.ToID === 255 && move.FromPosition === 65280 && move.ToPosition === 65280;
+	}
+	function getQuanBianSelection(room, seatID) {
+		const view = room.readSkillState(QUAN_BIAN_SPELL_ID);
+		if (view && (view.seatID === void 0 || view.seatID === seatID)) return { topCount: view.topCount };
+		return { topCount: room.getZone("pile").cards.length };
+	}
+	var quanBianPlugin = {
+		id: "quanBian",
+		priority: -10,
+		sameZoneShowMode: (move) => move.SpellID === 7011 && move.MoveType === MOVE_TYPE.GENERAL_MOVE ? "ignore" : void 0,
+		pileSelectionRule: (room, seatID, spellID) => spellID === 7011 ? getQuanBianSelection(room, seatID) : void 0,
+		decorateMove(event, room) {
+			const move = event.protocol;
+			if (move.SpellID === 7011 && move.MoveType === MOVE_TYPE.GAIN && event.from.type === "public" && event.from.zone === "pile" && event.to.type === "player" && event.to.subZone === "hand") return patchEvent(event, { options: {
+				pileSelection: getQuanBianSelection(room, event.to.seatID),
+				consumeAnonymousTopRange: move.FromPosition !== POSITION_RANDOM
+			} });
+			if (!isQuanBianView(move)) return;
+			room.setSkillState(QUAN_BIAN_SPELL_ID, {
+				topCount: move.CardCount,
+				seatID: move.SrcSeatID === 255 ? void 0 : move.SrcSeatID
+			});
+		},
+		afterMoveCommitted({ protocol: move }, room) {
+			if (!isQuanBianView(move)) room.deleteSkillState(QUAN_BIAN_SPELL_ID);
+		},
+		onDeckInitialized: (room) => room.deleteSkillState(QUAN_BIAN_SPELL_ID)
+	};
+	var shengMoPlugin = defineStoredCardsPlugin({
+		id: "shengMo",
+		spellIDs: [3434],
+		prepare: handleShengMo,
+		record: recordShengMo
+	});
+	function recordShengMo(room, msg) {
+		if (room.mySeatID === void 0 || msg.SeatID === room.mySeatID) return;
+		room.setSkillState(msg.SpellID, [...msg.CardIDs ?? []]);
+	}
+	function handleShengMo(patched, room) {
+		const spellCards = room.readSkillState(patched.SpellID);
+		if (patched.FromZone == 2 && patched.ToZone == 5 && patched.MoveType == 15 && patched.CardCount == spellCards?.length && patched.CardIDs.filter((id) => id > 0).length == 0) {
+			patched.CardIDs = [...spellCards];
+			room.deleteSkillState(patched.SpellID);
+		}
+	}
+	var simpleSkillPlugins = Object.freeze([
+		{
+			id: "jiYuSelection",
+			spellIDs: [7178],
+			pileSelectionRule: () => "random"
+		},
+		{
+			id: "biZhuanPosition",
+			spellIDs: [795],
+			positionRule: (event) => event.FromZone === 1 && event.FromPosition === 65282 && event.ToZone === 4 && event.MoveType === 8 && event.CardCount === 1 ? { FromPosition: POSITION_TOP } : void 0
+		},
+		{
+			id: "jiJiePosition",
+			spellIDs: [3101],
+			positionRule: (event) => event.FromZone === 1 && event.FromPosition === 65282 && event.ToZone === 5 && event.CardCount === 1 ? { FromPosition: 0 } : void 0
+		},
+		{
+			id: "hunTianYiPosition",
+			spellIDs: [3694],
+			positionRule: (event) => event.FromZone === 0 && event.ToZone === 1 && event.ToPosition === 65281 && event.MoveType === 19 ? { ToPosition: POSITION_RANDOM } : void 0
+		},
+		{
+			id: "zhiTianProtocols",
+			spellIDs: [3744],
+			sameZoneShowMode: (event) => event.MoveType === 21 ? "ignore" : void 0,
+			onProtocolEvent(event) {
+				if (event.type !== "choice" || event.message.SpellID !== 3744) return;
+				if (event.message.Type !== 73 && Array.isArray(event.message.Datas)) return {
+					type: "revealInZone",
+					protocolZone: {
+						id: 255,
+						zone: 1
+					},
+					cardIDs: event.message.Datas
+				};
+			}
+		}
+	]);
+	var SI_QI_SPELL_ID = 3543;
+	function decorateSiQi(event, room) {
+		const move = event.protocol;
+		if (move.FromZone !== 2 || move.ToZone !== 1 || move.MoveType !== 15 || move.FromPosition !== 65282 || hasPositiveID(event.cardIDs)) return event;
+		const cardCount = getCount(event);
+		const sourceCards = getSourceZoneCards(event, room);
+		const selectedCards = [];
+		for (let index = sourceCards.length - 1; index >= 0 && selectedCards.length < cardCount; index--) {
+			const card = sourceCards[index];
+			if (card.color === 1 || card.color === 2) selectedCards.push(card);
+		}
+		if (selectedCards.length === 0) return event;
+		return patchEvent(event, { options: {
+			sourceCards: selectedCards,
+			combinationID: nextGroupID(room, SI_QI_SPELL_ID, "siqi_candidate")
+		} });
+	}
+	var siQiPlugin = {
+		id: "siQi",
+		spellIDs: [SI_QI_SPELL_ID],
+		decorateMove: decorateSiQi
+	};
+	function isPublicZoneName(value) {
+		return value === "outside" || value === "pile" || value === "discard" || value === "process" || value === "exchange" || value === "exile";
+	}
+	function isSubZone(value) {
+		return value === "hand" || value === "equip" || value === "judge" || value === "mark";
+	}
+	function normalizeCandidateSpellID(spellID) {
+		if (spellID === null || spellID === void 0 || spellID === "") return null;
+		const value = Number(spellID);
+		return Number.isNaN(value) ? null : value;
+	}
+	function normalizeSubZoneCandidate(candidate = {}) {
+		const seatID = Number(candidate.seatID);
+		const subZone = candidate.subZone ?? "hand";
+		if (Number.isNaN(seatID) || !subZone) return null;
+		return {
+			seatID,
+			subZone,
+			spellID: normalizeCandidateSpellID(candidate.spellID)
+		};
+	}
+	function getSubZoneName(subZone) {
+		if (subZone === "equip") return "装备";
+		if (subZone === "judge") return "判定区";
+		if (subZone === "mark") return "标记";
+		return "手牌";
+	}
+	var frozenLocationCandidateKeys = new WeakMap();
+	function isPlayerLocationCandidate(candidate) {
+		return candidate?.type === "player";
+	}
+	function isPublicLocationCandidate(candidate) {
+		return candidate?.type === "public";
+	}
+	function isContainerLocationCandidate(candidate) {
+		return candidate?.type === "container";
+	}
+	function normalizeLocationCandidate(candidate = {}) {
+		if (!candidate) return null;
+		const type = candidate.type ?? (candidate.seatID !== void 0 ? "player" : "public");
+		if (type === "popup") {
+			const spaceID = normalizeCandidateSpellID(candidate.spaceID);
+			return spaceID === null ? null : {
+				type,
+				spaceID
+			};
+		}
+		if (type === "player") {
+			const normalized = normalizeSubZoneCandidate(candidate);
+			if (!normalized) return null;
+			return {
+				type: "player",
+				seatID: normalized.seatID,
+				subZone: normalized.subZone,
+				spellID: normalized.spellID
+			};
+		}
+		if (type === "public") {
+			const zone = candidate.zone;
+			if (!zone) return null;
+			const count = Number(candidate.count);
+			return {
+				type: "public",
+				zone,
+				position: candidate.position ?? "any",
+				count: Number.isFinite(count) && count > 0 ? count : null,
+				label: candidate.label ?? null
+			};
+		}
+		if (type === "container") {
+			const cardID = Number(candidate.cardID ?? candidate.containerCardID);
+			const containerType = candidate.containerType ?? "equipment";
+			if (!Number.isFinite(cardID) || cardID <= 0 || containerType !== "equipment") return null;
+			return {
+				type: "container",
+				containerType,
+				cardID,
+				spellID: normalizeCandidateSpellID(candidate.spellID)
+			};
+		}
+		if (type === "outside") {
+			const zone = candidate.zone ?? "outside";
+			const batchID = candidate.batchID == null ? "" : String(candidate.batchID);
+			if (batchID && zone !== "exchange") return null;
+			return batchID ? {
+				type: "outside",
+				zone,
+				batchID
+			} : {
+				type: "outside",
+				zone
+			};
+		}
+		return null;
+	}
+	function createLocationCandidateKey(candidate = {}) {
+		const cached = candidate ? frozenLocationCandidateKeys.get(candidate) : void 0;
+		if (cached !== void 0) return cached;
+		const normalized = normalizeLocationCandidate(candidate);
+		if (!normalized) return "";
+		const key = formatLocationCandidateKey(normalized);
+		if (candidate && Object.isFrozen(candidate)) frozenLocationCandidateKeys.set(candidate, key);
+		return key;
+	}
+	function formatLocationCandidateKey(normalized) {
+		if (normalized.type === "popup") return `popup:${normalized.spaceID}`;
+		if (normalized.type === "player") return [
+			"player",
+			normalized.seatID,
+			normalized.subZone,
+			normalized.spellID === null ? "none" : normalized.spellID
+		].join(":");
+		if (normalized.type === "public") return [
+			"public",
+			normalized.zone,
+			normalized.position ?? "any",
+			normalized.count === null ? "any" : normalized.count
+		].join(":");
+		if (normalized.type === "container") return [
+			"container",
+			normalized.containerType,
+			normalized.cardID,
+			normalized.spellID === null ? "none" : normalized.spellID
+		].join(":");
+		if (normalized.type === "outside") {
+			const baseKey = ["outside", normalized.zone ?? "outside"];
+			if (normalized.batchID) baseKey.push(normalized.batchID);
+			return baseKey.join(":");
+		}
+		return "";
+	}
+	function parseLocationCandidateKey(key) {
+		const parts = String(key).split(":");
+		const type = parts[0];
+		if (type === "popup") return normalizeLocationCandidate({
+			type,
+			spaceID: Number(parts[1])
+		});
+		if (type === "player") {
+			if (!isSubZone(parts[2])) return null;
+			return normalizeLocationCandidate({
+				type,
+				seatID: Number(parts[1]),
+				subZone: parts[2],
+				spellID: parts[3] === "none" ? null : Number(parts[3])
+			});
+		}
+		if (type === "public") {
+			if (!isPublicZoneName(parts[1])) return null;
+			const position = parts[2] === "any" ? null : parts[2] === "top" || parts[2] === "bottom" || parts[2] === "random" ? parts[2] : Number(parts[2]);
+			return normalizeLocationCandidate({
+				type,
+				zone: parts[1],
+				position,
+				count: parts[3] === "any" ? null : Number(parts[3])
+			});
+		}
+		if (type === "container") return normalizeLocationCandidate({
+			type,
+			containerType: parts[1],
+			cardID: Number(parts[2]),
+			spellID: parts[3] === "none" ? null : Number(parts[3])
+		});
+		if (type === "outside") {
+			if (!isPublicZoneName(parts[1])) return null;
+			return normalizeLocationCandidate({
+				type,
+				zone: parts[1],
+				batchID: parts.length > 2 ? parts.slice(2).join(":") : null
+			});
+		}
+		return null;
+	}
+	function projectSeatsFromLocationCandidates(candidates = []) {
+		const seats = new Set();
+		candidates.forEach((candidate) => {
+			if (candidate.type === "player") seats.add(candidate.seatID);
+		});
+		return seats;
+	}
+	function getPlayerLocationCandidates(candidates = []) {
+		return candidates.filter(isPlayerLocationCandidate);
+	}
+	function getPublicLocationCandidates(candidates = []) {
+		return candidates.filter(isPublicLocationCandidate);
+	}
+	function getContainerLocationCandidates(candidates = []) {
+		return candidates.filter(isContainerLocationCandidate);
+	}
+	function fromSubZoneCandidate(candidate = {}) {
+		return normalizeLocationCandidate({
+			...candidate,
+			type: "player"
+		});
+	}
+	function fromPublicCandidate(candidate = {}) {
+		return normalizeLocationCandidate({
+			...candidate,
+			type: "public"
+		});
+	}
+	function toPublicCandidate(candidate = {}, getLabel = null) {
+		const normalized = normalizeLocationCandidate(candidate);
+		if (normalized?.type !== "public") return null;
+		const label = normalized.label ?? (typeof getLabel === "function" ? getLabel(normalized.zone, normalized.position, normalized.count) ?? null : null);
+		return {
+			zone: normalized.zone,
+			position: normalized.position,
+			count: normalized.count,
+			label
+		};
+	}
+	var TIAN_HOU_SPELL_ID = 3903;
+	var TIAN_HOU_STATE_KEY = "tianHouExchange";
+	var TIAN_HOU_VIEW_COUNT = 3;
+	var tianHouState = defineSkillState(TIAN_HOU_STATE_KEY, (room, state) => {
+		if (state.batch) clearExchangeBatches(room, [state.batch.pileBatchKey, state.batch.handBatchKey]);
+	});
+	function clearBatch(room, cleanupTemporaryCandidates = false) {
+		const batch = tianHouState.read(room)?.batch;
+		tianHouState.clear(room);
+		if (cleanupTemporaryCandidates && batch && batch.phase !== "awaiting-reveal") batch.knownHandCards.forEach((card) => {
+			card.removePublicCandidates((candidate) => candidate?.zone === "exchange");
+		});
+	}
+	function isOtherView(room, actorSeat) {
+		return room.mySeatID === void 0 || room.mySeatID !== actorSeat;
+	}
+	function getActorHandCards(room, actorSeat) {
+		return room.refreshPlayerSnapshot().filter((card) => card.location === "player" && card.subZone === "hand" && card.seats.size === 1 && card.seats.has(actorSeat) && !card.hasLocationCandidates());
+	}
+	function createKnownOutConstraint(room, batch, cards, knownOut, label) {
+		if (cards.length === 0) return null;
+		const handCandidate = {
+			type: "player",
+			seatID: batch.actorSeat,
+			subZone: "hand",
+			spellID: null
+		};
+		const pileCandidate = {
+			type: "public",
+			...createPublicCandidate("pile", POSITION_TOP, batch.count)
+		};
+		const groupID = `tianhou_${label}_${++room.constraintGroupSeq}`;
+		room.createConstraintGroup({
+			id: groupID,
+			cards,
+			expectedSlotsByLocation: new Map([[createLocationCandidateKey(handCandidate), {
+				min: cards.length - knownOut.max,
+				max: cards.length - knownOut.min
+			}], [createLocationCandidateKey(pileCandidate), knownOut]]),
+			known: true,
+			sourceEvent: {
+				type: `tianHou:${label}`,
+				raw: {
+					actorSeat: batch.actorSeat,
+					count: batch.count,
+					knownOut
+				}
+			}
+		});
+		return groupID;
+	}
+	function decoratePileStage(event, room, actorSeat) {
+		const count = getCount(event);
+		if (!(count > 0) || count > TIAN_HOU_VIEW_COUNT || !isOtherView(room, actorSeat)) return event;
+		const selectedPileCards = room.getZone("pile").cards.slice(-count).reverse();
+		if (selectedPileCards.length !== count) return event;
+		clearBatch(room, true);
+		const pileBatchKey = `${TIAN_HOU_SPELL_ID}:pile:${actorSeat}`;
+		const handBatchKey = `${TIAN_HOU_SPELL_ID}:seat:${actorSeat}`;
+		room.publicZones.getExchangeBatch(pileBatchKey).stage(selectedPileCards);
+		tianHouState.ensure(room, () => ({ batch: null })).batch = {
+			actorSeat,
+			count,
+			pileBatchKey,
+			handBatchKey,
+			knownHandCards: [],
+			minKnownOut: 0,
+			maxKnownOut: 0,
+			phase: "pile-staged"
+		};
+		return patchEvent(event, { options: { sourceCards: selectedPileCards } });
+	}
+	function decorateHandStage(event, room, actorSeat) {
+		const batch = tianHouState.read(room)?.batch;
+		const count = getCount(event);
+		if (!batch || batch.phase !== "pile-staged" || batch.actorSeat !== actorSeat || batch.count !== count) {
+			clearBatch(room, true);
+			return event;
+		}
+		const player = room.getPlayer(actorSeat);
+		const handCards = getActorHandCards(room, actorSeat);
+		const knownHandCards = handCards.filter((card) => card.isKnown === true);
+		const hiddenHandCards = handCards.filter((card) => card.isKnown !== true);
+		const fallbackCards = room.createExternalCards([], Math.max(0, count - hiddenHandCards.length));
+		const outgoingCards = [...hiddenHandCards.slice(0, count), ...fallbackCards].slice(0, count);
+		const handCount = player?.hasObservedHandCount === true ? player.observedHandCount : handCards.length;
+		const hiddenCapacity = Math.max(0, handCount - knownHandCards.length);
+		const exchangeCandidate = createPublicCandidate("exchange", POSITION_RANDOM, count);
+		knownHandCards.forEach((card) => card.addPublicCandidate(exchangeCandidate));
+		room.publicZones.getExchangeBatch(batch.handBatchKey).stage(outgoingCards);
+		batch.knownHandCards = knownHandCards;
+		batch.maxKnownOut = Math.min(count, knownHandCards.length);
+		batch.minKnownOut = player?.hasObservedHandCount === true ? Math.min(Math.max(0, count - hiddenCapacity), batch.maxKnownOut) : 0;
+		batch.phase = "hand-staged";
+		return patchEvent(event, { options: { sourceCards: outgoingCards } });
+	}
+	function decorateExchangeReorder(event, room, actorSeat) {
+		const batch = tianHouState.read(room)?.batch;
+		if (!batch || batch.phase !== "hand-staged" || batch.actorSeat !== actorSeat || batch.count !== getCount(event)) return event;
+		return patchEvent(event, { type: "noop" });
+	}
+	function decorateReturnToHand(event, room, actorSeat) {
+		const batch = tianHouState.read(room)?.batch;
+		if (!batch || batch.phase !== "hand-staged" || batch.actorSeat !== actorSeat || batch.count !== getCount(event)) return event;
+		const selectedPileCards = room.publicZones.getExchangeBatch(batch.pileBatchKey).cards;
+		if (selectedPileCards.length !== batch.count) {
+			clearBatch(room, true);
+			return event;
+		}
+		const { knownIDs, unknownCards } = splitExchangeCards(selectedPileCards);
+		batch.phase = "hand-returned";
+		return patchEvent(event, {
+			cardIDs: knownIDs,
+			options: { sourceCards: unknownCards }
+		});
+	}
+	function decorateReturnToPile(event, room, actorSeat) {
+		const batch = tianHouState.read(room)?.batch;
+		if (!batch || batch.phase !== "hand-returned" || batch.actorSeat !== actorSeat || batch.count !== getCount(event)) return event;
+		const outgoingCards = room.publicZones.getExchangeBatch(batch.handBatchKey).cards;
+		if (outgoingCards.length !== batch.count) {
+			clearBatch(room, true);
+			return event;
+		}
+		const pileCandidate = createPublicCandidate("pile", POSITION_TOP, batch.count);
+		batch.knownHandCards.forEach((card) => {
+			card.removePublicCandidates((candidate) => candidate?.zone === "exchange");
+			card.addPublicCandidate(pileCandidate);
+		});
+		createKnownOutConstraint(room, batch, batch.knownHandCards, {
+			min: batch.minKnownOut,
+			max: batch.maxKnownOut
+		}, "exchange");
+		batch.phase = "awaiting-reveal";
+		return patchEvent(event, {
+			cardIDs: [],
+			options: { sourceCards: outgoingCards }
+		});
+	}
+	function isKnownExactPileTopThree(room, cardID) {
+		const card = room.cardIndex.get(cardID);
+		if (!card || card.isKnown !== true || card.hasLocationCandidates()) return false;
+		return room.getPublicEndpointCards("pile", TIAN_HOU_VIEW_COUNT, POSITION_TOP).includes(card);
+	}
+	function decorateFinalReveal(event, room) {
+		const cardID = event.cardIDs[0];
+		if (!(cardID > 0)) return event;
+		const state = tianHouState.read(room);
+		const batch = state?.batch?.phase === "awaiting-reveal" ? state.batch : null;
+		if (!batch && isKnownExactPileTopThree(room, cardID)) return event;
+		const candidateCount = (batch?.knownHandCards.find((card) => card.id === cardID) ?? null) && batch ? batch.count : TIAN_HOU_VIEW_COUNT;
+		clearBatch(room);
+		return patchEvent(event, {
+			type: "revealPublicCandidate",
+			options: { publicCandidateReveal: {
+				zone: "pile",
+				position: POSITION_TOP,
+				count: candidateCount
+			} }
+		});
+	}
+	function decorateTianHou(event, room) {
+		const move = event.protocol;
+		if (move.SpellID !== 3903) return event;
+		if (isPileSingleCardShow(move)) return decorateFinalReveal(event, room);
+		if (event.moveType !== MOVE_TYPE.EXCHANGE) return event;
+		if (hasPositiveID(event.cardIDs ?? [])) return event;
+		const fromZone = move.FromZone;
+		const toZone = move.ToZone;
+		if (fromZone === 1 && toZone === 10) return decoratePileStage(event, room, move.ToID);
+		if (fromZone === 5 && toZone === 10) return decorateHandStage(event, room, move.FromID);
+		if (fromZone === 10 && toZone === 10) return decorateExchangeReorder(event, room, move.FromID);
+		if (fromZone === 10 && toZone === 5) return decorateReturnToHand(event, room, move.ToID);
+		if (fromZone === 10 && toZone === 1) return decorateReturnToPile(event, room, move.FromID);
+		return event;
+	}
+	var tianHouPlugin = {
+		id: "tianHou",
+		spellIDs: [TIAN_HOU_SPELL_ID],
+		excludesGenericHandExchange: true,
+		sameZoneShowMode: (event) => isPileSingleCardShow(event) ? "plugin" : void 0,
+		decorateMove: decorateTianHou,
+		onProtocolEvent(event) {
+			if (event.type !== "targetNotice" || event.message.SpellID !== 3903) return;
+			const { Param, Params, targetSeatID, Type } = event.message;
+			if (targetSeatID !== 255 || Param !== 0 || !Params) return;
+			if (Type === 28 && Params.length > 2) {
+				const pileCount = Number(Params[0]) || 0;
+				const pileCardIDs = Params.slice(2, 2 + pileCount);
+				if (pileCount > 0 && pileCardIDs.length === pileCount) return {
+					type: "reveal",
+					target: PILE_TOP_REVEAL_TARGET,
+					cardIDs: pileCardIDs
+				};
+				return;
+			}
+			if (Type === 29 && Params.length === 4) return {
+				type: "reveal",
+				target: PILE_TOP_REVEAL_TARGET,
+				cardIDs: Params.slice(1)
+			};
+		}
+	};
+	var WEN_GUA_SPELL_ID = 780;
+	function decorateWenGuaCandidateSource(event, room) {
+		const pending = room.readSkillState(WEN_GUA_SPELL_ID);
+		if (pending) room.deleteSkillState(WEN_GUA_SPELL_ID);
+		const move = event.protocol;
+		if (move.SpellID !== WEN_GUA_SPELL_ID || move.FromZone !== 5 || event.cardCount !== 1 || hasPositiveID(event.cardIDs)) return event;
+		if (move.MoveType === MOVE_TYPE.GIVE && move.ToZone === 5 && move.FromID !== move.ToID) {
+			room.setSkillState(WEN_GUA_SPELL_ID, {
+				fromSeat: move.FromID,
+				toSeat: move.ToID,
+				cardIDs: room.getPlayerHandCardIDs(move.FromID, { includeCandidates: true })
+			});
+			return event;
+		}
+		if (!pending || move.MoveType !== MOVE_TYPE.MOVE || move.ToZone !== 1 || move.FromID !== pending.toSeat || getMovePosition(event.to) !== 65280 && getMovePosition(event.to) !== 0) return event;
+		return patchEvent(event, { options: { publicCandidateSource: {
+			fromSeat: pending.fromSeat,
+			cards: room.findCardsByIDs(pending.cardIDs)
+		} } });
+	}
+	var wenGuaPlugin = {
+		id: "wenGua",
+		spellIDs: [WEN_GUA_SPELL_ID],
+		decorateMove: decorateWenGuaCandidateSource
+	};
+	var XIA_SHU_SPELL_ID = 361;
+	function handleXiaShuTargetNotice(room, msg) {
+		const shownCardIDs = msg.Params.filter((id) => id > 0);
+		const targetSeatID = msg.targetSeatID;
+		if (!shownCardIDs.length || targetSeatID == null || targetSeatID === 255) return false;
+		room.setSkillState(XIA_SHU_SPELL_ID, {
+			shownCardIDs,
+			targetSeatID
+		});
+		return true;
+	}
+	function handleXiaShuChoice(room, msg) {
+		const choice = msg.Datas[0];
+		if (choice !== 1 && choice !== 2) return false;
+		const state = room.readSkillState(XIA_SHU_SPELL_ID);
+		if (!state) return false;
+		state.choice = choice;
+		if (msg.SeatID != null && msg.SeatID !== 255) state.actorSeatID = msg.SeatID;
+		return true;
+	}
+	function settleXiaShuAfterMove(event, room) {
+		const state = room.readSkillState(XIA_SHU_SPELL_ID);
+		if (!state || state.choice !== 1 && state.choice !== 2) return;
+		const { from, to } = event;
+		if (event.type === "showCards" || event.type === "noop" || from.type !== "player" || to.type !== "player" || from.subZone !== "hand" || to.subZone !== "hand" || event.cardCount <= 0 || from.seatID !== state.targetSeatID || to.seatID === 255 || state.actorSeatID != null && state.actorSeatID !== to.seatID) return;
+		room.deleteSkillState(XIA_SHU_SPELL_ID);
+		if (state.choice === 2) return {
+			type: "reveal",
+			target: {
+				type: "player",
+				seatID: state.targetSeatID,
+				fromSeatID: state.targetSeatID,
+				fromZone: null,
+				fromSubZone: "hand",
+				subZone: "hand",
+				handMoveCount: 0,
+				sourceEvent: {
+					type: "xiaShu:hidden-choice",
+					label: "下书选择暗牌，展示牌留在原目标手牌"
+				}
+			},
+			cardIDs: state.shownCardIDs
+		};
+	}
+	var xiaShuPlugin = {
+		id: "xiaShu",
+		spellIDs: [XIA_SHU_SPELL_ID],
+		afterMoveCommitted: settleXiaShuAfterMove,
+		onProtocolEvent(event, room) {
+			const msg = event.message;
+			if (!("SpellID" in msg) || msg.SpellID !== XIA_SHU_SPELL_ID) return;
+			if (event.type === "targetNotice") {
+				const notice = event.message;
+				if (notice.Param === 0 && notice.Type === 29 && notice.Params?.length) handleXiaShuTargetNotice(room, notice);
+			}
+			if (event.type === "choice" && event.message.Type === 22 && event.message.data_count === 2 && event.message.Datas) handleXiaShuChoice(room, event.message);
+		},
+		onDeckInitialized: (room) => room.deleteSkillState(XIA_SHU_SPELL_ID)
+	};
+	var XING_ZUO_SPELL_ID = 3776;
+	var xingZuoState = defineSkillState(XING_ZUO_SPELL_ID, (room, batch) => {
+		clearExchangeBatches(room, [batch.pileBatchKey, batch.handBatchKey]);
+	});
+	function decorateXingZuo(event, room) {
+		const move = event.protocol;
+		if (move.SpellID !== XING_ZUO_SPELL_ID || move.MoveType !== MOVE_TYPE.EXCHANGE) return event;
+		if (move.FromZone === 1 && move.ToZone === 10) {
+			const pileCards = room.getPublicEndpointCards("pile", getCount(event), 0);
+			xingZuoState.clear(room);
+			const pileBatchKey = `${XING_ZUO_SPELL_ID}:pile:${move.ToID}`;
+			room.publicZones.getExchangeBatch(pileBatchKey).stage(pileCards);
+			xingZuoState.set(room, {
+				actorSeat: move.ToID,
+				pileBatchKey,
+				pileCount: pileCards.length,
+				handSeat: null,
+				handCount: 0,
+				handBatchKey: null,
+				returnedToHand: false
+			});
+			return patchEvent(patchBatchCards(event, room, pileCards), { from: event.from.type === "public" ? {
+				...event.from,
+				position: 0
+			} : event.from });
+		}
+		const batch = xingZuoState.read(room);
+		if (!batch) return event;
+		if (move.FromZone === 5 && move.ToZone === 10 && move.ToID === batch.actorSeat) {
+			batch.handSeat = move.FromID;
+			batch.handCount = getCount(event);
+			batch.handBatchKey = `${XING_ZUO_SPELL_ID}:seat:${move.FromID}`;
+			room.publicZones.getExchangeBatch(batch.handBatchKey).captureNextMove();
+			const player = room.getPlayer(move.FromID);
+			if (!hasPositiveID(event.cardIDs) && player) return patchEvent(event, { cardIDs: player.knownHandCards.map((card) => card.id) });
+			return event;
+		}
+		if (move.FromZone !== 10 || move.FromID !== batch.actorSeat) return event;
+		if (!batch.handBatchKey) return event;
+		const handCards = room.publicZones.getExchangeBatch(batch.handBatchKey).cards;
+		if (move.ToZone === 10 && move.ToID === batch.actorSeat) return patchEvent(event, { type: "noop" });
+		if (move.ToZone === 5 && move.ToID === batch.handSeat && getCount(event) === batch.pileCount && !batch.returnedToHand) {
+			batch.returnedToHand = true;
+			return patchBatchCards(event, room, room.publicZones.getExchangeBatch(batch.pileBatchKey).cards);
+		}
+		if (move.ToZone === 1 && getCount(event) === batch.handCount && batch.returnedToHand) {
+			xingZuoState.clear(room);
+			const candidate = createPublicCandidate("pile", 0, batch.handCount);
+			const hasCompleteOrder = getPositiveIDs(event.cardIDs).length === batch.handCount;
+			return patchEvent(patchBatchCards(event, room, handCards), { options: { postMovePublicCandidates: hasCompleteOrder ? [] : handCards.filter((card) => card.isKnown === true).map((card) => ({
+				card,
+				candidate
+			})) } });
+		}
+		return event;
+	}
+	function patchBatchCards(event, room, cards) {
+		const protocolIDs = getPositiveIDs(event.cardIDs);
+		const plan = planExchangeKnownCards(room, protocolIDs, cards);
+		if (plan.cards.length !== protocolIDs.length || !commitExchangeKnownCards(room, plan)) {
+			xingZuoState.clear(room);
+			return event;
+		}
+		const { knownIDs, unknownCards } = splitExchangeCards(cards);
+		const cardIDs = [...new Set([...protocolIDs, ...knownIDs])];
+		return patchEvent(event, {
+			cardIDs,
+			options: {
+				sourceCards: unknownCards,
+				...event.to.type === "player" && event.to.subZone === "hand" ? {
+					cardCount: cards.length,
+					handMoveCount: getCount(event)
+				} : {},
+				pileIdentityCardIDs: cardIDs
+			}
+		});
+	}
+	var xingZuoPlugin = {
+		id: "xingZuo",
+		spellIDs: [XING_ZUO_SPELL_ID],
+		excludesGenericHandExchange: true,
+		decorateMove: decorateXingZuo
+	};
+	var YAN_XI_SPELL_ID = 7017;
+	function isYanXiGain({ protocol: move, cardCount }) {
+		return move.SpellID === 7017 && move.ToZone === 5 && cardCount === 1 && (move.MoveType === MOVE_TYPE.MARK_GAIN || move.MoveType === MOVE_TYPE.GAIN);
+	}
+	var yanXiPlugin = {
+		id: "yanXi",
+		decorateMove(event, room) {
+			if (room.game.isGuoZhan) return;
+			const move = event.protocol;
+			if (move.FromZone !== 1 || !isYanXiGain(event)) return;
+			const batch = room.readSkillState(YAN_XI_SPELL_ID);
+			return patchEvent(event, { options: { pileSelection: { topCount: batch?.toSeatID === move.ToID ? batch.remainingPileCards : 2 } } });
+		},
+		afterMoveCommitted(event, room) {
+			if (room.game.isGuoZhan) return;
+			const move = event.protocol;
+			const gain = isYanXiGain(event);
+			if (gain && move.FromZone === 5 && move.FromID !== move.ToID) {
+				room.setSkillState(YAN_XI_SPELL_ID, {
+					toSeatID: move.ToID,
+					remainingPileCards: 2
+				});
+				return;
+			}
+			const batch = room.readSkillState(YAN_XI_SPELL_ID);
+			if (!batch) return;
+			if (gain && move.FromZone === 1 && batch.toSeatID === move.ToID && batch.remainingPileCards === 2) {
+				batch.remainingPileCards = 1;
+				return;
+			}
+			room.deleteSkillState(YAN_XI_SPELL_ID);
+		},
+		onProtocolEvent(event, room) {
+			if (event.type === "roleData" && event.message.DataID === 8 && event.message.Datas?.[0] === 7017) room.deleteSkillState(YAN_XI_SPELL_ID);
+		},
+		onDeckInitialized: (room) => room.deleteSkillState(YAN_XI_SPELL_ID)
+	};
+	var ZE_XING_SPELL_ID = 3854;
+	var baseZeXingPlugin = defineStoredCardsPlugin({
+		id: "zeXing",
+		spellIDs: [ZE_XING_SPELL_ID],
+		prepare: handleZeXing,
+		record: recordSharedCardIDs
+	});
+	var zeXingPlugin = {
+		...baseZeXingPlugin,
+		onProtocolEvent(event, room) {
+			baseZeXingPlugin.onProtocolEvent?.(event, room);
+			if (event.type !== "targetNotice" || event.message.SpellID !== ZE_XING_SPELL_ID) return;
+			const { Type, SeatID, targetSeatID, Params } = event.message;
+			if (Type !== 29 || SeatID === void 0 || SeatID !== room.mySeatID) return;
+			if (targetSeatID === void 0 || !Params?.length) return;
+			return {
+				type: "reveal",
+				target: {
+					type: "player",
+					seatID: targetSeatID
+				},
+				cardIDs: Params
+			};
+		}
+	};
+	function handleZeXing(patched, room) {
+		const spellCards = room.readSkillState(patched.SpellID);
+		if (patched.FromZone == 5 && patched.ToZone == 5 && patched.CardCount == spellCards?.length && patched.CardIDs.filter((id) => id > 0).length == 0) {
+			patched.CardIDs = [...spellCards];
+			room.deleteSkillState(patched.SpellID);
+		}
+	}
+	var SUIT_ORDERS = [
+		[
+			1,
+			2,
+			3,
+			4
+		],
+		[
+			1,
+			2,
+			4,
+			3
+		],
+		[
+			1,
+			3,
+			2,
+			4
+		],
+		[
+			1,
+			3,
+			4,
+			2
+		],
+		[
+			1,
+			4,
+			2,
+			3
+		],
+		[
+			1,
+			4,
+			3,
+			2
+		],
+		[
+			2,
+			1,
+			3,
+			4
+		],
+		[
+			2,
+			1,
+			4,
+			3
+		],
+		[
+			2,
+			3,
+			1,
+			4
+		],
+		[
+			2,
+			3,
+			4,
+			1
+		],
+		[
+			2,
+			4,
+			1,
+			3
+		],
+		[
+			2,
+			4,
+			3,
+			1
+		],
+		[
+			3,
+			1,
+			2,
+			4
+		],
+		[
+			3,
+			1,
+			4,
+			2
+		],
+		[
+			3,
+			2,
+			1,
+			4
+		],
+		[
+			3,
+			2,
+			4,
+			1
+		],
+		[
+			3,
+			4,
+			1,
+			2
+		],
+		[
+			3,
+			4,
+			2,
+			1
+		],
+		[
+			4,
+			1,
+			2,
+			3
+		],
+		[
+			4,
+			1,
+			3,
+			2
+		],
+		[
+			4,
+			2,
+			1,
+			3
+		],
+		[
+			4,
+			2,
+			3,
+			1
+		],
+		[
+			4,
+			3,
+			1,
+			2
+		],
+		[
+			4,
+			3,
+			2,
+			1
+		]
+	];
+	var TYPE_ORDERS = [
+		[
+			1,
+			2,
+			3
+		],
+		[
+			1,
+			3,
+			2
+		],
+		[
+			2,
+			1,
+			3
+		],
+		[
+			2,
+			3,
+			1
+		],
+		[
+			3,
+			1,
+			2
+		],
+		[
+			3,
+			2,
+			1
+		]
+	];
+	var zhenHuanPlugin = defineStoredCardsPlugin({
+		id: "zhenHuan",
+		spellIDs: [7180],
+		prepare: prepareZhenHuanMove,
+		record: recordZhenHuan
+	});
+	function recordZhenHuan(room, msg) {
+		if (!msg.Params?.length) return;
+		const rank = msg.Params[0];
+		const field = rank <= SUIT_ORDERS.length ? "color" : "type";
+		const groups = field === "color" ? SUIT_ORDERS[rank - 1] : TYPE_ORDERS[rank - SUIT_ORDERS.length - 1];
+		room.setSkillState(msg.SpellID, {
+			field,
+			groups
+		});
+	}
+	function prepareZhenHuanMove(patched, room) {
+		if (patched.FromZone !== 2 || patched.ToZone !== 1 || patched.MoveType !== 7 || patched.ToPosition !== 65280) return;
+		const order = room.readSkillState(patched.SpellID);
+		room.deleteSkillState(patched.SpellID);
+		if (!order || patched.CardIDs.some((id) => id > 0)) return;
+		const discardCards = room.getPublicZone("discard").cards;
+		if (discardCards.length !== patched.CardCount) return;
+		const groupedIDs = order.groups.map((group) => discardCards.filter((card) => card.id > 0 && card[order.field] === group).map((card) => card.id));
+		if (groupedIDs.reduce((count, ids) => count + ids.length, 0) !== patched.CardCount) return;
+		const cardIDs = [];
+		const rounds = Math.max(...groupedIDs.map((ids) => ids.length));
+		for (let round = 0; round < rounds; round++) for (const ids of groupedIDs) if (round < ids.length) cardIDs.push(ids[round]);
+		patched.CardIDs = cardIDs.reverse();
+	}
+	var ZUO_LIAN_SPELL_ID = 3488;
+	function prepareZuoLianMove(patched, room) {
+		if (patched.FromZone === 5 && patched.ToZone === 5 && patched.MoveType === 21) {
+			const positiveIDs = patched.CardIDs.filter((id) => id > 0);
+			if (positiveIDs.length === 1) {
+				const state = room.ensureSkillState(ZUO_LIAN_SPELL_ID, () => ({}));
+				state[patched.FromID] = positiveIDs[0];
+			}
+			return;
+		}
+		if (patched.FromZone === 5 && patched.ToZone === 10 && patched.MoveType === 11) {
+			const state = room.ensureSkillState(ZUO_LIAN_SPELL_ID, () => ({}));
+			const knownCardID = patched.CardIDs.find((id) => id > 0);
+			const cardID = knownCardID || state[patched.FromID];
+			delete state[patched.FromID];
+			if (!(cardID > 0)) {
+				delete state.stack;
+				return;
+			}
+			if (!knownCardID) patched.CardIDs[0] = cardID;
+			state.stack = cardID;
+			return;
+		}
+		if (patched.FromZone === 10 && [1, 2].includes(patched.ToZone) && patched.MoveType === 11) {
+			const state = room.readSkillState(ZUO_LIAN_SPELL_ID);
+			const cardID = state?.stack;
+			if (!patched.CardIDs.some((id) => id > 0) && cardID !== void 0 && cardID > 0) patched.CardIDs[0] = cardID;
+			if (state) delete state.stack;
+		}
+	}
+	function decorateZuoLian(event, room) {
+		const move = event.protocol;
+		if (hasPositiveID(event.cardIDs) || move.FromZone !== PROTOCOL_ZONE.DISCARD || move.ToZone !== PROTOCOL_ZONE.EXCHANGE || move.MoveType !== MOVE_TYPE.EXCHANGE || move.FromPosition !== 65282 || getCount(event) !== 1) return event;
+		const discardCards = room.getZone("discard").cards;
+		const selectedCard = findLastCardByName(discardCards, "火杀") ?? findLastCardByName(discardCards, "雷杀");
+		if (!selectedCard) return event;
+		return patchEvent(event, { options: {
+			sourceCards: [selectedCard],
+			combinationID: nextGroupID(room, ZUO_LIAN_SPELL_ID, "zuolian_discard_candidate")
+		} });
+	}
+	function findLastCardByName(cards, name) {
+		for (let index = cards.length - 1; index >= 0; index--) if (cards[index]?.name === name) return cards[index];
+	}
+	var SKILL_PLUGINS = [
+		protocolRevealsPlugin,
+		guanXuPlugin,
+		tianHouPlugin,
+		xingZuoPlugin,
+		siQiPlugin,
+		fenChaoPlugin,
+		duoQiMovePlugin,
+		chengLiePlugin,
+		jieLiPlugin,
+		wenGuaPlugin,
+		{
+			id: "zuoLian",
+			spellIDs: [ZUO_LIAN_SPELL_ID],
+			beforeNormalizeMove: (patched, raw, room) => prepareZuoLianMove(patched, room),
+			decorateMove: decorateZuoLian,
+			onDeckInitialized: (room) => room.deleteSkillState(ZUO_LIAN_SPELL_ID)
+		},
+		yanXiPlugin,
+		qingYiLianJuPlugin,
+		qianFuPlugin,
+		zhenHuanPlugin,
+		shengMoPlugin,
+		zeXingPlugin,
+		xiaShuPlugin,
+		...simpleSkillPlugins
+	];
+	var DEFAULT_SKILL_PLUGINS = Object.freeze([
+		guiFuPlugin,
+		quanBianPlugin,
+		createHandExchangePlugin(SKILL_PLUGINS),
+		duoQiEntitySafetyPlugin,
+		duoQiPlugin,
+		...SKILL_PLUGINS
+	]);
+	function registerDefaultMoveEventHandlers(room) {
+		DEFAULT_SKILL_PLUGINS.forEach((plugin) => room.registerSkillPlugin(plugin));
+	}
+	function normalizeCardIDs(cardIDs = []) {
+		return typeof cardIDs === "number" ? [cardIDs] : [...cardIDs];
+	}
+	var RevealService = class {
+		logger;
+		constructor(logger) {
+			this.logger = logger;
+		}
+		revealPublicCandidateCards(room, event) {
+			const reveal = event.options.publicCandidateReveal;
+			if (!reveal || !(Number(reveal.count) > 0)) return false;
+			const ids = event.cardIDs.filter((id) => id > 0);
+			const locationCandidate = fromPublicCandidate(createPublicCandidate(reveal.zone, reveal.position, Number(reveal.count)));
+			if (ids.length === 0 || !locationCandidate) return false;
+			const cards = room.revealPublicCandidates(ids, locationCandidate);
+			if (this.logger.enabled !== false) this.logger.info("公共区范围揭示完成", {
+				ids,
+				zone: reveal.zone,
+				position: locationCandidate.position,
+				count: reveal.count,
+				resolvedCount: cards.length
+			});
+			return cards.length > 0;
+		}
+		showTrackerCards(room, event) {
+			const ids = event.cardIDs.filter((id) => id > 0);
+			if (ids.length === 0) return false;
+			const raw = event.raw ?? event.options.sourceEvent?.raw ?? {};
+			const to = event.to;
+			if (to.type === "popup") return room.moveCards(ids, {
+				from: to,
+				to,
+				handMoveCount: 0,
+				triggerSpellID: event.protocol.SpellID,
+				sourceEvent: event.options.sourceEvent
+			});
+			if (to.type === "player" && to.seatID !== 255) return room.moveCards(ids, {
+				from: to,
+				to,
+				triggerSpellID: event.protocol.SpellID,
+				cardCount: ids.length,
+				sourceEvent: event.options.sourceEvent ?? {
+					type: "showCards",
+					raw
+				}
+			});
+			const zoneName = to.type === "public" ? to.zone : "outside";
+			const position = getMovePosition(to);
+			const sourceZoneName = event.from.type === "public" ? event.from.zone : event.from.type === "outside" ? "outside" : null;
+			const materializationZone = sourceZoneName && sourceZoneName !== zoneName ? sourceZoneName : zoneName;
+			const materializationPosition = event.from.type === "public" || event.from.type === "unresolved" ? event.from.position : event.protocol.FromPosition ?? position;
+			const knownCards = room.identity.resolvePublicKnownCards(ids, {
+				zoneName: materializationZone,
+				position: materializationPosition
+			}, this.logger);
+			if (this.logger.enabled !== false) this.logger.info("展示明牌进入公共区", {
+				ids,
+				zoneName,
+				position,
+				resolvedCount: knownCards.length
+			});
+			if (sourceZoneName && sourceZoneName !== zoneName) {
+				knownCards.forEach((card) => card.confirmKnown());
+				return room.moveCards(ids, {
+					...event.options,
+					from: event.from,
+					to: event.to,
+					triggerSpellID: event.protocol.SpellID,
+					cardCount: ids.length
+				});
+			}
+			if (to.type === "player") {
+				knownCards.forEach((card) => card.confirmKnown());
+				room.resolveConstraints();
+				room.applyPileIdentityReveal(ids);
+				return true;
+			}
+			const shouldRepositionPile = zoneName === "pile" && (position === 65280 || position === 0);
+			room.publicZones.placePublicRevealCards(knownCards, zoneName, {
+				position,
+				reposition: shouldRepositionPile,
+				cardIDsTopFirst: shouldRepositionPile && position === 65280
+			}, this.logger);
+			room.applyPileIdentityReveal(ids);
+			return true;
+		}
+		revealTrackerCards(room, target = {}, cardIDs = []) {
+			const ids = normalizeCardIDs(cardIDs).filter((id) => id > 0);
+			if (ids.length === 0) return false;
+			try {
+				if (this.logger.enabled !== false) this.logger.info("明牌同步输入", {
+					target,
+					cardIDs: ids
+				});
+				if (target.type === "player") {
+					const seatID = Number(target.seatID);
+					if (Number.isNaN(seatID) || seatID === 255) return false;
+					const subZone = target.subZone ?? "hand";
+					if ((target.fullHand === true || target.inferFullHand === true && subZone === "hand" && room.shouldRevealPlayerHandAsFullHand(seatID, ids.length)) && subZone === "hand") {
+						const handCount = Number(target.handCount ?? ids.length);
+						room.syncObservedPlayerHandCount(seatID, handCount, { resolve: false });
+					}
+					const to = this.playerRevealEndpoint(seatID, subZone, target.spellID ?? null);
+					const sourceSeat = target.fromSeatID ?? (target.fromZone == null ? seatID : void 0);
+					const from = sourceSeat !== void 0 ? this.playerRevealEndpoint(sourceSeat, target.fromSubZone ?? subZone, target.spellID ?? null) : this.publicRevealEndpoint(target.fromZone, POSITION_TOP);
+					if (!room.moveCards(ids, {
+						from,
+						to,
+						triggerSpellID: target.spellID,
+						cardCount: ids.length,
+						handMoveCount: target.handMoveCount,
+						sourceEvent: target.sourceEvent ?? {
+							type: "revealCards",
+							raw: {
+								target,
+								cardIDs: ids
+							}
+						}
+					})) return false;
+				} else if (target.type === "popup") {
+					if (!room.moveCards(ids, {
+						from: {
+							type: "popup",
+							spaceID: target.popupSpaceID
+						},
+						to: {
+							type: "popup",
+							spaceID: target.popupSpaceID
+						},
+						handMoveCount: 0,
+						sourceEvent: target.sourceEvent
+					})) return false;
+				} else if (target.type === "public") {
+					const zoneName = target.zoneName ?? "pile";
+					const position = target.position ?? 65280;
+					const knownCards = room.identity.resolvePublicKnownCards(ids, {
+						zoneName,
+						position
+					}, this.logger);
+					room.publicZones.placePublicRevealCards(knownCards, zoneName, {
+						position,
+						reposition: target.reposition === true,
+						cardIDsTopFirst: target.cardIDsTopFirst === true
+					}, this.logger);
+				} else return false;
+				room.applyPileIdentityReveal(ids);
+				room.notifyCardsRevealed(ids);
+				return true;
+			} catch (error) {
+				if (this.logger.enabled !== false) this.logger.error("明牌同步失败", error, {
+					target,
+					cardIDs: ids
+				});
+				return false;
+			}
+		}
+		revealTrackerCardsInZone(room, protocolZone, cardIDs = []) {
+			const ids = normalizeCardIDs(cardIDs).filter((id) => id > 0);
+			const { zone, id, spellID = null, pos } = protocolZone;
+			const position = pos ?? 65280;
+			const sourceEvent = {
+				type: "revealCards",
+				label: "protocolZone.reveal",
+				raw: {
+					protocolZone,
+					cardIDs: ids
+				}
+			};
+			const protocolPosition = typeof position === "number" ? position : position === "bottom" ? 0 : position === "random" ? POSITION_RANDOM : POSITION_TOP;
+			const { to } = normalizeMoveEndpoints({
+				CardIDs: ids,
+				CardCount: ids.length,
+				FromID: id,
+				FromPosition: protocolPosition,
+				FromZone: zone,
+				FromZoneParam: spellID ?? 0,
+				ToID: id,
+				ToPosition: protocolPosition,
+				ToZone: zone,
+				ToZoneParam: spellID ?? 0,
+				MoveType: MOVE_TYPE.SHOW,
+				SpellID: spellID ?? id
+			});
+			if (to.type === "popup") return this.revealTrackerCards(room, {
+				type: "popup",
+				popupSpaceID: to.spaceID,
+				sourceEvent
+			}, ids);
+			if (to.type === "player" && to.seatID !== 255) return this.revealTrackerCards(room, {
+				type: "player",
+				seatID: to.seatID,
+				fromSeatID: to.seatID,
+				fromZone: null,
+				fromSubZone: to.subZone,
+				subZone: to.subZone,
+				spellID,
+				sourceEvent
+			}, ids);
+			const zoneName = to.type === "outside" ? "outside" : to.type === "public" ? to.zone : "process";
+			const isPile = zoneName === "pile";
+			return this.revealTrackerCards(room, {
+				type: "public",
+				zoneName,
+				position,
+				reposition: isPile,
+				cardIDsTopFirst: isPile && position === 65280,
+				sourceEvent
+			}, ids);
+		}
+		playerRevealEndpoint(seatID, subZone, markSpellID) {
+			return subZone === "mark" ? {
+				type: "player",
+				seatID,
+				subZone,
+				markSpellID
+			} : {
+				type: "player",
+				seatID,
+				subZone
+			};
+		}
+		publicRevealEndpoint(zone, position) {
+			if (zone === "outside") return { type: "outside" };
+			return {
+				type: "public",
+				zone,
+				position
+			};
+		}
+	};
 	var PAIDUI_POSITIONS = ["top", "bottom"];
 	var HIDDEN_MARK_STATE_KEY = "hiddenMarkCandidates";
 	var POPUP_SPACE_STATE_KEY = "popupSpaces";
@@ -2580,33 +5485,1175 @@
 		for (const spaceID of state.spaces.keys()) getPopupSpaceCards(room, spaceID);
 		if (state.spaces.size === 0) room.deleteSkillState(POPUP_SPACE_STATE_KEY);
 	}
+	function isAmbiguousKnownCard(card) {
+		return card.isKnown === true && card.hasLocationCandidates();
+	}
+	var AmbiguousKnownIndex = class {
+		indexedCardIDs = new WeakMap();
+		cursor = null;
+		constructor(room) {
+			this.room = room;
+			this.items = new Map();
+			this.containerDependentCards = new Set();
+		}
+		rebuild(groups = [], options = {}) {
+			const { record = true } = options;
+			this.room.notifyPublicProjectionChanged();
+			this.items.clear();
+			this.indexedCardIDs = new WeakMap();
+			this.containerDependentCards.clear();
+			this.room.trackedCards.forEach((card) => {
+				const item = this.buildItem(card, this.getRelatedGroups(card, groups));
+				if (item) {
+					this.items.set(card.id, item);
+					this.indexedCardIDs.set(card, card.id);
+				}
+				if (this.hasContainerLocationCandidates(card)) this.containerDependentCards.add(card);
+			});
+			this.cursor = this.room.dirtyCardLog.cursor;
+		}
+		applyDirtyCardEvents(groups = []) {
+			const changes = this.room.dirtyCardLog.consume(this.cursor);
+			if (changes.overflowed) {
+				this.rebuild(groups);
+				return false;
+			}
+			const affectedCards = changes.cards;
+			affectedCards.forEach((card) => this.applyCardChange(card, groups));
+			if (this.containerDependentCards.size > 0) {
+				for (const card of Array.from(this.containerDependentCards)) if (!affectedCards.has(card)) this.applyCardChange(card, groups);
+			}
+			this.cursor = changes.cursor;
+			return true;
+		}
+		refreshGroupDescriptions(groups = []) {
+			for (const item of this.items.values()) {
+				const relatedGroups = this.getRelatedGroups(item.card, groups);
+				item.groups = relatedGroups;
+				const description = this.formatCardDescription(item.card, relatedGroups);
+				if (description !== item.description) this.room.notifyPublicProjectionChanged();
+				item.description = description;
+			}
+		}
+		getPublicCandidateCards() {
+			const changes = this.room.dirtyCardLog.consume(this.cursor);
+			if (changes.overflowed) this.rebuild([...this.room.constraintGroups.values()]);
+			const cards = new Set(Array.from(this.items.values(), ({ card }) => card));
+			changes.cards.forEach((card) => cards.add(card));
+			return [...cards].filter((card) => card.isKnown && card.locationCandidates.some((candidate) => candidate.type === "public")).sort((left, right) => this.room.getCardOrder(left) - this.room.getCardOrder(right));
+		}
+		getPublicFieldCandidateCards() {
+			const cardsByID = new Map();
+			for (const { card } of this.items.values()) if (isAmbiguousKnownCard(card) && card.id > 0) cardsByID.set(card.id, card);
+			for (const card of this.room.suspendedKnownCards) if (card.id > 0 && card.isKnown) cardsByID.set(card.id, card);
+			return [...cardsByID.values()];
+		}
+		applyCardChange(card, groups = []) {
+			const previousID = this.indexedCardIDs.get(card) ?? card.id;
+			const indexedItem = this.items.get(previousID);
+			const previous = indexedItem?.card === card ? indexedItem : void 0;
+			if (previous) this.items.delete(previousID);
+			this.indexedCardIDs.delete(card);
+			const item = this.buildItem(card, this.getRelatedGroups(card, groups));
+			if (item) {
+				this.items.set(card.id, item);
+				this.indexedCardIDs.set(card, card.id);
+			}
+			if (previous || item) this.room.notifyPublicProjectionChanged();
+			if (this.hasContainerLocationCandidates(card)) this.containerDependentCards.add(card);
+			else this.containerDependentCards.delete(card);
+		}
+		get(cardID) {
+			return this.items.get(cardID) ?? null;
+		}
+		describe(cardID) {
+			return this.get(cardID)?.description ?? "";
+		}
+		formatCardDescription(card, groups) {
+			const locations = [];
+			if (card.hasLocationCandidates()) {
+				const playerCandidates = getPlayerLocationCandidates(card.locationCandidates);
+				const containerCandidates = getContainerLocationCandidates(card.locationCandidates);
+				const publicCandidates = getPublicLocationCandidates(card.locationCandidates);
+				card.locationCandidates.forEach((candidate) => {
+					if (candidate.type === "popup") locations.push(`弹窗区${candidate.spaceID}`);
+				});
+				[...playerCandidates, ...containerCandidates.flatMap((candidate) => this.room.resolveEquipmentContainerLocationCandidates(candidate))].forEach((candidate) => {
+					const prefix = this.room.formatSeatPrefix(candidate.seatID);
+					locations.push(`${prefix}${getSubZoneName(candidate.subZone)}`);
+				});
+				publicCandidates.forEach((candidate) => {
+					const publicCandidate = toPublicCandidate(candidate, (zone, position, count) => getPublicCandidateLabel(zone, position, count));
+					if (publicCandidate?.label) locations.push(publicCandidate.label);
+				});
+			} else if (card.location === "player" && card.subZone !== null) {
+				const zoneName = getSubZoneName(card.subZone);
+				Array.from(card.seats).forEach((seatID) => {
+					const prefix = this.room.formatSeatPrefix(seatID);
+					locations.push(`${prefix}${zoneName}`);
+				});
+			}
+			const sourceLabels = groups.map((group) => {
+				if (typeof group.sourceEvent === "string") return group.sourceEvent;
+				return group.sourceEvent?.label ?? group.sourceEvent?.type;
+			}).filter(Boolean);
+			if (sourceLabels.length === 0) return locations.join("/");
+			return `${locations.join("/")}（${Array.from(new Set(sourceLabels)).join("/")}）`;
+		}
+		getRelatedGroups(card, groups) {
+			return groups.filter((group) => group.cards.has(card));
+		}
+		buildItem(card, relatedGroups) {
+			if (!isAmbiguousKnownCard(card)) return null;
+			return {
+				card,
+				candidateSeats: Array.from(card.seats, Number).sort((a, b) => a - b),
+				groups: relatedGroups,
+				description: this.formatCardDescription(card, relatedGroups)
+			};
+		}
+		hasContainerLocationCandidates(card) {
+			if (!card.hasLocationCandidates()) return false;
+			return getContainerLocationCandidates(card.locationCandidates).length > 0;
+		}
+	};
+	var CardLocationIndex = class {
+		room = null;
+		cursor = null;
+		constructor() {
+			this.knownHandBySeat = new Map();
+			this.candidateHandBySeat = new Map();
+			this.equipBySeat = new Map();
+			this.judgeBySeat = new Map();
+			this.markBySeatAndSpell = new Map();
+			this.publicByZone = new Map();
+			this.projections = new WeakMap();
+			this.containerDependentCards = new Set();
+		}
+		rebuild(room, options = {}) {
+			const { record = true } = options;
+			this.knownHandBySeat.clear();
+			this.candidateHandBySeat.clear();
+			this.equipBySeat.clear();
+			this.judgeBySeat.clear();
+			this.markBySeatAndSpell.clear();
+			this.publicByZone.clear();
+			this.projections = new WeakMap();
+			this.room = room;
+			this.containerDependentCards = new Set();
+			room.zones.forEach((zone, zoneID) => {
+				this.publicByZone.set(zoneID, [...zone.cards]);
+			});
+			room.players.forEach((player) => {
+				this.knownHandBySeat.set(player.seatID, []);
+				this.candidateHandBySeat.set(player.seatID, []);
+				this.equipBySeat.set(player.seatID, []);
+				this.judgeBySeat.set(player.seatID, []);
+				this.markBySeatAndSpell.set(player.seatID, new Map());
+			});
+			room.trackedCards.forEach((card) => {
+				const targets = this.projectCard(room, card);
+				targets.forEach((target) => {
+					const list = this.listForTarget(target, true);
+					if (list) list.push(card);
+				});
+				this.projections.set(card, {
+					location: card.location,
+					targets
+				});
+				if (this.cardHasContainerCandidates(card)) this.containerDependentCards.add(card);
+			});
+			this.cursor = room.dirtyCardLog.cursor;
+		}
+		applyDirtyCardEvents(room, options = {}) {
+			const changes = room.dirtyCardLog.consume(this.cursor);
+			if (changes.overflowed) {
+				this.rebuild(room);
+				room.players.forEach((_, seatID) => options.affectedSeats?.add(seatID));
+				return false;
+			}
+			const affectedCards = changes.cards;
+			const affectedZones = new Set();
+			for (const zoneID of options.dirtyPublicZones ?? []) if (room.zones.has(zoneID)) affectedZones.add(zoneID);
+			affectedCards.forEach((card) => {
+				const previousLocation = this.projections.get(card)?.location;
+				if (previousLocation && room.zones.has(previousLocation)) affectedZones.add(previousLocation);
+				this.applyCardChange(room, card, options.affectedSeats);
+				if (room.zones.has(card.location)) affectedZones.add(card.location);
+			});
+			if (this.containerDependentCards.size > 0) {
+				for (const card of Array.from(this.containerDependentCards)) if (!affectedCards.has(card)) this.applyCardChange(room, card, options.affectedSeats);
+			}
+			if (affectedZones.size > 0) this.refreshPublicZones(room, affectedZones);
+			this.cursor = changes.cursor;
+			return true;
+		}
+		applyCardChange(room, card, affectedSeats) {
+			const previous = this.projections.get(card);
+			if (previous) previous.targets.forEach((target) => {
+				affectedSeats?.add(target.seat);
+				this.removeProjection(card, target);
+			});
+			const targets = this.projectCard(room, card);
+			targets.forEach((target) => {
+				affectedSeats?.add(target.seat);
+				this.insertProjectionOrdered(card, target);
+			});
+			this.projections.set(card, {
+				location: card.location,
+				targets
+			});
+			if (this.cardHasContainerCandidates(card)) this.containerDependentCards.add(card);
+			else this.containerDependentCards.delete(card);
+		}
+		refreshPublicZones(room, zoneIDs) {
+			for (const zoneID of zoneIDs) if (room.zones.has(zoneID)) this.publicByZone.set(zoneID, [...room.getZone(zoneID).cards]);
+		}
+		cardHasContainerCandidates(card) {
+			if (!card.hasLocationCandidates()) return false;
+			return getContainerLocationCandidates(card.locationCandidates).length > 0;
+		}
+		projectCard(room, card) {
+			if (card.location !== "player") return [];
+			const targets = [];
+			const locationCandidates = card.locationCandidates;
+			const playerCandidates = getPlayerLocationCandidates(locationCandidates);
+			const containerCandidates = getContainerLocationCandidates(locationCandidates).flatMap((candidate) => room.resolveEquipmentContainerLocationCandidates(candidate));
+			if (playerCandidates.length > 0 || containerCandidates.length > 0) {
+				if (card.isKnown !== true) return targets;
+				[...playerCandidates, ...containerCandidates].forEach((candidate) => {
+					if (candidate.subZone === "hand") {
+						targets.push({
+							bucket: "candidateHand",
+							seat: Number(candidate.seatID)
+						});
+						return;
+					}
+					if (candidate.subZone === "equip" || candidate.subZone === "judge") {
+						targets.push({
+							bucket: candidate.subZone === "equip" ? "equip" : "judge",
+							seat: Number(candidate.seatID)
+						});
+						return;
+					}
+					if (candidate.subZone === "mark" && candidate.spellID !== null) targets.push({
+						bucket: "mark",
+						seat: Number(candidate.seatID),
+						spellID: candidate.spellID
+					});
+				});
+				return targets;
+			}
+			const seats = card.seats;
+			if (card.subZone === "hand") {
+				if (card.isKnown !== true) return targets;
+				if (seats.size === 1) {
+					const [seatID] = seats;
+					targets.push({
+						bucket: "knownHand",
+						seat: Number(seatID)
+					});
+				} else if (seats.size > 1) seats.forEach((seatID) => {
+					targets.push({
+						bucket: "candidateHand",
+						seat: Number(seatID)
+					});
+				});
+				return targets;
+			}
+			if (card.subZone === "equip" || card.subZone === "judge") {
+				if (seats.size !== 1) return targets;
+				const [seatID] = seats;
+				targets.push({
+					bucket: card.subZone === "equip" ? "equip" : "judge",
+					seat: Number(seatID)
+				});
+				return targets;
+			}
+			if (card.subZone === "mark" && card.spellID !== null) {
+				if (card.isKnown !== true) return targets;
+				const spellID = card.spellID;
+				seats.forEach((seatID) => {
+					targets.push({
+						bucket: "mark",
+						seat: Number(seatID),
+						spellID
+					});
+				});
+			}
+			return targets;
+		}
+		listForTarget(target, create) {
+			if (target.bucket === "mark") {
+				const spellMap = this.markBySeatAndSpell.get(Number(target.seat));
+				if (!spellMap) return null;
+				let list = spellMap.get(target.spellID);
+				if (!list) {
+					if (!create) return null;
+					list = [];
+					spellMap.set(target.spellID, list);
+				}
+				return list;
+			}
+			return (target.bucket === "knownHand" ? this.knownHandBySeat : target.bucket === "candidateHand" ? this.candidateHandBySeat : target.bucket === "equip" ? this.equipBySeat : this.judgeBySeat).get(Number(target.seat)) ?? null;
+		}
+		insertProjectionOrdered(card, target) {
+			const list = this.listForTarget(target, true);
+			if (list) this.spliceOrdered(list, card);
+		}
+		removeProjection(card, target) {
+			const list = this.listForTarget(target, false);
+			if (!list) return;
+			const index = list.indexOf(card);
+			if (index !== -1) list.splice(index, 1);
+			if (target.bucket === "mark" && list.length === 0) this.markBySeatAndSpell.get(Number(target.seat))?.delete(target.spellID);
+		}
+		spliceOrdered(list, card) {
+			const key = this.orderOf(card);
+			let index = list.length;
+			while (index > 0 && this.orderOf(list[index - 1]) > key) index -= 1;
+			list.splice(index, 0, card);
+		}
+		orderOf(card) {
+			return this.room.getCardOrder(card);
+		}
+	};
+	var PLAYER_HAND_CARD_STATUSES = [CARD_INSTANCE_STATUS.UNKNOWN, CARD_INSTANCE_STATUS.APPEARED];
+	function hasCardsAtPublicPosition(zoneCards, cards, position) {
+		if (cards.length === 0 || zoneCards.length < cards.length) return false;
+		if (position === 65280) {
+			const offset = zoneCards.length - cards.length;
+			return cards.every((card, index) => zoneCards[offset + index] === card);
+		}
+		if (position === 0) {
+			const len = cards.length;
+			return cards.every((_, index) => zoneCards[index] === cards[len - 1 - index]);
+		}
+		return false;
+	}
+	var RoomPublicZones = class {
+		constructor(room) {
+			this.room = room;
+		}
+		getExchangeBatch(batchKey) {
+			return this.room.exchangeZone.getExchangeBatch(batchKey);
+		}
+		deleteExchangeBatch(batchKey) {
+			this.room.exchangeZone.deleteExchangeBatch(batchKey);
+		}
+		placePublicRevealCards(knownCards, zoneName, options = {}, logger = trackerLogger) {
+			const room = this.room;
+			const position = options.position ?? 65280;
+			const targetZone = room.zones.get(zoneName);
+			const placeableCards = [];
+			const skippedCards = [];
+			knownCards.forEach((card) => {
+				if (card.location === "player") {
+					skippedCards.push(card);
+					return;
+				}
+				if (targetZone?.cards.includes(card) || card.location === zoneName) {
+					placeableCards.push(card);
+					return;
+				}
+				if (card.location === "outside" || card.location === "suspended") {
+					placeableCards.push(card);
+					return;
+				}
+				if (!room.zones.has(card.location)) {
+					placeableCards.push(card);
+					return;
+				}
+				skippedCards.push(card);
+			});
+			if (skippedCards.length > 0) {}
+			placeableCards.forEach((card) => {
+				room.removeCardsFromConstraintGroups([card]);
+				card.confirmKnown();
+			});
+			const missingCards = placeableCards.filter((card) => !targetZone?.cards.includes(card));
+			const repositionCards = options.cardIDsTopFirst === true && position === 65280 ? [...placeableCards].reverse() : placeableCards;
+			const cardsToPlace = options.reposition === true && targetZone !== void 0 && placeableCards.length > 0 && !hasCardsAtPublicPosition(targetZone.cards, repositionCards, position) ? repositionCards : missingCards;
+			if (cardsToPlace.length > 0) targetZone?.add(cardsToPlace, position);
+			room.resolveConstraints();
+		}
+		restorePileCount(cardCount) {
+			const pile = this.room.getZone("pile");
+			const knownCards = pile.cards.filter((card) => card.id > 0 && card.isKnown);
+			this.room.identity.registerAmbiguousOutsideGroup(knownCards.map((card) => card.id));
+			knownCards.forEach((card) => {
+				this.room.anonymizeLocatedIdentity(card, "reconnect:pileCount");
+			});
+			pile.replaceAll(this.resizeShuffledPile([...pile.cards], cardCount, "reconnect:pileCount"));
+			this.room.identity.reconcilePileCount(cardCount);
+		}
+		resizeShuffledPile(cards, cardCount, reason = "shufflePile:protocolCount") {
+			const missingCount = cardCount - cards.length;
+			if (missingCount >= 0) return missingCount === 0 ? cards : [...this.room.createExternalCards([], missingCount), ...cards];
+			const retiredCards = [];
+			let excessCount = -missingCount;
+			const retainedCards = cards.filter((card) => {
+				if (excessCount === 0 || card.isKnown === true) return true;
+				retiredCards.push(card);
+				excessCount -= 1;
+				return false;
+			});
+			this.clearCardsFromPublicZones(retiredCards);
+			retiredCards.forEach((card) => {
+				this.room.identity.releaseUnknownPlaceholderToOutside(card, reason);
+			});
+			return retainedCards;
+		}
+		clearCardsFromPublicZones(cards = []) {
+			cards.forEach((card) => {
+				this.room.zones.forEach((zone) => zone.removeCard(card));
+			});
+		}
+		getPlayerHandCardIDs(seatID, options = {}) {
+			const { includeCandidates = false, knownOnly = true } = options;
+			const normalizedSeat = Number(seatID);
+			const cardsByStatus = this.room.counter?.cardsByStatus;
+			const appearedCards = cardsByStatus?.[CARD_INSTANCE_STATUS.APPEARED];
+			return (knownOnly ? appearedCards ? Array.from(appearedCards) : this.room.cards : cardsByStatus ? PLAYER_HAND_CARD_STATUSES.flatMap((status) => Array.from(cardsByStatus[status] ?? [])) : this.room.cards).filter((card) => card.location === "player" && card.subZone === "hand" && (includeCandidates || !card.locationCandidates.some((candidate) => candidate.type === "player")) && card.seats.has(normalizedSeat) && (!knownOnly || card.isKnown === true)).map((card) => card.id).filter((id) => id > 0);
+		}
+	};
+	var RoomShuffle = class {
+		room;
+		setPileCountKnown;
+		constructor(room, setPileCountKnown) {
+			this.room = room;
+			this.setPileCountKnown = setPileCountKnown;
+		}
+		shufflePile(options = {}) {
+			this.room.pileOrder.clear();
+			const pile = this.room.getZone("pile");
+			const discard = this.room.getZone("discard");
+			const normalizedCardCount = options.cardCount !== null && options.cardCount !== void 0 ? Math.floor(options.cardCount) : NaN;
+			const hasProtocolPileCount = Number.isFinite(normalizedCardCount) && normalizedCardCount >= 0;
+			this.setPileCountKnown(hasProtocolPileCount);
+			const remainingPileCards = [...pile.cards];
+			const recycledCards = [...discard.cards];
+			const projectedPileCount = remainingPileCards.length + recycledCards.length;
+			const targetPileCount = hasProtocolPileCount ? normalizedCardCount : projectedPileCount;
+			const knownRemainingPileCards = remainingPileCards.filter((card) => card.id > 0 && card.isKnown === true);
+			const ambiguousRemainingPileCards = knownRemainingPileCards.length > targetPileCount ? knownRemainingPileCards : [];
+			const shuffleIdentityCards = [...recycledCards, ...ambiguousRemainingPileCards];
+			const knownDiscardIdentityIDsBefore = shuffleIdentityCards.map((card) => card.id).filter((cardID) => cardID > 0);
+			const identityMove = {
+				eventType: "shuffleDiscardIntoPile",
+				fromZone: 2,
+				toZone: 9,
+				cardIDs: [],
+				cardCount: targetPileCount,
+				pileCountBefore: remainingPileCards.length,
+				visiblePileIdentityIDsAfter: ambiguousRemainingPileCards.length > 0 ? [] : this.room.identity.collectVisiblePileTopIdentityIDs(),
+				ambiguousDiscardRecycleGroups: options.ambiguousDiscardRecycleGroups
+			};
+			const shuffleTransition = this.applyPileIdentityShuffleBeforePhysicalMove(identityMove, targetPileCount, Math.max(0, targetPileCount - remainingPileCards.length), knownDiscardIdentityIDsBefore);
+			const closesPileGeneration = shuffleTransition?.closesGeneration === true;
+			const recycledIdentityIDs = new Set(shuffleTransition?.recycledIdentityIDs ?? knownDiscardIdentityIDsBefore);
+			const expiringIdentityIDs = shuffleTransition?.expiringIdentityIDs ?? [];
+			const identityContext = `move:${identityMove.eventType}`;
+			const newlySuspendedCardIDs = [];
+			const rebuildPileAfterShuffle = () => {
+				for (let i = recycledCards.length - 1; i > 0; i -= 1) {
+					const randomIndex = Math.floor(Math.random() * (i + 1));
+					const recycledCard = recycledCards[randomIndex];
+					recycledCards[randomIndex] = recycledCards[i];
+					recycledCards[i] = recycledCard;
+				}
+				const rebuiltPileCards = this.room.publicZones.resizeShuffledPile([...recycledCards, ...remainingPileCards], targetPileCount);
+				pile.replaceAll(rebuiltPileCards);
+				return rebuiltPileCards;
+			};
+			if (closesPileGeneration) {
+				const suspensionResult = this.room.identity.suspendUnresolvedPileIdentitiesForShuffle(expiringIdentityIDs, recycledIdentityIDs);
+				newlySuspendedCardIDs.push(...suspensionResult.suspendedIdentityIDs);
+			}
+			if (shuffleIdentityCards.length > 0) shuffleIdentityCards.forEach((card) => {
+				if (card.id <= 0) return;
+				this.room.anonymizeLocatedIdentity(card, "shufflePile:recycledIdentity");
+			});
+			recycledCards.forEach((card) => card.reset());
+			this.room.removeCardsFromConstraintGroups(remainingPileCards);
+			this.room.removeCardsFromConstraintGroups(recycledCards);
+			const rebuiltPileCards = rebuildPileAfterShuffle();
+			const actualPileCount = pile.cards.length;
+			const rebuiltPileCount = rebuiltPileCards.length;
+			const discardCountAfterShuffle = discard.cards.length;
+			if (actualPileCount !== targetPileCount || actualPileCount !== rebuiltPileCount || discardCountAfterShuffle !== 0) {
+				if (trackerLogger.enabled !== false) trackerLogger.warn("洗牌后实际牌堆实体数量不一致", {
+					reason: "shufflePile:actualPileConsistency",
+					targetPileCount,
+					actualPileCount,
+					rebuiltPileCount,
+					discardCountAfterShuffle,
+					rebuiltPileCardIDs: rebuiltPileCards.map((card) => card.id),
+					actualPileCardIDs: pile.cards.map((card) => card.id)
+				});
+			}
+			if (newlySuspendedCardIDs.length > 0) {}
+			this.room.identity.anonymizePileCohortIdentityEntities(identityContext);
+			this.room.detachedKnownCards.forEach((card) => {
+				card.removePublicCandidates((candidate) => candidate.zone === "pile" || candidate.zone === "discard");
+			});
+			this.room.resolveConstraints();
+		}
+		applyPileIdentityShuffleBeforePhysicalMove(move, pileCountAfter, discardCountBefore, knownDiscardIdentityIDsBefore) {
+			try {
+				const result = this.room.identity.commitShuffle({
+					...move,
+					discardCountBefore,
+					knownDiscardIdentityIDsBefore,
+					pileCountAfter,
+					discardCountAfter: 0
+				});
+				if (result.committed && result.shuffleTransition) return result.shuffleTransition;
+				if (trackerLogger.enabled !== false) trackerLogger.warn("洗牌前牌堆身份账本事务未提交，已跳过旧世代身份暂停", {
+					move,
+					pileCountAfter,
+					discardCountBefore,
+					knownDiscardIdentityIDsBefore
+				});
+			} catch (error) {
+				if (trackerLogger.enabled !== false) trackerLogger.warn("洗牌前牌堆身份账本更新失败，已跳过旧世代身份暂停", {
+					error,
+					move,
+					pileCountAfter,
+					discardCountBefore,
+					knownDiscardIdentityIDsBefore
+				});
+			}
+			return null;
+		}
+	};
+	function syncPlayerViewGroups(room, seatIDs) {
+		const idx = room.locationIndex;
+		(seatIDs === void 0 ? Array.from(room.players.values()) : Array.from(seatIDs, (seatID) => room.getPlayer(seatID)).filter((player) => Boolean(player))).forEach((player) => {
+			const seat = player.seatID;
+			const knownHand = idx.knownHandBySeat.get(seat) ?? [];
+			const candidateHand = idx.candidateHandBySeat.get(seat) ?? [];
+			const equip = idx.equipBySeat.get(seat) ?? [];
+			const judge = idx.judgeBySeat.get(seat) ?? [];
+			const mark = idx.markBySeatAndSpell.get(seat) ?? new Map();
+			player.knownHandCards = syncStableCardList(player.knownHandCards, knownHand);
+			player.candidateHandCards = syncStableCardList(player.candidateHandCards, candidateHand);
+			player.equipCards = syncStableCardList(player.equipCards, equip);
+			player.judgeCards = syncStableCardList(player.judgeCards, judge);
+			for (const spellID of player.markCards.keys()) if (!mark.has(spellID)) player.markCards.delete(spellID);
+			mark.forEach((spellCards, spellID) => {
+				player.markCards.set(spellID, syncStableCardList(player.markCards.get(spellID) ?? [], spellCards));
+			});
+		});
+	}
+	function syncStableCardList(existingCards = [], currentCards = []) {
+		const currentSet = new Set(currentCards);
+		const existingSet = new Set(existingCards);
+		const nextCards = existingCards.filter((card) => currentSet.has(card));
+		currentCards.forEach((card) => {
+			if (!existingSet.has(card)) nextCards.push(card);
+		});
+		return nextCards;
+	}
+	function handPosition(seat) {
+		return -1 - seat;
+	}
+	function distinct(rows) {
+		return [...new Map(rows.map((row) => [row.join(","), row])).values()];
+	}
+	function selectColumns(group, columns) {
+		if (columns.length === group.ids.length && columns.every((column, i) => column === i)) return group;
+		return {
+			ids: columns.map((index) => group.ids[index]),
+			rows: distinct(group.rows.map((row) => columns.map((index) => row[index])))
+		};
+	}
+	function takeOrdered(group, start, count, destination, knownIDs) {
+		const columns = knownIDs.map((id) => group.ids.indexOf(id));
+		const otherCount = columns.filter((column) => column < 0).length;
+		const inRange = (depth) => depth >= start && depth < start + count;
+		const rows = group.rows.filter((row) => columns.every((column) => column < 0 || inRange(row[column])) && count - row.filter(inRange).length >= otherCount);
+		return {
+			ids: group.ids,
+			rows: distinct(rows.map((row) => row.map((depth) => inRange(depth) ? destination : depth >= start + count ? depth - count : depth)))
+		};
+	}
+	var MAX_JOINT_ROWS = 256;
+	function takeSelection(sources, limit, count, destination, knownIDs, endpoint) {
+		let group = sources[0];
+		for (const source of sources.slice(1)) {
+			if (group.rows.length * source.rows.length > MAX_JOINT_ROWS) return;
+			const rows = group.rows.flatMap((row) => source.rows.filter((other) => other.every((depth) => depth < 0 || !row.includes(depth))).map((other) => row.concat(other)));
+			group = {
+				ids: group.ids.concat(source.ids),
+				rows
+			};
+		}
+		if (endpoint !== void 0 || count === limit) return takeOrdered(group, endpoint ?? 0, count, destination, knownIDs);
+		let rows = group.rows;
+		for (let taken = 0; taken < count; taken++) {
+			const next = new Map();
+			const required = knownIDs[taken];
+			const requiredColumn = required === void 0 ? -1 : group.ids.indexOf(required);
+			for (const row of rows) {
+				const occupied = new Map();
+				const choices = new Set([0]);
+				row.forEach((depth, column) => {
+					if (depth < 0 || depth >= limit - taken) return;
+					occupied.set(depth, column);
+					choices.add(depth);
+					choices.add(depth + 1);
+				});
+				for (const depth of choices) {
+					if (depth >= limit - taken) continue;
+					const column = occupied.get(depth);
+					if (requiredColumn >= 0 && column !== requiredColumn) continue;
+					if (required !== void 0 && requiredColumn < 0 && column !== void 0) continue;
+					const updated = row.map((position) => position === depth ? destination : position > depth ? position - 1 : position);
+					next.set(updated.join(","), updated);
+					if (next.size > MAX_JOINT_ROWS) return;
+				}
+			}
+			rows = [...next.values()];
+		}
+		return {
+			ids: group.ids,
+			rows
+		};
+	}
+	function getLocationCandidates(positions, pileSize) {
+		const candidates = [];
+		let minDepth = pileSize;
+		let maxDepth = -1;
+		for (const position of positions) {
+			if (position < 0) {
+				candidates.push({
+					type: "player",
+					seatID: -1 - position,
+					subZone: "hand"
+				});
+				continue;
+			}
+			minDepth = Math.min(minDepth, position);
+			maxDepth = Math.max(maxDepth, position);
+		}
+		if (maxDepth >= 0) {
+			const topCount = maxDepth + 1;
+			const bottomCount = pileSize - minDepth;
+			const edge = topCount <= bottomCount ? POSITION_TOP : 0;
+			candidates.push({
+				type: "public",
+				...createPublicCandidate("pile", edge, Math.min(topCount, bottomCount))
+			});
+		}
+		return candidates;
+	}
+	var RoomPileOrder = class {
+		room;
+		group;
+		slots;
+		constructor(room) {
+			this.room = room;
+		}
+		tracks(id) {
+			if (this.group) return this.group.ids.includes(id);
+			if (!this.slots) return false;
+			const card = this.room.cardIndex.get(id);
+			return Boolean(card && this.slots.cards.has(card));
+		}
+		clearSlots() {
+			if (!this.slots) return;
+			this.room.constraintGroups.delete(this.slots.id);
+			this.room.markConstraintGroupsDirty("pileSelection");
+			this.slots = void 0;
+		}
+		clear(observed = []) {
+			if (!this.group && !this.slots) return;
+			const ids = this.group?.ids ?? Array.from(this.slots?.cards ?? [], (card) => card.id);
+			this.group = void 0;
+			this.clearSlots();
+			this.release(ids, observed);
+		}
+		release(ids, observed = []) {
+			const released = [];
+			for (const id of ids) {
+				if (observed.includes(id)) continue;
+				const card = this.room.cardIndex.get(id);
+				if (card && this.room.detachedKnownCards.has(card)) {
+					this.room.identity.releaseDetachedKnownCard(card);
+					released.push(id);
+				}
+			}
+			if (released.length) this.room.identity.anonymizeKnownPileIdentities(released, "pileSelection:clear");
+		}
+		prepareMove(context) {
+			const { from, to, targetHandSeat, sourceHandSeat, knownIDs, unknownCount } = context;
+			const fromPile = from.type === "public" && from.zone === "pile";
+			const toPile = to.type === "public" && to.zone === "pile";
+			if (!this.group && this.slots) {
+				const changesHand = sourceHandSeat !== null && this.slots.candidateSeats.has(sourceHandSeat);
+				if (toPile || from.type === "unresolved" || knownIDs.some((id) => this.tracks(id)) || unknownCount > 0 && (fromPile || changesHand)) this.clear();
+				else return;
+			}
+			if (toPile || from.type === "unresolved") {
+				this.clear();
+				return;
+			}
+			if (fromPile) {
+				if (targetHandSeat !== null || knownIDs.length && !unknownCount) return this.takeFromPile(context, targetHandSeat);
+				this.clear();
+				return;
+			}
+			if (!this.group) return;
+			if (sourceHandSeat !== null) return this.observeHand(context, sourceHandSeat);
+			if (knownIDs.some((id) => this.tracks(id))) this.clear();
+		}
+		observeHand(context, seat) {
+			const group = this.group;
+			const shown = new Set(context.knownIDs);
+			const position = handPosition(seat);
+			const columns = group.ids.flatMap((id, index) => shown.has(id) ? [index] : []);
+			if (!columns.length && !group.rows.some((row) => row.includes(position))) return;
+			if (context.unknownCount) {
+				this.clear();
+				return;
+			}
+			const maxTracked = context.sourceHandTotalBefore - (shown.size - columns.length);
+			const rows = group.rows.filter((row) => columns.every((column) => row[column] === position) && (!context.sourceHandTotalObserved || row.filter((value) => value === position).length <= maxTracked));
+			if (!rows.length) {
+				this.clear();
+				return;
+			}
+			this.clearSlots();
+			const retained = group.ids.flatMap((id, index) => shown.has(id) ? [] : [index]);
+			this.group = retained.length ? selectColumns({
+				ids: group.ids,
+				rows
+			}, retained) : void 0;
+			return () => this.project();
+		}
+		takeFromPile(context, seat) {
+			const { from, cardCount, knownIDs, unknownCount, sourceCards, pileSelection } = context;
+			if (from.type !== "public" || !cardCount) return;
+			const selection = pileSelection === "random" || typeof pileSelection === "object";
+			if (!this.group && !(selection && unknownCount && this.room.pileIdentityLedger.knownPileIdentityIDs.size)) return;
+			const pile = this.room.getZone("pile").cards;
+			const size = pile.length;
+			const width = Math.min(typeof pileSelection === "object" ? pileSelection.topCount : size, size);
+			const explicitEndpoint = sourceCards?.length === cardCount && this.room.getPublicEndpointCards("pile", cardCount, from.position).every((card) => sourceCards.includes(card));
+			const ordered = (context.moveType ?? context.sourceEvent?.raw?.MoveType) === MOVE_TYPE.DRAW || explicitEndpoint;
+			const skillGain = selection && unknownCount > 0 && !ordered;
+			if (!this.room.isPileCountKnown || cardCount > size || context.anonymizeCards.length || sourceCards?.length && !explicitEndpoint || unknownCount && !skillGain && !ordered) {
+				this.clear();
+				return;
+			}
+			if (skillGain && cardCount < width) this.clear();
+			const prior = this.group;
+			const sources = skillGain ? this.captureSelection(context, pile, width) : prior ? [prior] : [];
+			if (!sources.length) return;
+			this.clearSlots();
+			const destination = seat === null ? Number.NEGATIVE_INFINITY : handPosition(seat);
+			const start = from.position === 0 ? size - cardCount : 0;
+			const next = takeSelection(sources, width, cardCount, destination, knownIDs, ordered ? start : void 0);
+			if (!next) {
+				this.group = void 0;
+				return () => {
+					if (!prior && skillGain && seat !== null && pile.length === size - cardCount) this.projectBatch(sources, context, seat, width);
+					else this.release(sources.flatMap((source) => source.ids));
+				};
+			}
+			if (!next.rows.length) {
+				this.release(next.ids);
+				this.group = void 0;
+				return;
+			}
+			const retained = next.ids.flatMap((id, index) => seat === null && knownIDs.includes(id) ? [] : [index]);
+			this.group = retained.length ? selectColumns(next, retained) : void 0;
+			const departures = next.ids.filter((id, i) => this.room.pileIdentityLedger.knownPileIdentityIDs.has(id) && this.room.detachedKnownCards.has(this.room.cardIndex.get(id)) && next.rows.some((row) => row[i] < 0));
+			if (departures.length) this.room.identity.anonymizeKnownPileIdentities(departures, "pileSelection:draw");
+			return () => {
+				if (pile.length === size - cardCount) this.project();
+				else this.clear();
+			};
+		}
+		captureSelection(context, pile, width) {
+			const sources = this.group ? [this.group] : [];
+			const affected = new Set();
+			const released = [];
+			for (const id of this.room.pileIdentityLedger.knownPileIdentityIDs) {
+				const card = this.room.cardIndex.get(id);
+				if (!card?.publicCandidates.some((candidate) => candidate.zone === "pile" && (candidate.position !== "bottom" || pile.length - (candidate.count ?? pile.length) < width))) continue;
+				if (!this.tracks(id)) {
+					const range = this.captureRange(card, pile);
+					if (!range || !range.rows.some(([depth]) => depth < width)) continue;
+					sources.push(range);
+				}
+				if (this.room.detachedKnownCards.has(card)) released.push(id);
+				else if (!context.knownIDs.includes(id)) affected.add(card);
+			}
+			const ids = [];
+			const depths = [];
+			for (let depth = 0; depth < width; depth++) {
+				const card = pile[pile.length - 1 - depth];
+				if (!card.isKnown || card.id <= 0) continue;
+				if (!sources.some((source) => source.ids.includes(card.id))) {
+					ids.push(card.id);
+					depths.push(depth);
+				}
+				if (!context.knownIDs.includes(card.id)) affected.add(card);
+			}
+			if (ids.length) sources.push({
+				ids,
+				rows: [depths]
+			});
+			this.room.removeCardsFromConstraintGroups([...affected]);
+			for (const card of affected) {
+				const id = this.room.anonymizeLocatedIdentity(card, "pileSelection");
+				if (id !== null) released.push(id);
+			}
+			if (released.length) this.room.identity.anonymizeKnownPileIdentities(released, "pileSelection");
+			return sources;
+		}
+		captureRange(card, pile) {
+			const rows = [];
+			for (let depth = 0; depth < pile.length; depth++) {
+				const slot = pile[pile.length - 1 - depth];
+				if (!slot.isAnonymous && !slot.publicCandidates.length) continue;
+				if (card.publicCandidates.some((candidate) => {
+					if (candidate.zone !== "pile") return false;
+					const count = candidate.count ?? pile.length;
+					if (candidate.position === "top") return depth < count;
+					if (candidate.position === "bottom") return pile.length - depth <= count;
+					return true;
+				})) rows.push([depth]);
+			}
+			if (rows.length) return {
+				ids: [card.id],
+				rows
+			};
+		}
+		projectBatch(sources, move, seat, width) {
+			const size = this.room.getZone("pile").cards.length;
+			const cards = [];
+			for (const group of sources) group.ids.forEach((id, column) => {
+				if (move.knownIDs.includes(id)) return;
+				const card = this.room.identity.ensureDetachedKnownIdentity(id);
+				if (!card || !this.room.detachedKnownCards.has(card)) return;
+				const positions = new Set();
+				for (const row of group.rows) {
+					const depth = row[column];
+					if (depth >= width) {
+						positions.add(depth - move.cardCount);
+						continue;
+					}
+					positions.add(handPosition(seat));
+					if (width > move.cardCount) {
+						positions.add(Math.max(0, depth - move.cardCount));
+						positions.add(Math.min(depth, width - move.cardCount - 1));
+					}
+				}
+				card.setLocationCandidates(getLocationCandidates(positions, size), "pileSelection");
+				cards.push(card);
+			});
+			const hand = createLocationCandidateKey({
+				type: "player",
+				seatID: seat,
+				subZone: "hand"
+			});
+			if (cards.length) this.setSlots(cards, new Map([[hand, {
+				min: 0,
+				max: move.unknownCount
+			}]]), [seat]);
+		}
+		observePile(ids) {
+			if (!this.group || !ids.length) return false;
+			const pile = this.room.getZone("pile").cards;
+			const observed = new Map();
+			for (const id of ids) {
+				const card = this.room.cardIndex.get(id);
+				const index = card ? pile.indexOf(card) : -1;
+				if (index >= 0) observed.set(id, pile.length - 1 - index);
+			}
+			const occupied = new Set(observed.values());
+			return this.refine((id, depth) => observed.has(id) ? depth === observed.get(id) : !occupied.has(depth));
+		}
+		observeRange(ids, start, end) {
+			this.refine((id, depth) => !ids.includes(id) || depth >= start && depth < end, ids);
+		}
+		refine(accept, observed) {
+			const group = this.group;
+			if (!group) return false;
+			const rows = group.rows.filter((row) => row.every((depth, i) => accept(group.ids[i], depth)));
+			if (rows.length === group.rows.length) return false;
+			if (!rows.length) this.clear(observed);
+			else {
+				group.rows = rows;
+				this.project();
+			}
+			return true;
+		}
+		project() {
+			const group = this.group;
+			if (!group) return;
+			this.clearSlots();
+			const pile = this.room.getZone("pile").cards;
+			const revealedInPile = [];
+			const revealedInHand = [];
+			const uncertain = [];
+			const columns = [];
+			const retained = [];
+			const ledger = this.room.pileIdentityLedger;
+			for (const [index, id] of group.ids.entries()) {
+				const positions = new Set(group.rows.map((row) => row[index]));
+				const first = group.rows[0][index];
+				if (positions.size === 1 && this.bind(id, first, pile)) {
+					const inPile = first >= 0;
+					if (!ledger.locatedIdentityIDs.has(id) || ledger.knownPileIdentityIDs.has(id) !== inPile) (inPile ? revealedInPile : revealedInHand).push(id);
+					if (inPile) retained.push(index);
+					continue;
+				}
+				const card = this.room.identity.ensureDetachedKnownIdentity(id);
+				if (!card || !this.room.detachedKnownCards.has(card)) continue;
+				card.setLocationCandidates(getLocationCandidates(positions, pile.length), "pileSelection");
+				if ([...positions].every((p) => p >= 0) && !ledger.knownPileIdentityIDs.has(id)) revealedInPile.push(id);
+				uncertain.push(card);
+				columns.push(index);
+				retained.push(index);
+			}
+			this.group = uncertain.length ? selectColumns(group, retained) : void 0;
+			const seats = new Set(uncertain.flatMap((card) => [...card.seats]));
+			const slots = new Map();
+			for (const seat of seats) {
+				const position = handPosition(seat);
+				const counts = group.rows.map((row) => columns.reduce((sum, i) => sum + Number(row[i] === position), 0));
+				slots.set(createLocationCandidateKey({
+					type: "player",
+					seatID: seat,
+					subZone: "hand"
+				}), {
+					min: Math.min(...counts),
+					max: Math.max(...counts)
+				});
+			}
+			if (slots.size) this.setSlots(uncertain, slots, [...seats]);
+			for (const [location, cardIDs] of [["pile", revealedInPile], ["outside", revealedInHand]]) if (cardIDs.length) this.room.identity.commitReveal({
+				cardIDs,
+				location,
+				pileCountAfter: pile.length,
+				discardCountAfter: this.room.getZone("discard").cards.length
+			});
+		}
+		setSlots(cards, slots, seats) {
+			this.slots = this.room.createConstraintGroup({
+				cards,
+				candidateSeats: seats,
+				expectedSlotsByLocation: slots,
+				known: true,
+				sourceEvent: {
+					type: "pileSelection",
+					label: "牌堆暗取"
+				}
+			});
+		}
+		bind(id, position, pile) {
+			const existing = this.room.cardIndex.get(id);
+			if (position >= 0) {
+				const slot = pile[pile.length - 1 - position];
+				if (slot?.id === id) return true;
+				if (!slot?.isAnonymous || this.room.materialize(id, slot) !== slot) return false;
+				this.room.markPublicZoneDirty("pile");
+				return true;
+			}
+			const seat = -1 - position;
+			if (existing?.location === "player" && !this.room.detachedKnownCards.has(existing) && existing.owner === seat && existing.subZone === "hand" && !existing.hasLocationCandidates()) return true;
+			const target = this.room.refreshPlayerSnapshot().find((card) => card.isAnonymous && card.owner === seat && card.subZone === "hand" && !card.hasLocationCandidates());
+			return Boolean(target && this.room.materialize(id, target) === target);
+		}
+	};
 	function toSeatSet(seats) {
 		if (seats === null || seats === void 0) return new Set();
 		return new Set(typeof seats === "number" ? [seats] : seats);
 	}
-	function getPositiveIDs(cardIDs = []) {
-		return Array.from(new Set(cardIDs.filter((id) => id > 0)));
-	}
-	var BaseCard = class {
-		constructor(id) {
-			this.setCardInfo(id);
+	var Zone = class {
+		_orderedCards;
+		constructor(zoneID, room) {
+			this.zoneID = zoneID;
+			this.room = room;
+			this._orderedCards = [];
 		}
-		setCardInfo(id) {
-			this.id = id;
-			const cardInfo = CardConfig.GetInstance().getCard(id);
-			this.name = cardInfo?.name ?? "";
-			this.color = cardInfo?.color ?? 0;
-			this.number = cardInfo?.number ?? 0;
-			this.type = cardInfo?.type ?? 0;
-			this.spellId = cardInfo?.spellId ?? 0;
-			this.ncn = cardInfo?.ncn ?? this.name;
-			return this;
+		get cards() {
+			return this._orderedCards;
+		}
+		removeCard(card) {
+			const idx = this._orderedCards.indexOf(card);
+			if (idx === -1) return false;
+			this._orderedCards.splice(idx, 1);
+			this.room.markPublicZoneDirty(this.zoneID);
+			return true;
+		}
+		replaceCard(oldCard, nextCard) {
+			this.replaceReferences(oldCard, nextCard);
+			this.room.zones.forEach((zone) => {
+				if (zone !== this) zone.removeCard(nextCard);
+			});
+			if (nextCard !== oldCard) this.removeCard(nextCard);
+			const idx = this._orderedCards.indexOf(oldCard);
+			if (idx === -1) {
+				this._orderedCards.push(nextCard);
+				this.room.markPublicZoneDirty(this.zoneID);
+				return false;
+			}
+			this._orderedCards[idx] = nextCard;
+			this.room.markPublicZoneDirty(this.zoneID);
+			return true;
+		}
+		add(nodes, position = POSITION_TOP) {
+			const cardsToAdd = Array.isArray(nodes) ? nodes : [nodes];
+			cardsToAdd.forEach((card) => {
+				this.room.zones.forEach((zone) => {
+					if (zone !== this) zone.removeCard(card);
+				});
+				card.moveToPublicZone(this.zoneID);
+				this.removeCard(card);
+			});
+			if (!insertCardsAtProtocolPosition(this._orderedCards, cardsToAdd, position)) this._orderedCards.push(...cardsToAdd);
+			if (cardsToAdd.length > 0) this.room.markPublicZoneDirty(this.zoneID);
+		}
+		replaceAll(cards, position = POSITION_TOP) {
+			const orderedCards = position === 0 ? [...cards].reverse() : [...cards];
+			const incomingCards = new Set(orderedCards);
+			const currentCards = new Set(this._orderedCards);
+			this.room.zones.forEach((zone) => {
+				if (zone === this) return;
+				zone._orderedCards = zone._orderedCards.filter((card) => !incomingCards.has(card));
+			});
+			this._orderedCards.forEach((card) => {
+				if (!incomingCards.has(card)) card.moveToPublicZone("exile");
+			});
+			orderedCards.forEach((card) => {
+				if (!currentCards.has(card) || card.location !== this.zoneID) card.moveToPublicZone(this.zoneID);
+			});
+			this._orderedCards = orderedCards;
+			this.room.zones.forEach((_zone, zoneID) => this.room.markPublicZoneDirty(zoneID));
+		}
+		remove(count, position = POSITION_TOP) {
+			const zoneCards = this._orderedCards;
+			if (zoneCards.length === 0) return [];
+			const toRemoveCount = Math.min(count, zoneCards.length);
+			let popped;
+			if (position === 0) popped = zoneCards.splice(0, toRemoveCount);
+			else popped = zoneCards.splice(-toRemoveCount).reverse();
+			if (toRemoveCount > 0) this.room.markPublicZoneDirty(this.zoneID);
+			return popped;
+		}
+		removeHidden(count, position, topCount = this._orderedCards.length) {
+			const cards = this._orderedCards;
+			const first = Math.max(0, cards.length - topCount);
+			const fromBottom = position === 0;
+			const indices = [];
+			for (let index = fromBottom ? first : cards.length - 1; index >= first && index < cards.length && indices.length < count; index += fromBottom ? 1 : -1) if (!cards[index].isKnown) indices.push(index);
+			const selected = indices.map((index) => cards[index]);
+			if (position === 0) indices.reverse();
+			for (const index of indices) cards.splice(index, 1);
+			if (selected.length) this.room.markPublicZoneDirty(this.zoneID);
+			return selected;
+		}
+		replaceReferences(_previous, _next) {}
+		clear() {
+			const hadCards = this._orderedCards.length > 0;
+			this._orderedCards.forEach((card) => {
+				card.moveToPublicZone("exile");
+			});
+			this._orderedCards = [];
+			if (hadCards) this.room.markPublicZoneDirty(this.zoneID);
+		}
+	};
+	var ExchangeBatch = class {
+		key;
+		zone;
+		members = [];
+		pendingSnapshot = null;
+		constructor(key, zone) {
+			this.key = key;
+			this.zone = zone;
+		}
+		get cards() {
+			if (this.pendingSnapshot) {
+				const candidates = this.candidateCards;
+				const captured = this.zone.cards.filter((card) => !this.pendingSnapshot.has(card));
+				this.members = [...new Set([...captured, ...candidates])];
+				this.pendingSnapshot = null;
+			}
+			return this.members.filter((card) => card.location === "exchange" && this.zone.cards.includes(card));
+		}
+		get candidateCards() {
+			return this.members.filter((card) => card.locationCandidates.some((candidate) => candidate.type === "outside" && candidate.zone === "exchange" && candidate.batchID === this.key));
+		}
+		stage(cards) {
+			this.members = [...new Set(cards)];
+			this.pendingSnapshot = null;
+		}
+		captureNextMove() {
+			this.pendingSnapshot = new Set(this.zone.cards);
+		}
+		transferTo(target, cards, position = POSITION_TOP) {
+			const selected = new Set(cards);
+			this.members = [...new Set([...this.cards, ...this.candidateCards])].filter((card) => !selected.has(card));
+			const targetCards = target.cards.filter((card) => !selected.has(card));
+			const candidates = target.candidateCards.filter((card) => !selected.has(card));
+			const inserted = insertCardsAtProtocolPosition(targetCards, cards, position);
+			if (!inserted) targetCards.push(...cards);
+			target.members = [...new Set([...targetCards, ...candidates])];
+			return inserted;
+		}
+		replaceCard(previous, next) {
+			this.members = this.members.map((card) => card === previous ? next : card);
+		}
+		completeMove() {
+			this.members = [...new Set([...this.cards, ...this.candidateCards])];
+		}
+		clear() {
+			this.members = [];
+			this.pendingSnapshot = null;
+		}
+	};
+	var ExchangeZone = class extends Zone {
+		exchangeBatches = new Map();
+		constructor(room) {
+			super("exchange", room);
+		}
+		getExchangeBatch(key) {
+			if (this.zoneID !== "exchange") throw new Error("命名交换批次只能属于 exchange 区");
+			let batch = this.exchangeBatches.get(key);
+			if (!batch) {
+				batch = new ExchangeBatch(key, this);
+				this.exchangeBatches.set(key, batch);
+			}
+			return batch;
+		}
+		deleteExchangeBatch(key) {
+			this.exchangeBatches.get(key)?.clear();
+			this.exchangeBatches.delete(key);
+		}
+		completeExchangeMove() {
+			this.exchangeBatches.forEach((batch) => batch.completeMove());
+		}
+		replaceReferences(previous, next) {
+			this.exchangeBatches.forEach((batch) => batch.replaceCard(previous, next));
+		}
+		clear() {
+			this.exchangeBatches.forEach((batch) => batch.clear());
+			this.exchangeBatches.clear();
+			super.clear();
 		}
 	};
 	var Card = class extends BaseCard {
 		popupSpaceID = null;
 		_locationCandidates = Object.freeze([]);
 		_locationCandidateKeys = new Set();
+		seatsCache = null;
+		seatsCacheOwner = null;
+		seatsCacheLocation = null;
 		possibleLocationSnapshot = null;
 		constructor(id, room) {
 			super(id);
@@ -2643,29 +6690,20 @@
 			return this._locationCandidates;
 		}
 		storeLocationCandidates(candidates) {
+			this.seatsCache = null;
 			this._locationCandidates = Object.freeze(candidates.map((candidate) => Object.freeze(candidate)));
 			this._locationCandidateKeys = new Set(this._locationCandidates.map((candidate) => createLocationCandidateKey(candidate)));
 		}
 		get seats() {
+			if (this.seatsCache && this.seatsCacheOwner === this.owner && this.seatsCacheLocation === this.location) return this.seatsCache;
 			const candidateSeats = projectSeatsFromLocationCandidates(this.locationCandidates);
-			if (candidateSeats.size > 0) return candidateSeats;
-			if (this.location === "player" && this.owner !== null) return new Set([this.owner]);
-			return new Set();
-		}
-		get subZoneCandidates() {
-			return getPlayerLocationCandidates(this.locationCandidates).map(({ seatID, subZone, spellID }) => ({
-				seatID,
-				subZone,
-				spellID
-			}));
+			this.seatsCache = candidateSeats.size > 0 ? candidateSeats : new Set(this.location === "player" && this.owner !== null ? [this.owner] : []);
+			this.seatsCacheOwner = this.owner;
+			this.seatsCacheLocation = this.location;
+			return this.seatsCache;
 		}
 		get publicCandidates() {
 			return getPublicLocationCandidates(this.locationCandidates).map((candidate) => toPublicCandidate(candidate, (zone, position, count) => getPublicCandidateLabel(zone, position, count) ?? null)).filter((candidate) => Boolean(candidate));
-		}
-		hasSameSeats(nextSeats) {
-			const seats = this.seats;
-			if (seats.size !== nextSeats.size) return false;
-			return Array.from(nextSeats).every((seat) => seats.has(seat));
 		}
 		syncTimestamp() {
 			const timestamp = this.room.getCurrentTimestamp();
@@ -2676,7 +6714,6 @@
 		confirmKnown() {
 			if (!this.isKnown) {
 				this.isKnown = true;
-				this.room.markCounterDirty(this);
 				this.room.notifyCardChanged(this, { type: "card-known-confirmed" });
 			}
 			this.syncTimestamp();
@@ -2783,13 +6820,6 @@
 			});
 			return Array.from(templates.values());
 		}
-		deleteSeat(seat, reason = "deleteSeat") {
-			const normalizedSeats = toSeatSet(seat);
-			if (normalizedSeats.size === 0) return false;
-			const nextSeats = new Set(this.seats);
-			normalizedSeats.forEach((seatID) => nextSeats.delete(seatID));
-			return this.setSeats(nextSeats, reason);
-		}
 		clearSeats(reason = "clearSeats") {
 			return this.setSeats([], reason);
 		}
@@ -2806,6 +6836,7 @@
 			return true;
 		}
 		assignLocationState({ location, popupSpaceID = null, subZone = null, spellID = null, suspended = false, clearPublicZones = false, timestamp = "current" }) {
+			const statusChanged = this.location !== location || this.subZone !== subZone || this.suspended !== suspended;
 			if (clearPublicZones) this.room.clearCardsFromPublicZones([this]);
 			this.location = location;
 			this.popupSpaceID = popupSpaceID;
@@ -2817,7 +6848,7 @@
 				this.round = 0;
 				this.phase = 0;
 			} else this.syncTimestamp();
-			this.room.markCounterDirty(this);
+			if (statusChanged) this.room.notifyCardStatusChanged(this);
 		}
 		reconcileLocationStateFromCandidates(reason, previousSeats) {
 			const playerCandidates = getPlayerLocationCandidates(this.locationCandidates);
@@ -2895,6 +6926,9 @@
 			return candidate ? [candidate] : [];
 		}
 		setLocationCandidates(candidates = [], reason = "setLocationCandidates") {
+			return this.room.dirtyCardLog.batch(() => this.updateLocationCandidates(candidates, reason));
+		}
+		updateLocationCandidates(candidates, reason) {
 			const uniqueCandidates = new Map();
 			candidates.forEach((candidate) => {
 				const normalized = normalizeLocationCandidate(candidate);
@@ -2968,6 +7002,9 @@
 			return changed;
 		}
 		bindCandidates(seats, subZone = "hand", spellID = null, options = {}) {
+			this.room.dirtyCardLog.batch(() => this.applyBindCandidates(seats, subZone, spellID, options));
+		}
+		applyBindCandidates(seats, subZone, spellID, options) {
 			const { known = false } = options;
 			const previousSeats = this.seats;
 			this.assignLocationState({
@@ -3002,38 +7039,6 @@
 				destination
 			});
 		}
-		getLocationDescription() {
-			if (this.suspended) return "位置发散，暂停追踪";
-			const ambiguousDescription = this.room.ambiguousKnownIndex.describe(this.id);
-			if (ambiguousDescription) return ambiguousDescription;
-			if (this.location === "outside") return "游戏外";
-			if (this.location === "pile") return "牌堆";
-			if (this.location === "discard") return "弃牌堆";
-			if (this.location === "exile") return "销毁";
-			if (this.location === "exchange") return "交换临时区";
-			if (this.location === "popup") return `弹窗区 ${this.popupSpaceID}`;
-			if (this.location === "process") return "处理区";
-			if (this.location === "player") {
-				const parts = [];
-				const playerCandidates = getPlayerLocationCandidates(this.locationCandidates);
-				if (playerCandidates.length > 0) {
-					playerCandidates.forEach((candidate) => {
-						const prefix = this.room.formatSeatPrefix(candidate.seatID);
-						parts.push(`${prefix}${getSubZoneName(candidate.subZone)}`);
-					});
-					return parts.join("/");
-				}
-				const subZone = this.subZone;
-				if (subZone === null) return "未知";
-				const zoneName = getSubZoneName(subZone);
-				this.seats.forEach((seatID) => {
-					const prefix = this.room.formatSeatPrefix(seatID);
-					parts.push(`${prefix}${zoneName}`);
-				});
-				return parts.join("/");
-			}
-			return "未知";
-		}
 		addPublicCandidate(candidate) {
 			const normalized = {
 				zone: candidate.zone,
@@ -3052,6 +7057,31 @@
 				return publicCandidate === null || !predicate(publicCandidate);
 			});
 			return this.setLocationCandidates(nextCandidates, "removePublicCandidates");
+		}
+		suspend(reason) {
+			if (this.suspended) return false;
+			const previousSeats = this.seats;
+			const previousOwner = this.owner;
+			this.storeLocationCandidates([]);
+			this.assignLocationState({
+				location: "suspended",
+				suspended: true,
+				clearPublicZones: true
+			});
+			this.syncOwnerFromSeats(`suspend:${reason}`, { previousSeats });
+			this.room.notifyCardChanged(this, {
+				type: "card-suspended",
+				reason,
+				previousOwner,
+				previousSeats: Array.from(previousSeats)
+			});
+			return true;
+		}
+		resume() {
+			if (!this.suspended) return false;
+			this.assignLocationState({ location: this.location });
+			this.room.notifyCardChanged(this, { type: "card-resumed" });
+			return true;
 		}
 		reset() {
 			const previous = this.capturePublicMigrationSnapshot();
@@ -3147,12 +7177,14 @@
 		}
 		return cardsBySeat;
 	}
+	var MAX_BUDGET_STATES = 1e4;
+	var BUDGET_EXCEEDED = Symbol("handSlotBudgetExceeded");
 	function computeHandSlotAllocation(room, seatIDs = room.players.keys(), playerCards) {
 		const targetSeats = Array.from(seatIDs).filter((seatID) => room.players.has(seatID));
 		const allocations = new Map();
 		if (targetSeats.length === 0) return allocations;
-		const cardsBySeat = collectHandSlotCardsBySeat(playerCards ?? room.refreshPlayerSnapshot(), targetSeats);
-		const slots = collectConstraintHandSlots(room.constraintGroups.values());
+		const cardsBySeat = collectHandSlotCardsBySeat(playerCards === void 0 ? room.refreshPlayerSnapshot() : room.playerSnapshot.getCardsForSeats(targetSeats), targetSeats);
+		const slots = collectConstraintHandSlots(collectRelatedHandGroups(room, new Set(targetSeats)));
 		const candidateCounts = new Map();
 		const countKnownSlots = (seatID, cards) => {
 			if (cards.length === 0) return 0;
@@ -3193,6 +7225,30 @@
 			});
 		}
 		return allocations;
+	}
+	function collectRelatedHandGroups(room, targetSeats) {
+		const selected = new Set();
+		const cards = new Set();
+		const groups = [...room.constraintGroups.values()];
+		for (const group of groups) {
+			if (![...group.expectedSlotsByLocation.keys()].some((key) => {
+				const location = group.getExpectedLocation(key);
+				return location?.type === "player" && location.subZone === "hand" && targetSeats.has(location.seatID);
+			})) continue;
+			selected.add(group);
+			group.cards.forEach((card) => cards.add(card));
+		}
+		let expanded = true;
+		while (expanded) {
+			expanded = false;
+			for (const group of groups) {
+				if (selected.has(group) || ![...group.cards].some((card) => cards.has(card))) continue;
+				selected.add(group);
+				group.cards.forEach((card) => cards.add(card));
+				expanded = true;
+			}
+		}
+		return groups.filter((group) => selected.has(group));
 	}
 	function countCandidateHandSlots(slots, seatID, candidateCards) {
 		if (candidateCards.length === 0) return 0;
@@ -3235,6 +7291,7 @@
 		const constraints = Array.from(uniqueBudgets.entries()).sort(([left], [right]) => left.localeCompare(right)).map(([, budget]) => budget);
 		if (constraints.length === 0) return cards.size;
 		if (constraints.length === 1) return cards.size - constraints[0].cards.size + constraints[0].count;
+		const conservativeUpperBound = Math.min(...constraints.map((budget) => cards.size - budget.cards.size + budget.count));
 		const useIntegerPatterns = constraints.length <= 30;
 		const buckets = new Map();
 		for (const card of cards) {
@@ -3272,12 +7329,15 @@
 				suffixByConstraint[index][constraint] += patterns[index].count;
 			});
 		}
+		let exploredStates = 0;
 		const solve = (index, state) => {
 			if (index === patterns.length) return 0;
 			const memo = memoByIndex[index];
 			const key = useIntegerStates ? state : capacities.join(",");
 			const cached = memo.get(key);
 			if (cached !== void 0) return cached;
+			if (exploredStates >= MAX_BUDGET_STATES) throw BUDGET_EXCEEDED;
+			exploredStates += 1;
 			let upper = suffixCounts[index];
 			for (let constraint = 0; constraint < capacities.length; constraint += 1) upper = Math.min(upper, capacities[constraint] + suffixCounts[index] - suffixByConstraint[index][constraint]);
 			const pattern = patterns[index];
@@ -3298,7 +7358,12 @@
 			memo.set(key, best);
 			return best;
 		};
-		return solve(0, useIntegerStates ? stateCount - 1 : 0);
+		try {
+			return solve(0, useIntegerStates ? stateCount - 1 : 0);
+		} catch (error) {
+			if (error !== BUDGET_EXCEEDED) throw error;
+			return conservativeUpperBound;
+		}
 	}
 	function collectHiddenHandCoverage(slots, countKnownSlots) {
 		const packagesByGroup = new Map();
@@ -3422,11 +7487,11 @@
 			this.judgeCards = [];
 			this.markCards = new Map();
 		}
-		syncObservedHandCount(count) {
+		syncObservedHandCount(count, options = {}) {
 			this.hasObservedHandCount = true;
 			this.observedHandCount = Math.max(0, Number(count) || 0);
 			this.handCountDelta = 0;
-			this.refreshUnknownCardCount();
+			if (!options.deferRefresh) this.refreshUnknownCardCount();
 		}
 		invalidateObservedHandCount() {
 			this.hasObservedHandCount = false;
@@ -3471,152 +7536,660 @@
 	function getHandSlotAllocation(player) {
 		return computeHandSlotAllocation(player.room, [player.seatID]).get(player.seatID);
 	}
-	var ExchangeBatch = class {
-		key;
-		zone;
-		members = [];
-		pendingSnapshot = null;
-		constructor(key, zone) {
-			this.key = key;
-			this.zone = zone;
+	var PlayerSnapshot = class {
+		room;
+		cards = [];
+		members = new Set();
+		cardsBySeat = new Map();
+		projectedSeats = new Map();
+		cursor = null;
+		constructor(room) {
+			this.room = room;
 		}
-		get cards() {
-			if (this.pendingSnapshot) {
-				const candidates = this.candidateCards;
-				const captured = this.zone.cards.filter((card) => !this.pendingSnapshot.has(card));
-				this.members = [...new Set([...captured, ...candidates])];
-				this.pendingSnapshot = null;
-			}
-			return this.members.filter((card) => card.location === "exchange" && this.zone.cards.includes(card));
+		reset() {
+			this.cards = [];
+			this.members.clear();
+			this.cardsBySeat.clear();
+			this.projectedSeats.clear();
+			this.cursor = null;
 		}
-		get candidateCards() {
-			return this.members.filter((card) => card.locationCandidates.some((candidate) => candidate.type === "outside" && candidate.zone === "exchange" && candidate.batchID === this.key));
+		rebuild() {
+			const room = this.room;
+			this.reset();
+			room.trackedCards.forEach((card) => {
+				if (card.location === "player") {
+					this.cards.push(card);
+					this.members.add(card);
+					this.updateSeatProjection(card);
+				}
+			});
+			this.cursor = room.dirtyCardLog.cursor;
+			return this.cards;
 		}
-		stage(cards) {
-			this.members = [...new Set(cards)];
-			this.pendingSnapshot = null;
+		refresh() {
+			const changes = this.room.dirtyCardLog.consume(this.cursor);
+			if (changes.overflowed) return this.rebuild();
+			changes.cards.forEach((card) => {
+				this.updateSeatProjection(card);
+				const isPlayer = card.location === "player";
+				const inSnapshot = this.members.has(card);
+				if (isPlayer && !inSnapshot) {
+					this.members.add(card);
+					this.insertOrdered(card);
+				} else if (!isPlayer && inSnapshot) {
+					this.members.delete(card);
+					const index = this.cards.indexOf(card);
+					if (index >= 0) this.cards.splice(index, 1);
+				}
+			});
+			this.cursor = changes.cursor;
+			return this.cards;
 		}
-		captureNextMove() {
-			this.pendingSnapshot = new Set(this.zone.cards);
+		insertOrdered(card) {
+			const key = this.room.getCardOrder(card);
+			let index = this.cards.length;
+			while (index > 0 && this.room.getCardOrder(this.cards[index - 1]) > key) index -= 1;
+			this.cards.splice(index, 0, card);
 		}
-		transferTo(target, cards, position = POSITION_TOP) {
-			const selected = new Set(cards);
-			this.members = [...new Set([...this.cards, ...this.candidateCards])].filter((card) => !selected.has(card));
-			const targetCards = target.cards.filter((card) => !selected.has(card));
-			const candidates = target.candidateCards.filter((card) => !selected.has(card));
-			const inserted = insertCardsAtProtocolPosition(targetCards, cards, position);
-			if (!inserted) targetCards.push(...cards);
-			target.members = [...new Set([...targetCards, ...candidates])];
-			return inserted;
+		getCardsForSeats(seatIDs) {
+			const cards = new Set();
+			for (const seatID of seatIDs) this.cardsBySeat.get(seatID)?.forEach((card) => cards.add(card));
+			return [...cards].sort((left, right) => this.room.getCardOrder(left) - this.room.getCardOrder(right));
 		}
-		replaceCard(previous, next) {
-			this.members = this.members.map((card) => card === previous ? next : card);
-		}
-		completeMove() {
-			this.members = [...new Set([...this.cards, ...this.candidateCards])];
-		}
-		clear() {
-			this.members = [];
-			this.pendingSnapshot = null;
+		updateSeatProjection(card) {
+			this.projectedSeats.get(card)?.forEach((seatID) => this.cardsBySeat.get(seatID)?.delete(card));
+			this.projectedSeats.delete(card);
+			if (card.location !== "player") return;
+			const seats = card.seats;
+			this.projectedSeats.set(card, seats);
+			seats.forEach((seatID) => {
+				let cards = this.cardsBySeat.get(seatID);
+				if (!cards) {
+					cards = new Set();
+					this.cardsBySeat.set(seatID, cards);
+				}
+				cards.add(card);
+			});
 		}
 	};
-	var Zone = class {
-		exchangeBatches = new Map();
-		getExchangeBatch(key) {
-			if (this.zoneID !== "exchange") throw new Error("命名交换批次只能属于 exchange 区");
-			let batch = this.exchangeBatches.get(key);
-			if (!batch) {
-				batch = new ExchangeBatch(key, this);
-				this.exchangeBatches.set(key, batch);
-			}
-			return batch;
+	var DirtyCardLog = class {
+		limit;
+		buffer = [];
+		sequence = 0;
+		generation = 0;
+		batchDepth = 0;
+		pending = new Map();
+		constructor(limit = 500) {
+			this.limit = limit;
 		}
-		deleteExchangeBatch(key) {
-			this.exchangeBatches.get(key)?.clear();
-			this.exchangeBatches.delete(key);
+		get events() {
+			return this.buffer;
 		}
-		completeExchangeMove() {
-			this.exchangeBatches.forEach((batch) => batch.completeMove());
+		get seq() {
+			return this.sequence;
 		}
-		constructor(zoneID, room) {
-			this.zoneID = zoneID;
-			this.room = room;
-			this._orderedCards = [];
+		get cursor() {
+			return {
+				seq: this.sequence,
+				generation: this.generation
+			};
 		}
-		get cards() {
-			return this._orderedCards;
+		isCurrent(cursor) {
+			return cursor?.seq === this.sequence && cursor.generation === this.generation;
 		}
-		removeCard(card) {
-			const idx = this._orderedCards.indexOf(card);
-			if (idx === -1) return false;
-			this._orderedCards.splice(idx, 1);
-			this.room.markPublicZoneDirty(this.zoneID);
-			return true;
+		reset() {
+			this.buffer = [];
+			this.sequence = 0;
+			this.generation += 1;
+			this.pending.clear();
 		}
-		replaceCard(oldCard, nextCard) {
-			this.exchangeBatches.forEach((batch) => batch.replaceCard(oldCard, nextCard));
-			this.room.zones.forEach((zone) => {
-				if (zone !== this) zone.removeCard(nextCard);
-			});
-			if (nextCard !== oldCard) this.removeCard(nextCard);
-			const idx = this._orderedCards.indexOf(oldCard);
-			if (idx === -1) {
-				this._orderedCards.push(nextCard);
-				this.room.markPublicZoneDirty(this.zoneID);
-				return false;
-			}
-			this._orderedCards[idx] = nextCard;
-			this.room.markPublicZoneDirty(this.zoneID);
-			return true;
-		}
-		add(nodes, position = POSITION_TOP) {
-			const cardsToAdd = Array.isArray(nodes) ? nodes : [nodes];
-			cardsToAdd.forEach((card) => {
-				this.room.zones.forEach((zone) => {
-					if (zone !== this) zone.removeCard(card);
+		append(card, detail, statusOnly = false) {
+			if (this.batchDepth === 0) {
+				this.push({
+					card,
+					detail,
+					statusOnly
 				});
-				card.moveToPublicZone(this.zoneID);
-				this.removeCard(card);
+				return;
+			}
+			const previous = this.pending.get(card);
+			this.pending.set(card, {
+				card,
+				statusOnly: statusOnly && (previous?.statusOnly ?? true),
+				detail: previous ? mergeDetails(previous.detail, detail) : detail
 			});
-			if (!insertCardsAtProtocolPosition(this._orderedCards, cardsToAdd, position)) this._orderedCards.push(...cardsToAdd);
-			if (cardsToAdd.length > 0) this.room.markPublicZoneDirty(this.zoneID);
 		}
-		replaceAll(cards, position = POSITION_TOP) {
-			const orderedCards = position === 0 ? [...cards].reverse() : [...cards];
-			const incomingCards = new Set(orderedCards);
-			const currentCards = new Set(this._orderedCards);
-			this.room.zones.forEach((zone) => {
-				if (zone === this) return;
-				zone._orderedCards = zone._orderedCards.filter((card) => !incomingCards.has(card));
-			});
-			this._orderedCards.forEach((card) => {
-				if (!incomingCards.has(card)) card.moveToPublicZone("exile");
-			});
-			orderedCards.forEach((card) => {
-				if (!currentCards.has(card) || card.location !== this.zoneID) card.moveToPublicZone(this.zoneID);
-			});
-			this._orderedCards = orderedCards;
-			this.room.zones.forEach((_zone, zoneID) => this.room.markPublicZoneDirty(zoneID));
+		batch(operation) {
+			this.batchDepth += 1;
+			try {
+				return operation();
+			} finally {
+				this.batchDepth -= 1;
+				if (this.batchDepth === 0) {
+					this.pending.forEach((event) => this.push(event));
+					this.pending.clear();
+				}
+			}
 		}
-		remove(count, position = POSITION_TOP) {
-			const zoneCards = this._orderedCards;
-			if (zoneCards.length === 0) return [];
-			const toRemoveCount = Math.min(count, zoneCards.length);
-			let popped;
-			if (position === 0) popped = zoneCards.splice(0, toRemoveCount);
-			else popped = zoneCards.splice(-toRemoveCount).reverse();
-			if (toRemoveCount > 0) this.room.markPublicZoneDirty(this.zoneID);
-			return popped;
+		consume(cursor) {
+			const overflowed = cursor === null || cursor.generation !== this.generation || cursor.seq > this.sequence || cursor.seq < this.sequence && (this.buffer[0]?.seq ?? this.sequence + 1) > cursor.seq + 1;
+			const events = [];
+			const cards = new Set();
+			const statusCards = new Set();
+			if (!overflowed && cursor !== null && cursor.seq < this.sequence) {
+				for (let index = this.buffer.length - 1; index >= 0; index -= 1) {
+					const event = this.buffer[index];
+					if (event.seq <= cursor.seq) break;
+					events.push(event);
+				}
+				events.reverse();
+				for (const event of events) {
+					statusCards.add(event.card);
+					if (!event.statusOnly) cards.add(event.card);
+				}
+			}
+			return {
+				cursor: this.cursor,
+				events,
+				cards,
+				statusCards,
+				overflowed
+			};
 		}
-		clear() {
-			this.exchangeBatches.forEach((batch) => batch.clear());
-			this.exchangeBatches.clear();
-			const hadCards = this._orderedCards.length > 0;
-			this._orderedCards.forEach((card) => {
-				card.moveToPublicZone("exile");
+		push(event) {
+			this.sequence += 1;
+			this.buffer.push({
+				...event,
+				seq: this.sequence
 			});
-			this._orderedCards = [];
-			if (hadCards) this.room.markPublicZoneDirty(this.zoneID);
+			if (this.buffer.length > this.limit) this.buffer.splice(0, this.buffer.length - this.limit);
+		}
+	};
+	function mergeDetails(previous, next) {
+		const previousSeats = new Set();
+		for (const detail of [previous, next]) {
+			if (Array.isArray(detail.previousSeats)) detail.previousSeats.forEach((seatID) => previousSeats.add(seatID));
+			for (const key of [
+				"previousOwner",
+				"previousResolvedSeat",
+				"nextOwner",
+				"nextResolvedSeat"
+			]) if (typeof detail[key] === "number") previousSeats.add(detail[key]);
+		}
+		return {
+			...previous,
+			...next,
+			previousSeats: [...previousSeats]
+		};
+	}
+	var MainHandProjection = class {
+		room;
+		cardIDs = null;
+		listeners = new Set();
+		constructor(room) {
+			this.room = room;
+		}
+		get snapshot() {
+			return this.cardIDs;
+		}
+		subscribe(listener) {
+			this.listeners.add(listener);
+			return () => this.listeners.delete(listener);
+		}
+		refresh() {
+			const room = this.room;
+			const next = room.isDeckReady && room.mySeatID !== void 0 ? (room.locationIndex.knownHandBySeat.get(room.mySeatID) ?? []).map((card) => card.id).filter((id) => id > 0) : null;
+			if (next === null && this.cardIDs === null) return;
+			if (next !== null && this.cardIDs !== null && next.length === this.cardIDs.length && next.every((id, index) => id === this.cardIDs[index])) return;
+			this.cardIDs = next === null ? null : Object.freeze(next);
+			this.listeners.forEach((listener) => listener());
+		}
+		reset() {
+			if (this.cardIDs === null) return;
+			this.cardIDs = null;
+			this.listeners.forEach((listener) => listener());
+		}
+	};
+	var RoomBase = class {
+		seatIDs = [];
+		size = 0;
+		firstID = void 0;
+		mySeatID = void 0;
+		players = new Map();
+		constructor(gameState) {
+			this.game = gameState;
+		}
+		getCurrentTimestamp() {
+			return {
+				turn: this.game.turn ?? 0,
+				round: this.game.round ?? 0,
+				phase: this.game.phase ?? 0
+			};
+		}
+		getPlayer(seatID) {
+			return this.players.get(seatID);
+		}
+		setMySeatID(seatID) {
+			this.mySeatID = seatID;
+		}
+		setFirstHand(firstID) {
+			this.firstID = firstID;
+			this.updateFixedViewIds();
+		}
+		updateFixedViewIds() {
+			this.players.forEach((player) => {
+				const viewId = this.getFixedViewId(player.seatID);
+				player.fixedViewId = viewId !== void 0 ? viewId + 1 : void 0;
+			});
+		}
+		getDisplayID(seatID) {
+			return this.getPlayer(seatID)?.fixedViewId;
+		}
+		formatSeatPrefix(seatID) {
+			const displayID = this.getDisplayID(seatID);
+			return displayID !== void 0 ? `${displayID}号位` : `座位${seatID}`;
+		}
+		getFixedViewId(seatID) {
+			const shownSeatIDs = this.seatIDs.filter((id) => this.getPlayer(id)?.isShown);
+			const targetIndex = shownSeatIDs.indexOf(seatID);
+			if (targetIndex < 0) return void 0;
+			const firstSeat = this.firstID ?? shownSeatIDs[0];
+			const originIndex = shownSeatIDs.indexOf(firstSeat);
+			if (originIndex < 0) return void 0;
+			return (targetIndex - originIndex + shownSeatIDs.length) % shownSeatIDs.length;
+		}
+		readSkillState(stateKey) {
+			if (!isCurrentGameRoom(this)) return void 0;
+			return this.game.readState("tracker", stateKey);
+		}
+		ensureSkillState(stateKey, createState) {
+			if (!isCurrentGameRoom(this)) return createState();
+			return this.game.ensureState("tracker", stateKey, createState);
+		}
+		setSkillState(stateKey, state) {
+			if (!isCurrentGameRoom(this)) return;
+			this.game.setState("tracker", stateKey, state);
+		}
+		deleteSkillState(stateKey) {
+			if (!isCurrentGameRoom(this)) return;
+			this.game.deleteState("tracker", stateKey);
+		}
+	};
+	function isCurrentGameRoom(room) {
+		return Object.is(room.game.room, room);
+	}
+	var ConstraintGroup = class {
+		expectedLocations = new WeakMap();
+		constructor(options = {}) {
+			const { id, cards = [], candidateSeats = [], known = false, sourceEvent = null } = options;
+			this.id = id;
+			this.cards = new Set(cards);
+			this.candidateSeats = new Set(candidateSeats);
+			this.expectedSlotsByLocation = this.normalizeExpectedLocationSlots(options.expectedSlotsByLocation ?? new Map());
+			this.known = known;
+			this.sourceEvent = sourceEvent;
+		}
+		normalizeExpectedLocationSlots(expectedSlotsByLocation) {
+			const entries = expectedSlotsByLocation instanceof Map ? Array.from(expectedSlotsByLocation.entries()) : Object.entries(expectedSlotsByLocation ?? {});
+			const slots = new Map();
+			const locations = new Map();
+			for (const [candidate, count] of entries) {
+				const location = typeof candidate === "string" ? parseLocationCandidateKey(candidate) : normalizeLocationCandidate(candidate);
+				if (location?.type === "public") location.label = null;
+				const key = createLocationCandidateKey(location ? Object.freeze(location) : null);
+				const range = typeof count === "number" ? {
+					min: count,
+					max: count
+				} : count;
+				if (!Number.isSafeInteger(range.min) || !Number.isSafeInteger(range.max) || range.min < 0 || range.max < range.min) throw new RangeError("位置名额必须为安全整数且满足 0 <= min <= max");
+				if (!key) continue;
+				slots.set(key, {
+					min: range.min,
+					max: range.max
+				});
+				locations.set(key, location);
+			}
+			this.expectedLocations.set(slots, locations);
+			return slots;
+		}
+		addCards(cards) {
+			(Array.isArray(cards) ? cards : [cards]).forEach((card) => {
+				if (card) this.cards.add(card);
+			});
+		}
+		getExpectedLocation(key) {
+			let locations = this.expectedLocations.get(this.expectedSlotsByLocation);
+			if (!locations) {
+				locations = new Map();
+				this.expectedLocations.set(this.expectedSlotsByLocation, locations);
+			}
+			const cached = locations.get(key);
+			if (cached !== void 0) return cached;
+			const location = parseLocationCandidateKey(key);
+			locations.set(key, location ? Object.freeze(location) : null);
+			return location;
+		}
+		apply() {
+			let changed = false;
+			this.cards.forEach((card) => {
+				if (this.known && !card.isKnown) {
+					card.confirmKnown();
+					changed = true;
+				}
+			});
+			return changed;
+		}
+		resolve() {
+			let changed = this.apply();
+			const ownerSyncedCards = new Set();
+			const slotEntries = this.expectedSlotsByLocation;
+			slotEntries.forEach((expectedCount, key) => {
+				const location = this.getExpectedLocation(key);
+				if (!location) return;
+				const { candidateCards, remainingMin, remainingMax } = getConstraintSlotState(this.cards, location, expectedCount, key);
+				if (remainingMax === 0) {
+					candidateCards.forEach((card) => {
+						changed = card.removeLocationCandidate(key, "constraintGroup:expectedLocation") || changed;
+						ownerSyncedCards.add(card);
+					});
+					return;
+				}
+				if (candidateCards.length > remainingMin) return;
+				if (!candidateCards.every((card) => card.areLocationCandidatesCoveredBy(slotEntries))) return;
+				candidateCards.forEach((card) => {
+					changed = (location.type === "player" || location.type === "popup" ? card.resolveLocationCandidate(location, "constraintGroup:expectedLocation") : card.setLocationCandidates([location], "constraintGroup:expectedLocation")) || changed;
+					ownerSyncedCards.add(card);
+				});
+			});
+			this.cards.forEach((card) => {
+				if (card.location === "player" && !ownerSyncedCards.has(card)) changed = card.syncOwnerFromSeats("constraintGroup:resolveOwner") || changed;
+			});
+			return changed;
+		}
+	};
+	function areNumberSetsEqual(left, right) {
+		if (left.size !== right.size) return false;
+		for (const value of left) if (!right.has(value)) return false;
+		return true;
+	}
+	function areSlotMapsEqual(left, right) {
+		if (left.size !== right.size) return false;
+		for (const [key, value] of left) {
+			const other = right.get(key);
+			if (!other || other.min !== value.min || other.max !== value.max) return false;
+		}
+		return true;
+	}
+	function areSourceEventsEqual(left, right) {
+		if (left === right) return true;
+		if (left === null || left === void 0 || right === null || right === void 0) return left === right;
+		if (typeof left === "string" || typeof right === "string") return left === right;
+		return left.type === right.type && left.label === right.label;
+	}
+	var RoomConstraints = class {
+		touchedSeats = null;
+		constructor(room) {
+			this.room = room;
+		}
+		recordTouchedSeats(card, event) {
+			const touchedSeats = this.touchedSeats;
+			if (!touchedSeats) return;
+			card.seats.forEach((seatID) => touchedSeats.add(seatID));
+			if (Array.isArray(event.previousSeats)) event.previousSeats.forEach((seatID) => touchedSeats.add(seatID));
+			for (const key of [
+				"previousOwner",
+				"nextOwner",
+				"previousResolvedSeat",
+				"nextResolvedSeat"
+			]) if (typeof event[key] === "number") touchedSeats.add(event[key]);
+		}
+		resolveConstraints(diagnostics) {
+			const room = this.room;
+			let changed = true;
+			let limit = 100;
+			let overbroadKnownCards = [];
+			const handAllocations = new Map();
+			let playerCards = room.refreshPlayerSnapshot();
+			let playerSnapshotSeq = room.dirtyCardSeq;
+			const pendingAllocationTouchedSeats = new Set();
+			const observedSeatIDs = Array.from(room.players.values()).filter((player) => player.hasObservedHandCount).map((player) => player.seatID);
+			let rounds = 0;
+			try {
+				while (changed && limit-- > 0) {
+					changed = false;
+					overbroadKnownCards = [];
+					this.touchedSeats = pendingAllocationTouchedSeats;
+					rounds += 1;
+					for (const card of playerCards) {
+						changed = card.syncOwnerFromSeats("room:resolveOwner") || changed;
+						if (room.identity.isOverbroadKnownCard(card)) overbroadKnownCards.push(card);
+					}
+					for (const group of room.constraintGroups.values()) changed = group.resolve() || changed;
+					if (playerSnapshotSeq !== room.dirtyCardSeq) {
+						playerCards = room.refreshPlayerSnapshot();
+						playerSnapshotSeq = room.dirtyCardSeq;
+					}
+					const affectedSeatIDs = this.collectAffectedHandAllocationSeats(observedSeatIDs, rounds === 1 ? null : pendingAllocationTouchedSeats);
+					const affectedSeats = new Set(affectedSeatIDs);
+					computeHandSlotAllocation(room, affectedSeatIDs, playerCards).forEach((allocation, seatID) => {
+						handAllocations.set(seatID, allocation);
+					});
+					pendingAllocationTouchedSeats.clear();
+					const allocationSeq = room.dirtyCardSeq;
+					for (const [seatID, player] of room.players.entries()) {
+						if (!affectedSeats.has(seatID)) continue;
+						const allocation = handAllocations.get(seatID);
+						changed = player.refreshUnknownCardCount(allocation) || changed;
+						const lockedKnownCount = allocation.exactKnownCount;
+						if (player.hasObservedHandCount && player.observedHandCount - lockedKnownCount <= 0) for (const card of allocation.candidateKnownCards) card.locationCandidates.filter((candidate) => candidate.type === "player" && candidate.seatID === seatID && candidate.subZone === "hand").forEach((candidate) => {
+							changed = card.removeLocationCandidate(candidate, "room:unknownQuotaExclusion") || changed;
+						});
+					}
+					const anonymousHandChanges = room.dirtyCardSeq === allocationSeq ? this.reconcileAnonymousHandCards(handAllocations) : {
+						created: [],
+						released: []
+					};
+					if (anonymousHandChanges.created.length > 0 || anonymousHandChanges.released.length > 0) changed = true;
+					if (changed && playerSnapshotSeq !== room.dirtyCardSeq) {
+						playerCards = room.refreshPlayerSnapshot();
+						playerSnapshotSeq = room.dirtyCardSeq;
+					}
+				}
+			} finally {
+				this.touchedSeats = null;
+			}
+			room.lastResolveRounds = rounds;
+			if (rounds > room.maxResolveRounds) room.maxResolveRounds = rounds;
+			if (changed) room.identity.suspendOverbroadKnownCards();
+			else room.identity.suspendOverbroadKnownCards(overbroadKnownCards);
+			const affectedSeats = new Set();
+			room.locationIndex.applyDirtyCardEvents(room, {
+				dirtyPublicZones: room.dirtyPublicZones,
+				affectedSeats
+			});
+			room.dirtyPublicZones.clear();
+			syncPlayerViewGroups(this.room, affectedSeats);
+			const constraintGroups = Array.from(room.constraintGroups.values());
+			const walkedIncremental = room.ambiguousKnownIndex.applyDirtyCardEvents(constraintGroups);
+			if (room.constraintGroupsDirty) {
+				if (walkedIncremental) room.ambiguousKnownIndex.refreshGroupDescriptions(constraintGroups);
+				room.constraintGroupsDirty = false;
+			}
+			room.counter.update();
+			room.mainHand.refresh();
+		}
+		collectAffectedHandAllocationSeats(observedSeatIDs, touchedSeats) {
+			if (touchedSeats === null) return observedSeatIDs;
+			const affectedSeats = new Set(touchedSeats);
+			if (affectedSeats.size === 0) return [];
+			const pendingGroups = new Set(Array.from(this.room.constraintGroups.values(), (group) => {
+				const seats = new Set(Array.from(group.cards).flatMap((card) => Array.from(card.seats)));
+				group.expectedSlotsByLocation.forEach((_, key) => {
+					const location = group.getExpectedLocation(key);
+					if (location?.type === "player" && location.subZone === "hand") seats.add(location.seatID);
+				});
+				return seats;
+			}));
+			let expanded = true;
+			while (expanded) {
+				expanded = false;
+				for (const seats of pendingGroups) {
+					if (!Array.from(seats).some((seatID) => affectedSeats.has(seatID))) continue;
+					pendingGroups.delete(seats);
+					seats.forEach((seatID) => affectedSeats.add(seatID));
+					expanded = true;
+				}
+			}
+			return observedSeatIDs.filter((seatID) => affectedSeats.has(seatID));
+		}
+		reconcileAnonymousHandCards(allocations) {
+			const room = this.room;
+			const created = [];
+			const released = [];
+			room.players.forEach((player, seatID) => {
+				if (!player.hasObservedHandCount) return;
+				const allocation = allocations.get(seatID);
+				if (!allocation?.canReconcileAnonymous) return;
+				const materializationTargets = allocation.exactHiddenCards.filter((card) => card.isAnonymous);
+				let materialized = false;
+				for (const identity of allocation.detachedKnownCards) {
+					const target = materializationTargets.shift();
+					if (!target) break;
+					room.materialize(identity.id, target);
+					room.applyPileIdentityReveal([identity.id]);
+					created.push(target);
+					materialized = true;
+				}
+				if (materialized) return;
+				const missingCount = allocation.anonymousMissingCount;
+				if (missingCount > 0) {
+					const placeholders = room.createExternalCards([], missingCount);
+					placeholders.forEach((card) => {
+						card.bindCandidates([seatID], "hand", null, { known: false });
+					});
+					created.push(...placeholders);
+				}
+				let excessCount = allocation.anonymousExcessCount;
+				for (const card of allocation.exactHiddenCards) {
+					if (excessCount <= 0) break;
+					if (card.hasRealIdentity) continue;
+					room.removeCardsFromConstraintGroups([card]);
+					card.moveToPublicZone("outside");
+					released.push(card);
+					excessCount -= 1;
+				}
+			});
+			if (created.length > 0 || released.length > 0) {}
+			return {
+				created,
+				released
+			};
+		}
+		getResolvedExpectedLocationCandidate(card) {
+			const possibleLocations = card.getPossibleLocations();
+			if (possibleLocations.length === 1 && possibleLocations[0].type === "popup") return possibleLocations[0];
+			if (card.hasLocationCandidates()) {
+				const locationCandidates = card.locationCandidates;
+				return locationCandidates.length === 1 ? locationCandidates[0] : null;
+			}
+			if (card.location !== "player" || card.owner === null || card.subZone === null) return null;
+			return {
+				type: "player",
+				seatID: card.owner,
+				subZone: card.subZone,
+				spellID: card.spellID
+			};
+		}
+		replaceCardInConstraintGroups(previousCard, nextCard) {
+			if (previousCard === nextCard) return false;
+			let changed = false;
+			this.room.constraintGroups.forEach((group) => {
+				if (!group.cards.has(previousCard)) return;
+				group.cards.delete(previousCard);
+				group.cards.add(nextCard);
+				changed = true;
+			});
+			if (changed) this.room.markConstraintGroupsDirty("replaceCardInConstraintGroups");
+			return changed;
+		}
+		removeCardsFromConstraintGroups(cards = []) {
+			const cardSet = new Set(cards);
+			let changed = false;
+			let affectsAmbiguousKnownIndex = false;
+			for (const [groupID, group] of this.room.constraintGroups.entries()) {
+				cardSet.forEach((card) => {
+					if (group.cards.has(card)) {
+						affectsAmbiguousKnownIndex = affectsAmbiguousKnownIndex || this.affectsAmbiguousKnownIndex(card);
+						const locationKey = createLocationCandidateKey(this.getResolvedExpectedLocationCandidate(card));
+						const currentExpected = group.expectedSlotsByLocation.get(locationKey);
+						if (locationKey && currentExpected) group.expectedSlotsByLocation.set(locationKey, {
+							min: Math.max(0, currentExpected.min - 1),
+							max: Math.max(0, currentExpected.max - 1)
+						});
+						group.cards.delete(card);
+						changed = true;
+					}
+				});
+				if (group.cards.size === 0) {
+					this.room.constraintGroups.delete(groupID);
+					changed = true;
+				}
+			}
+			if (changed && affectsAmbiguousKnownIndex) this.room.markConstraintGroupsDirty("removeCardsFromConstraintGroups");
+			return changed;
+		}
+		createConstraintGroup(options = {}) {
+			const groupID = options.id ?? `group_${++this.room.constraintGroupSeq}`;
+			const targetSeats = options.candidateSeats ?? [];
+			const cards = Array.from(new Set(options.cards ?? []));
+			let group = this.room.constraintGroups.get(groupID);
+			let structureChanged = false;
+			let affectsAmbiguousKnownIndex = cards.some((card) => this.affectsAmbiguousKnownIndex(card));
+			if (!group) {
+				group = new ConstraintGroup({
+					...options,
+					id: groupID,
+					candidateSeats: targetSeats,
+					cards
+				});
+				this.room.constraintGroups.set(groupID, group);
+				structureChanged = true;
+			} else {
+				affectsAmbiguousKnownIndex = affectsAmbiguousKnownIndex || Array.from(group.cards).some((card) => this.affectsAmbiguousKnownIndex(card));
+				const previousCardCount = group.cards.size;
+				group.addCards(cards);
+				if (group.cards.size !== previousCardCount) structureChanged = true;
+				if (targetSeats.length > 0) {
+					const nextCandidateSeats = this.room.mergeCandidateSeats(group.candidateSeats, targetSeats);
+					if (!areNumberSetsEqual(group.candidateSeats, nextCandidateSeats)) {
+						group.candidateSeats = nextCandidateSeats;
+						structureChanged = true;
+					}
+				}
+				if (options.expectedSlotsByLocation !== void 0) {
+					const nextExpectedSlotsByLocation = group.normalizeExpectedLocationSlots(options.expectedSlotsByLocation);
+					if (!areSlotMapsEqual(group.expectedSlotsByLocation, nextExpectedSlotsByLocation)) {
+						group.expectedSlotsByLocation = nextExpectedSlotsByLocation;
+						structureChanged = true;
+					}
+				}
+				const nextKnown = group.known || options.known === true;
+				if (nextKnown !== group.known) {
+					group.known = nextKnown;
+					structureChanged = true;
+				}
+				if (options.sourceEvent !== null && options.sourceEvent !== void 0) {
+					if (!areSourceEventsEqual(options.sourceEvent, group.sourceEvent)) structureChanged = true;
+					group.sourceEvent = options.sourceEvent;
+				}
+			}
+			group.apply();
+			if (structureChanged && affectsAmbiguousKnownIndex) this.room.markConstraintGroupsDirty("createConstraintGroup");
+			return group;
+		}
+		affectsAmbiguousKnownIndex(card) {
+			if (this.room.ambiguousKnownIndex.items.has(card.id)) return true;
+			return isAmbiguousKnownCard(card);
 		}
 	};
 	function normalizeIDs(cardIDs) {
@@ -3689,9 +8262,9 @@
 				const cardIDs = normalizeIDs(move.cardIDs);
 				const knownCount = cardIDs.length;
 				const protocolUnknownCount = Math.max(0, normalizeCount(move.cardCount) - knownCount);
-				const knownPileIdentityIDsConsumed = move.fromZone === 1 && cardIDs.length === 0 ? normalizeIDs(move.knownPileIdentityIDsConsumed ?? []) : [];
+				const knownPileIdentityIDsConsumed = move.fromZone === 1 ? normalizeIDs(move.knownPileIdentityIDsConsumed ?? []).filter((id) => !cardIDs.includes(id)) : [];
 				const maxAnonymousPileConsumptionCount = Math.max(0, protocolUnknownCount - knownPileIdentityIDsConsumed.length);
-				const anonymousPileConsumptionCount = move.fromZone === 1 && cardIDs.length === 0 ? Math.min(maxAnonymousPileConsumptionCount, normalizeCount(move.anonymousPileConsumptionCount ?? maxAnonymousPileConsumptionCount)) : protocolUnknownCount;
+				const anonymousPileConsumptionCount = move.fromZone === 1 ? Math.min(maxAnonymousPileConsumptionCount, normalizeCount(move.anonymousPileConsumptionCount ?? maxAnonymousPileConsumptionCount)) : protocolUnknownCount;
 				if (move.eventType === "noop") {
 					this.confirmVisiblePileIdentitiesInternal(move.visiblePileIdentityIDsAfter);
 					this.previousDiscardCount = normalizeCount(move.discardCountAfter);
@@ -3722,7 +8295,7 @@
 				if (move.fromZone === 1) {
 					cardIDs.forEach((cardID) => this.revealIdentityFromPileInternal(cardID));
 					knownPileIdentityIDsConsumed.forEach((cardID) => this.revealIdentityFromPileInternal(cardID));
-					if (anonymousPileConsumptionCount > 0) if (move.moveType === 18 && move.spellID === 7011 && move.fromPosition !== 65282) this.consumeAnonymousTopRangeInternal(anonymousPileConsumptionCount);
+					if (anonymousPileConsumptionCount > 0) if (move.consumeAnonymousTopRange === true) this.consumeAnonymousTopRangeInternal(anonymousPileConsumptionCount);
 					else if (move.moveType === 18) this.consumeAnonymousInternal(anonymousPileConsumptionCount, POSITION_RANDOM);
 					else this.consumeAnonymousInternal(anonymousPileConsumptionCount, move.fromPosition);
 				} else if (move.toZone === 1) {
@@ -4036,11 +8609,13 @@
 			return this.knownPileIdentityIDs.size + this.getHiddenPileSlotCount();
 		}
 		commit(reason, update) {
+			const previous = captureState(this);
 			try {
 				update();
 				this.revision += 1;
 				return true;
 			} catch (error) {
+				Object.assign(this, previous);
 				this.warn("transaction-rollback", {
 					reason,
 					error
@@ -4056,1173 +8631,239 @@
 			});
 		}
 	};
-	function isAmbiguousKnownCard(card) {
-		return card.isKnown === true && card.hasLocationCandidates();
+	function captureState(ledger) {
+		return {
+			revision: ledger.revision,
+			generation: ledger.generation,
+			identityUniverse: new Set(ledger.identityUniverse),
+			locatedIdentityIDs: new Set(ledger.locatedIdentityIDs),
+			knownPileIdentityIDs: new Set(ledger.knownPileIdentityIDs),
+			knownDiscardIdentityIDs: new Set(ledger.knownDiscardIdentityIDs),
+			previousDiscardCount: ledger.previousDiscardCount,
+			cohorts: ledger.cohorts.map((cohort) => ({
+				generation: cohort.generation,
+				candidateIdentityIDs: new Set(cohort.candidateIdentityIDs),
+				remainingPileCount: cohort.remainingPileCount
+			}))
+		};
 	}
-	var AmbiguousKnownIndex = class {
-		constructor(room) {
-			this.room = room;
-			this.items = new Map();
-			this.lastConsumedSeq = 0;
-			this.containerDependentCards = new Set();
-		}
-		rebuild(groups = [], options = {}) {
-			const { record = true } = options;
-			this.items.clear();
-			this.containerDependentCards.clear();
-			this.room.trackedCards.forEach((card) => {
-				const item = this.buildItem(card, this.getRelatedGroups(card, groups));
-				if (item) this.items.set(card.id, item);
-				if (this.hasContainerLocationCandidates(card)) this.containerDependentCards.add(card);
-			});
-			this.lastConsumedSeq = this.room.dirtyCardSeq;
-		}
-		applyDirtyCardEvents(groups = []) {
-			const events = this.room.dirtyCardEvents;
-			if (events.length > 0 && events[0].seq > this.lastConsumedSeq + 1) {
-				this.rebuild(groups);
-				return false;
-			}
-			const affectedCards = new Set();
-			for (const event of events) if (event.seq > this.lastConsumedSeq) affectedCards.add(event.card);
-			affectedCards.forEach((card) => this.applyCardChange(card, groups));
-			if (this.containerDependentCards.size > 0) {
-				for (const card of Array.from(this.containerDependentCards)) if (!affectedCards.has(card)) this.applyCardChange(card, groups);
-			}
-			this.lastConsumedSeq = this.room.dirtyCardSeq;
-			return true;
-		}
-		refreshGroupDescriptions(groups = []) {
-			for (const item of this.items.values()) {
-				const relatedGroups = this.getRelatedGroups(item.card, groups);
-				item.groups = relatedGroups;
-				item.description = this.formatCardDescription(item.card, relatedGroups);
-			}
-		}
-		applyCardChange(card, groups = []) {
-			this.items.delete(card.id);
-			const item = this.buildItem(card, this.getRelatedGroups(card, groups));
-			if (item) this.items.set(card.id, item);
-			if (this.hasContainerLocationCandidates(card)) this.containerDependentCards.add(card);
-			else this.containerDependentCards.delete(card);
-		}
-		get(cardID) {
-			return this.items.get(cardID) ?? null;
-		}
-		describe(cardID) {
-			return this.get(cardID)?.description ?? "";
-		}
-		formatCardDescription(card, groups) {
-			const locations = [];
-			if (card.hasLocationCandidates()) {
-				const playerCandidates = getPlayerLocationCandidates(card.locationCandidates);
-				const containerCandidates = getContainerLocationCandidates(card.locationCandidates);
-				const publicCandidates = getPublicLocationCandidates(card.locationCandidates);
-				card.locationCandidates.forEach((candidate) => {
-					if (candidate.type === "popup") locations.push(`弹窗区${candidate.spaceID}`);
-				});
-				[...playerCandidates, ...containerCandidates.flatMap((candidate) => this.room.resolveEquipmentContainerLocationCandidates(candidate))].forEach((candidate) => {
-					const prefix = this.room.formatSeatPrefix(candidate.seatID);
-					locations.push(`${prefix}${getSubZoneName(candidate.subZone)}`);
-				});
-				publicCandidates.forEach((candidate) => {
-					const publicCandidate = toPublicCandidate(candidate, (zone, position, count) => getPublicCandidateLabel(zone, position, count));
-					if (publicCandidate?.label) locations.push(publicCandidate.label);
-				});
-			} else if (card.location === "player" && card.subZone !== null) {
-				const zoneName = getSubZoneName(card.subZone);
-				Array.from(card.seats).forEach((seatID) => {
-					const prefix = this.room.formatSeatPrefix(seatID);
-					locations.push(`${prefix}${zoneName}`);
-				});
-			}
-			const sourceLabels = groups.map((group) => {
-				if (typeof group.sourceEvent === "string") return group.sourceEvent;
-				return group.sourceEvent?.label ?? group.sourceEvent?.type;
-			}).filter(Boolean);
-			if (sourceLabels.length === 0) return locations.join("/");
-			return `${locations.join("/")}（${Array.from(new Set(sourceLabels)).join("/")}）`;
-		}
-		getRelatedGroups(card, groups) {
-			return groups.filter((group) => group.cards.has(card));
-		}
-		buildItem(card, relatedGroups) {
-			if (!isAmbiguousKnownCard(card)) return null;
-			return {
-				card,
-				candidateSeats: Array.from(card.seats, Number).sort((a, b) => a - b),
-				groups: relatedGroups,
-				description: this.formatCardDescription(card, relatedGroups)
-			};
-		}
-		hasContainerLocationCandidates(card) {
-			if (!card.hasLocationCandidates()) return false;
-			return getContainerLocationCandidates(card.locationCandidates).length > 0;
-		}
-	};
-	var CARD_INSTANCE_STATUS = {
-		UNKNOWN: 0,
-		APPEARED: 1,
-		DISCARD: 2,
-		REMOVED: 3
-	};
-	var CARD_INSTANCE_STATUSES = [
-		CARD_INSTANCE_STATUS.UNKNOWN,
-		CARD_INSTANCE_STATUS.APPEARED,
-		CARD_INSTANCE_STATUS.DISCARD,
-		CARD_INSTANCE_STATUS.REMOVED
-	];
-	var CardInstance = class extends BaseCard {
-		constructor(id) {
-			super(id);
-			this.status = CARD_INSTANCE_STATUS.UNKNOWN;
-		}
-	};
-	var CardCounter = class {
-		statusIndexCache;
-		cardsByStatusCache;
-		cardInstancesCache;
-		registeredCards;
-		dirtyCards;
-		roomCardCursor;
-		constructor(room) {
-			this.room = room;
-			this.nameIndex = {};
-			this.colorIndex = Array.from({ length: 7 }, () => new Set());
-			this.numberIndex = Array.from({ length: 14 }, () => new Set());
-			this.typeIndex = Array.from({ length: 4 }, () => new Set());
-			this.statusIndexCache = this.createStatusIndex();
-			this.cardsByStatusCache = this.createCardsByStatus();
-			this.currentQuery = null;
-			this.cardInstancesCache = [];
-			this.registeredCards = new Set();
-			this.dirtyCards = new Set();
-			this.roomCardCursor = 0;
-			this.initInstances();
-			this.roomCardCursor = this.room.cards.length;
-		}
-		get statusIndex() {
-			this.update();
-			return this.statusIndexCache;
-		}
-		get cardsByStatus() {
-			this.update();
-			return this.cardsByStatusCache;
-		}
-		get cardInstances() {
-			this.update();
-			return this.cardInstancesCache;
-		}
-		get querySet() {
-			const query = this.currentQuery;
-			if (!query) return new Set();
-			this.update();
-			const matchingIDs = this[query.dimension][query.key];
-			if (!matchingIDs) return new Set();
-			if (query.status === void 0) return new Set(matchingIDs);
-			const statusIDs = this.statusIndexCache[query.status];
-			return new Set(Array.from(matchingIDs).filter((id) => statusIDs.has(id)));
-		}
-		initInstances() {
-			this.room.unlocatedIdentities.forEach((cardID) => {
-				this.registerIdentity(cardID);
-			});
-			this.room.trackedCards.forEach((card) => {
-				this.addCard(card);
-			});
-		}
-		addCard(card) {
-			if (!card) return;
-			this.registerCard(card);
-			if (card.id > 0) this.registerIdentity(card.id);
-			this.syncCardStatus(card);
-			this.dirtyCards.delete(card);
-			this.advanceRoomCardCursor();
-		}
-		markDirty(card) {
-			if (!card) return;
-			this.dirtyCards.add(card);
-		}
-		removeCard(card) {
-			this.removeCardStatus(card);
-			this.registeredCards.delete(card);
-			this.dirtyCards.delete(card);
-		}
-		update() {
-			const newRoomCards = this.collectNewRoomCards();
-			const newRoomCardSet = new Set(newRoomCards);
-			const dirtyCards = Array.from(this.dirtyCards).filter((card) => !newRoomCardSet.has(card));
-			if (newRoomCards.length === 0 && dirtyCards.length === 0) return;
-			newRoomCards.forEach((card) => this.addCard(card));
-			dirtyCards.forEach((card) => {
-				if (this.registeredCards.has(card)) this.syncCardStatus(card);
-				else this.addCard(card);
-				this.dirtyCards.delete(card);
-			});
-		}
-		registerCard(card) {
-			if (this.registeredCards.has(card)) return false;
-			this.registeredCards.add(card);
-			return true;
-		}
-		registerIdentity(cardID) {
-			const existing = this.cardInstancesCache[cardID];
-			if (existing) return existing;
-			const instance = new CardInstance(cardID);
-			this.cardInstancesCache[cardID] = instance;
-			if (!(instance.name in this.nameIndex)) this.nameIndex[instance.name] = new Set();
-			this.nameIndex[instance.name].add(cardID);
-			this.colorIndex[instance.color].add(cardID);
-			this.numberIndex[instance.number].add(cardID);
-			this.typeIndex[instance.type].add(cardID);
-			if (instance.color === 3 && instance.number >= 2 && instance.number <= 9) this.numberIndex[0].add(cardID);
-			if (instance.spellId === 1) this.colorIndex[Math.ceil(instance.color / 2) + 4].add(cardID);
-			this.statusIndexCache[CARD_INSTANCE_STATUS.UNKNOWN].add(cardID);
-			return instance;
-		}
-		collectNewRoomCards() {
-			if (this.roomCardCursor > this.room.cards.length) this.roomCardCursor = 0;
-			const appendedCards = this.room.cards.slice(this.roomCardCursor);
-			if (appendedCards.length > 0) {}
-			const newCards = appendedCards.filter((card) => !this.registeredCards.has(card));
-			this.roomCardCursor = this.room.cards.length;
-			return newCards;
-		}
-		advanceRoomCardCursor() {
-			if (this.roomCardCursor > this.room.cards.length) this.roomCardCursor = 0;
-			while (this.roomCardCursor < this.room.cards.length && this.registeredCards.has(this.room.cards[this.roomCardCursor])) this.roomCardCursor += 1;
-		}
-		createStatusIndex() {
-			return Array.from(CARD_INSTANCE_STATUSES, () => new Set());
-		}
-		createCardsByStatus() {
-			return Array.from(CARD_INSTANCE_STATUSES, () => new Set());
-		}
-		getCardStatus(card) {
-			if (card.location === "pile" || card.location === "player" && card.subZone === "hand" && card.isKnown !== true) return CARD_INSTANCE_STATUS.UNKNOWN;
-			if (card.location === "player" || card.location === "process" || card.location === "exchange" || card.location === "popup" || card.location === "suspended") return CARD_INSTANCE_STATUS.APPEARED;
-			if (card.location === "discard") return CARD_INSTANCE_STATUS.DISCARD;
-			return CARD_INSTANCE_STATUS.REMOVED;
-		}
-		syncCardStatus(card) {
-			this.removeCardStatus(card);
-			this.addCardStatus(card);
-		}
-		addCardStatus(card) {
-			const status = this.getCardStatus(card);
-			const instance = card.id > 0 ? this.cardInstancesCache[card.id] ?? null : null;
-			this.cardsByStatusCache[status].add(card);
-			if (!instance) return;
-			instance.status = status;
-			if (card.id > 0) this.statusIndexCache[status].add(card.id);
-		}
-		removeCardStatus(card) {
-			this.cardsByStatusCache.forEach((set) => set.delete(card));
-			if (card.id > 0) this.statusIndexCache.forEach((set) => set.delete(card.id));
-		}
-		releaseLocatedIdentityToUnknown(card, previousCardID) {
-			if (!(previousCardID > 0) || !card) return;
-			this.cardsByStatusCache.forEach((set) => set.delete(card));
-			this.statusIndexCache.forEach((set) => set.delete(previousCardID));
-			const instance = this.cardInstancesCache[previousCardID];
-			if (instance) instance.status = CARD_INSTANCE_STATUS.UNKNOWN;
-			this.statusIndexCache[CARD_INSTANCE_STATUS.UNKNOWN].add(previousCardID);
-			this.cardsByStatusCache[CARD_INSTANCE_STATUS.UNKNOWN].add(card);
-			this.dirtyCards.delete(card);
-		}
-		query(dimension, key, status) {
-			this.currentQuery = {
-				dimension,
-				key,
-				status
-			};
-		}
-	};
-	var CardLocationIndex = class {
-		constructor() {
-			this.knownHandBySeat = new Map();
-			this.candidateHandBySeat = new Map();
-			this.equipBySeat = new Map();
-			this.judgeBySeat = new Map();
-			this.markBySeatAndSpell = new Map();
-			this.publicByZone = new Map();
-			this.projections = new WeakMap();
-			this.cardOrder = new Map();
-			this.maxOrder = -1;
-			this.lastConsumedSeq = 0;
-			this.containerDependentCards = new Set();
-		}
-		rebuild(room, options = {}) {
-			const { record = true } = options;
-			this.knownHandBySeat.clear();
-			this.candidateHandBySeat.clear();
-			this.equipBySeat.clear();
-			this.judgeBySeat.clear();
-			this.markBySeatAndSpell.clear();
-			this.publicByZone.clear();
-			this.projections = new WeakMap();
-			this.cardOrder = new Map();
-			this.maxOrder = -1;
-			this.containerDependentCards = new Set();
-			room.zones.forEach((zone, zoneID) => {
-				this.publicByZone.set(zoneID, [...zone.cards]);
-			});
-			room.players.forEach((player) => {
-				this.knownHandBySeat.set(player.seatID, []);
-				this.candidateHandBySeat.set(player.seatID, []);
-				this.equipBySeat.set(player.seatID, []);
-				this.judgeBySeat.set(player.seatID, []);
-				this.markBySeatAndSpell.set(player.seatID, new Map());
-			});
-			room.trackedCards.forEach((card, index) => {
-				this.cardOrder.set(card, room.getDetachedCardOrder(card) ?? index);
-				this.maxOrder = index;
-				const targets = this.projectCard(room, card);
-				targets.forEach((target) => {
-					const list = this.listForTarget(target, true);
-					if (list) list.push(card);
-				});
-				this.projections.set(card, {
-					location: card.location,
-					targets
-				});
-				if (this.cardHasContainerCandidates(card)) this.containerDependentCards.add(card);
-			});
-			this.lastConsumedSeq = room.dirtyCardSeq;
-		}
-		registerCard(card, order) {
-			if (this.cardOrder.has(card) && order === void 0) return;
-			const nextOrder = order ?? this.maxOrder + 1;
-			this.maxOrder = Math.max(this.maxOrder, nextOrder);
-			this.cardOrder.set(card, nextOrder);
-		}
-		applyDirtyCardEvents(room, options = {}) {
-			const events = room.dirtyCardEvents;
-			if (events.length > 0 && events[0].seq > this.lastConsumedSeq + 1) {
-				this.rebuild(room);
-				room.players.forEach((_, seatID) => options.affectedSeats?.add(seatID));
-				return false;
-			}
-			const affectedCards = new Set();
-			for (const event of events) if (event.seq > this.lastConsumedSeq) affectedCards.add(event.card);
-			const affectedZones = new Set();
-			for (const zoneID of options.dirtyPublicZones ?? []) if (room.zones.has(zoneID)) affectedZones.add(zoneID);
-			affectedCards.forEach((card) => {
-				const previousLocation = this.projections.get(card)?.location;
-				if (previousLocation && room.zones.has(previousLocation)) affectedZones.add(previousLocation);
-				this.applyCardChange(room, card, options.affectedSeats);
-				if (room.zones.has(card.location)) affectedZones.add(card.location);
-			});
-			if (this.containerDependentCards.size > 0) {
-				for (const card of Array.from(this.containerDependentCards)) if (!affectedCards.has(card)) this.applyCardChange(room, card, options.affectedSeats);
-			}
-			if (affectedZones.size > 0) this.refreshPublicZones(room, affectedZones);
-			this.lastConsumedSeq = room.dirtyCardSeq;
-			return true;
-		}
-		applyCardChange(room, card, affectedSeats) {
-			const previous = this.projections.get(card);
-			if (previous) previous.targets.forEach((target) => {
-				affectedSeats?.add(target.seat);
-				this.removeProjection(card, target);
-			});
-			const targets = this.projectCard(room, card);
-			targets.forEach((target) => {
-				affectedSeats?.add(target.seat);
-				this.insertProjectionOrdered(card, target);
-			});
-			this.projections.set(card, {
-				location: card.location,
-				targets
-			});
-			if (this.cardHasContainerCandidates(card)) this.containerDependentCards.add(card);
-			else this.containerDependentCards.delete(card);
-		}
-		refreshPublicZones(room, zoneIDs) {
-			for (const zoneID of zoneIDs) if (room.zones.has(zoneID)) this.publicByZone.set(zoneID, [...room.getZone(zoneID).cards]);
-		}
-		cardHasContainerCandidates(card) {
-			if (!card.hasLocationCandidates()) return false;
-			return getContainerLocationCandidates(card.locationCandidates).length > 0;
-		}
-		projectCard(room, card) {
-			if (card.location !== "player") return [];
-			const targets = [];
-			const locationCandidates = card.locationCandidates;
-			const playerCandidates = getPlayerLocationCandidates(locationCandidates);
-			const containerCandidates = getContainerLocationCandidates(locationCandidates).flatMap((candidate) => room.resolveEquipmentContainerLocationCandidates(candidate));
-			if (playerCandidates.length > 0 || containerCandidates.length > 0) {
-				if (card.isKnown !== true) return targets;
-				[...playerCandidates, ...containerCandidates].forEach((candidate) => {
-					if (candidate.subZone === "hand") {
-						targets.push({
-							bucket: "candidateHand",
-							seat: Number(candidate.seatID)
-						});
-						return;
-					}
-					if (candidate.subZone === "equip" || candidate.subZone === "judge") {
-						targets.push({
-							bucket: candidate.subZone === "equip" ? "equip" : "judge",
-							seat: Number(candidate.seatID)
-						});
-						return;
-					}
-					if (candidate.subZone === "mark" && candidate.spellID !== null) targets.push({
-						bucket: "mark",
-						seat: Number(candidate.seatID),
-						spellID: candidate.spellID
-					});
-				});
-				return targets;
-			}
-			const seats = card.seats;
-			if (card.subZone === "hand") {
-				if (card.isKnown !== true) return targets;
-				if (seats.size === 1) {
-					const [seatID] = seats;
-					targets.push({
-						bucket: "knownHand",
-						seat: Number(seatID)
-					});
-				} else if (seats.size > 1) seats.forEach((seatID) => {
-					targets.push({
-						bucket: "candidateHand",
-						seat: Number(seatID)
-					});
-				});
-				return targets;
-			}
-			if (card.subZone === "equip" || card.subZone === "judge") {
-				if (seats.size !== 1) return targets;
-				const [seatID] = seats;
-				targets.push({
-					bucket: card.subZone === "equip" ? "equip" : "judge",
-					seat: Number(seatID)
-				});
-				return targets;
-			}
-			if (card.subZone === "mark" && card.spellID !== null) {
-				if (card.isKnown !== true) return targets;
-				const spellID = card.spellID;
-				seats.forEach((seatID) => {
-					targets.push({
-						bucket: "mark",
-						seat: Number(seatID),
-						spellID
-					});
-				});
-			}
-			return targets;
-		}
-		listForTarget(target, create) {
-			if (target.bucket === "mark") {
-				const spellMap = this.markBySeatAndSpell.get(Number(target.seat));
-				if (!spellMap) return null;
-				let list = spellMap.get(target.spellID);
-				if (!list) {
-					if (!create) return null;
-					list = [];
-					spellMap.set(target.spellID, list);
-				}
-				return list;
-			}
-			return (target.bucket === "knownHand" ? this.knownHandBySeat : target.bucket === "candidateHand" ? this.candidateHandBySeat : target.bucket === "equip" ? this.equipBySeat : this.judgeBySeat).get(Number(target.seat)) ?? null;
-		}
-		insertProjectionOrdered(card, target) {
-			const list = this.listForTarget(target, true);
-			if (list) this.spliceOrdered(list, card);
-		}
-		removeProjection(card, target) {
-			const list = this.listForTarget(target, false);
-			if (!list) return;
-			const index = list.indexOf(card);
-			if (index !== -1) list.splice(index, 1);
-			if (target.bucket === "mark" && list.length === 0) this.markBySeatAndSpell.get(Number(target.seat))?.delete(target.spellID);
-		}
-		spliceOrdered(list, card) {
-			const key = this.orderOf(card);
-			let index = list.length;
-			while (index > 0 && this.orderOf(list[index - 1]) > key) index -= 1;
-			list.splice(index, 0, card);
-		}
-		orderOf(card) {
-			const existing = this.cardOrder.get(card);
-			if (existing !== void 0) return existing;
-			this.registerCard(card);
-			return this.cardOrder.get(card) ?? this.maxOrder;
-		}
-	};
-	var PlayerSnapshot = class {
-		room;
-		cards = [];
-		members = new Set();
-		order = new Map();
-		lastConsumedSeq = -1;
-		constructor(room) {
-			this.room = room;
-		}
-		reset() {
-			this.cards = [];
-			this.members.clear();
-			this.order.clear();
-			this.lastConsumedSeq = -1;
-		}
-		registerCard(card, index) {
-			this.order.set(card, index);
-			if (this.members.has(card)) {
-				this.cards.splice(this.cards.indexOf(card), 1);
-				this.insertOrdered(card);
-			}
-		}
-		rebuild() {
-			const room = this.room;
-			this.reset();
-			room.trackedCards.forEach((card, index) => {
-				this.registerCard(card, room.getDetachedCardOrder(card) ?? index);
-				if (card.location === "player") {
-					this.cards.push(card);
-					this.members.add(card);
-				}
-			});
-			this.lastConsumedSeq = room.dirtyCardSeq;
-			return this.cards;
-		}
-		refresh() {
-			const room = this.room;
-			if (this.lastConsumedSeq < 0) return this.rebuild();
-			const events = room.dirtyCardEvents;
-			if (events.length > 0 && events[0].seq > this.lastConsumedSeq + 1) return this.rebuild();
-			const affectedCards = new Set();
-			for (let index = events.length - 1; index >= 0; index -= 1) {
-				if (events[index].seq <= this.lastConsumedSeq) break;
-				affectedCards.add(events[index].card);
-			}
-			affectedCards.forEach((card) => {
-				const isPlayer = card.location === "player";
-				const inSnapshot = this.members.has(card);
-				if (isPlayer && !inSnapshot) {
-					this.members.add(card);
-					this.insertOrdered(card);
-				} else if (!isPlayer && inSnapshot) {
-					this.members.delete(card);
-					const index = this.cards.indexOf(card);
-					if (index >= 0) this.cards.splice(index, 1);
-				}
-			});
-			this.lastConsumedSeq = room.dirtyCardSeq;
-			return this.cards;
-		}
-		insertOrdered(card) {
-			const key = this.order.get(card);
-			let index = this.cards.length;
-			while (index > 0 && this.order.get(this.cards[index - 1]) > key) index -= 1;
-			this.cards.splice(index, 0, card);
-		}
-	};
-	var RoomBase = class {
-		seatIDs = [];
-		size = 0;
-		firstID = void 0;
-		mySeatID = void 0;
-		players = new Map();
-		constructor(gameState) {
-			this.game = gameState;
-		}
-		getCurrentTimestamp() {
-			return {
-				turn: this.game.turn ?? 0,
-				round: this.game.round ?? 0,
-				phase: this.game.phase ?? 0
-			};
-		}
-		getPlayer(seatID) {
-			return this.players.get(seatID);
-		}
-		setMySeatID(seatID) {
-			this.mySeatID = seatID;
-		}
-		getMyDisplayID() {
-			return this.mySeatID === void 0 ? void 0 : this.getDisplayID(this.mySeatID);
-		}
-		setFirstHand(firstID) {
-			this.firstID = firstID;
-			this.updateFixedViewIds();
-		}
-		updateFixedViewIds() {
-			this.players.forEach((player) => {
-				const viewId = this.getFixedViewId(player.seatID);
-				player.fixedViewId = viewId !== void 0 ? viewId + 1 : void 0;
-			});
-		}
-		getDisplayID(seatID) {
-			return this.getPlayer(seatID)?.fixedViewId;
-		}
-		formatSeatPrefix(seatID) {
-			const displayID = this.getDisplayID(seatID);
-			return displayID !== void 0 ? `${displayID}号位` : `座位${seatID}`;
-		}
-		getFixedViewId(seatID) {
-			const shownSeatIDs = this.seatIDs.filter((id) => this.getPlayer(id)?.isShown);
-			const targetIndex = shownSeatIDs.indexOf(seatID);
-			if (targetIndex < 0) return void 0;
-			const firstSeat = this.firstID ?? shownSeatIDs[0];
-			const originIndex = shownSeatIDs.indexOf(firstSeat);
-			if (originIndex < 0) return void 0;
-			return (targetIndex - originIndex + shownSeatIDs.length) % shownSeatIDs.length;
-		}
-		readSkillState(stateKey) {
-			if (!isCurrentGameRoom(this)) return void 0;
-			return this.game.readState("tracker", stateKey);
-		}
-		ensureSkillState(stateKey, createState) {
-			if (!isCurrentGameRoom(this)) return createState();
-			return this.game.ensureState("tracker", stateKey, createState);
-		}
-		setSkillState(stateKey, state) {
-			if (!isCurrentGameRoom(this)) return;
-			this.game.setState("tracker", stateKey, state);
-		}
-		deleteSkillState(stateKey) {
-			if (!isCurrentGameRoom(this)) return;
-			this.game.deleteState("tracker", stateKey);
-		}
-	};
-	function isCurrentGameRoom(room) {
-		return Object.is(room.game.room, room);
-	}
-	var ConstraintGroup = class {
-		expectedLocations = new WeakMap();
-		constructor(options = {}) {
-			const { id, cards = [], candidateSeats = [], known = false, sourceEvent = null } = options;
-			this.id = id;
-			this.cards = new Set(cards);
-			this.candidateSeats = new Set(candidateSeats);
-			this.expectedSlotsByLocation = this.normalizeExpectedLocationSlots(options.expectedSlotsByLocation ?? new Map());
-			this.known = known;
-			this.sourceEvent = sourceEvent;
-		}
-		normalizeExpectedLocationSlots(expectedSlotsByLocation) {
-			const entries = expectedSlotsByLocation instanceof Map ? Array.from(expectedSlotsByLocation.entries()) : Object.entries(expectedSlotsByLocation ?? {});
-			const slots = new Map();
-			const locations = new Map();
-			for (const [candidate, count] of entries) {
-				const location = typeof candidate === "string" ? parseLocationCandidateKey(candidate) : normalizeLocationCandidate(candidate);
-				if (location?.type === "public") location.label = null;
-				const key = createLocationCandidateKey(location ? Object.freeze(location) : null);
-				const range = typeof count === "number" ? {
-					min: count,
-					max: count
-				} : count;
-				if (!Number.isSafeInteger(range.min) || !Number.isSafeInteger(range.max) || range.min < 0 || range.max < range.min) throw new RangeError("位置名额必须为安全整数且满足 0 <= min <= max");
-				if (!key) continue;
-				slots.set(key, {
-					min: range.min,
-					max: range.max
-				});
-				locations.set(key, location);
-			}
-			this.expectedLocations.set(slots, locations);
-			return slots;
-		}
-		addCards(cards) {
-			(Array.isArray(cards) ? cards : [cards]).forEach((card) => {
-				if (card) this.cards.add(card);
-			});
-		}
-		getExpectedLocation(key) {
-			let locations = this.expectedLocations.get(this.expectedSlotsByLocation);
-			if (!locations) {
-				locations = new Map();
-				this.expectedLocations.set(this.expectedSlotsByLocation, locations);
-			}
-			const cached = locations.get(key);
-			if (cached !== void 0) return cached;
-			const location = parseLocationCandidateKey(key);
-			locations.set(key, location ? Object.freeze(location) : null);
-			return location;
-		}
-		apply() {
-			let changed = false;
-			this.cards.forEach((card) => {
-				if (this.known && !card.isKnown) {
-					card.confirmKnown();
-					changed = true;
-				}
-			});
-			return changed;
-		}
-		resolve() {
-			let changed = this.apply();
-			const ownerSyncedCards = new Set();
-			const slotEntries = this.expectedSlotsByLocation;
-			slotEntries.forEach((expectedCount, key) => {
-				const location = this.getExpectedLocation(key);
-				if (!location) return;
-				const { candidateCards, remainingMin, remainingMax } = getConstraintSlotState(this.cards, location, expectedCount, key);
-				if (remainingMax === 0) {
-					candidateCards.forEach((card) => {
-						changed = card.removeLocationCandidate(key, "constraintGroup:expectedLocation") || changed;
-						ownerSyncedCards.add(card);
-					});
-					return;
-				}
-				if (candidateCards.length > remainingMin) return;
-				if (!candidateCards.every((card) => card.areLocationCandidatesCoveredBy(slotEntries))) return;
-				candidateCards.forEach((card) => {
-					changed = (location.type === "player" || location.type === "popup" ? card.resolveLocationCandidate(location, "constraintGroup:expectedLocation") : card.setLocationCandidates([location], "constraintGroup:expectedLocation")) || changed;
-					ownerSyncedCards.add(card);
-				});
-			});
-			this.cards.forEach((card) => {
-				if (card.location === "player" && !ownerSyncedCards.has(card)) changed = card.syncOwnerFromSeats("constraintGroup:resolveOwner") || changed;
-			});
-			return changed;
-		}
-	};
-	var PLAYER_HAND_CARD_STATUSES = [CARD_INSTANCE_STATUS.UNKNOWN, CARD_INSTANCE_STATUS.APPEARED];
-	function hasCardsAtPublicPosition(zoneCards, cards, position) {
-		if (cards.length === 0 || zoneCards.length < cards.length) return false;
-		if (position === 65280) {
-			const offset = zoneCards.length - cards.length;
-			return cards.every((card, index) => zoneCards[offset + index] === card);
-		}
-		if (position === 0) {
-			const len = cards.length;
-			return cards.every((_, index) => zoneCards[index] === cards[len - 1 - index]);
-		}
-		return false;
-	}
-	var RoomPublicZones = class {
-		constructor(room) {
-			this.room = room;
-		}
-		getExchangeBatch(batchKey) {
-			return this.room.getZone("exchange").getExchangeBatch(batchKey);
-		}
-		deleteExchangeBatch(batchKey) {
-			this.room.getZone("exchange").deleteExchangeBatch(batchKey);
-		}
-		placePublicRevealCards(knownCards, zoneName, options = {}, logger = trackerLogger) {
-			const room = this.room;
-			const position = options.position ?? 65280;
-			const targetZone = room.zones.get(zoneName);
-			const placeableCards = [];
-			const skippedCards = [];
-			knownCards.forEach((card) => {
-				if (card.location === "player") {
-					skippedCards.push(card);
-					return;
-				}
-				if (targetZone?.cards.includes(card) || card.location === zoneName) {
-					placeableCards.push(card);
-					return;
-				}
-				if (card.location === "outside" || card.location === "suspended") {
-					placeableCards.push(card);
-					return;
-				}
-				if (!room.zones.has(card.location)) {
-					placeableCards.push(card);
-					return;
-				}
-				skippedCards.push(card);
-			});
-			if (skippedCards.length > 0) {
-				if (logger.enabled !== false) logger.info("公共区展示跳过无法回收的实体", {
-					zoneName,
-					skippedIDs: skippedCards.map((card) => card.id),
-					skippedLocations: skippedCards.map((card) => card.location)
-				});
-			}
-			placeableCards.forEach((card) => {
-				room.removeCardsFromConstraintGroups([card]);
-				card.confirmKnown();
-			});
-			const missingCards = placeableCards.filter((card) => !targetZone?.cards.includes(card));
-			const repositionCards = options.cardIDsTopFirst === true && position === 65280 ? [...placeableCards].reverse() : placeableCards;
-			const cardsToPlace = options.reposition === true && targetZone !== void 0 && placeableCards.length > 0 && !hasCardsAtPublicPosition(targetZone.cards, repositionCards, position) ? repositionCards : missingCards;
-			if (cardsToPlace.length > 0) targetZone?.add(cardsToPlace, position);
-			room.resolveConstraints();
-		}
-		restorePileCount(cardCount) {
-			const pile = this.room.getZone("pile");
-			const knownCards = pile.cards.filter((card) => card.id > 0 && card.isKnown);
-			this.room.pileIdentityLedger.registerAmbiguousOutsideGroup(knownCards.map((card) => card.id));
-			knownCards.forEach((card) => {
-				this.room.anonymizeLocatedIdentity(card, "reconnect:pileCount");
-			});
-			pile.replaceAll(this.resizeShuffledPile([...pile.cards], cardCount, "reconnect:pileCount"));
-			this.room.pileIdentityLedger.reconcilePileCount(cardCount);
-		}
-		resizeShuffledPile(cards, cardCount, reason = "shufflePile:protocolCount") {
-			const missingCount = cardCount - cards.length;
-			if (missingCount >= 0) return missingCount === 0 ? cards : [...this.room.createExternalCards([], missingCount), ...cards];
-			const retiredCards = [];
-			let excessCount = -missingCount;
-			const retainedCards = cards.filter((card) => {
-				if (excessCount === 0 || card.isKnown === true) return true;
-				retiredCards.push(card);
-				excessCount -= 1;
-				return false;
-			});
-			this.clearCardsFromPublicZones(retiredCards);
-			retiredCards.forEach((card) => {
-				this.room.releaseUnknownPlaceholderToOutside(card, reason);
-			});
-			return retainedCards;
-		}
-		clearCardsFromPublicZones(cards = []) {
-			cards.forEach((card) => {
-				this.room.zones.forEach((zone) => zone.removeCard(card));
-			});
-		}
-		getPlayerHandCardIDs(seatID, options = {}) {
-			const { includeCandidates = false, knownOnly = true } = options;
-			const normalizedSeat = Number(seatID);
-			const cardsByStatus = this.room.counter?.cardsByStatus;
-			const appearedCards = cardsByStatus?.[CARD_INSTANCE_STATUS.APPEARED];
-			return (knownOnly ? appearedCards ? Array.from(appearedCards) : this.room.cards : cardsByStatus ? PLAYER_HAND_CARD_STATUSES.flatMap((status) => Array.from(cardsByStatus[status] ?? [])) : this.room.cards).filter((card) => card.location === "player" && card.subZone === "hand" && (includeCandidates || !card.locationCandidates.some((candidate) => candidate.type === "player")) && card.seats.has(normalizedSeat) && (!knownOnly || card.isKnown === true)).map((card) => card.id).filter((id) => id > 0);
-		}
-	};
 	var MAX_TRACKED_CANDIDATE_SEATS = 4;
-	function areNumberSetsEqual(left, right) {
-		if (left.size !== right.size) return false;
-		for (const value of left) if (!right.has(value)) return false;
-		return true;
-	}
-	function areSlotMapsEqual(left, right) {
-		if (left.size !== right.size) return false;
-		for (const [key, value] of left) {
-			const other = right.get(key);
-			if (!other || other.min !== value.min || other.max !== value.max) return false;
-		}
-		return true;
-	}
-	function areSourceEventsEqual(left, right) {
-		if (left === right) return true;
-		if (left === null || left === void 0 || right === null || right === void 0) return left === right;
-		if (typeof left === "string" || typeof right === "string") return left === right;
-		return left.type === right.type && left.label === right.label;
-	}
-	var RoomConstraints = class {
-		constructor(room) {
-			this.room = room;
-		}
-		resolveConstraints(diagnostics) {
-			const room = this.room;
-			let changed = true;
-			let limit = 100;
-			let overbroadKnownCards = [];
-			const handAllocations = new Map();
-			let playerCards = room.refreshPlayerSnapshot();
-			let playerSnapshotSeq = room.dirtyCardSeq;
-			const pendingAllocationTouchedSeats = new Set();
-			let rounds = 0;
-			try {
-				while (changed && limit-- > 0) {
-					changed = false;
-					overbroadKnownCards = [];
-					room.resolveTouchedSeats = pendingAllocationTouchedSeats;
-					rounds += 1;
-					for (const card of playerCards) {
-						changed = card.syncOwnerFromSeats("room:resolveOwner") || changed;
-						if (this.isOverbroadKnownCard(card)) overbroadKnownCards.push(card);
-					}
-					for (const group of room.constraintGroups.values()) changed = group.resolve() || changed;
-					const observedSeatIDs = Array.from(room.players.entries()).filter(([, player]) => player.hasObservedHandCount).map(([seatID]) => seatID);
-					if (playerSnapshotSeq !== room.dirtyCardSeq) {
-						playerCards = room.refreshPlayerSnapshot();
-						playerSnapshotSeq = room.dirtyCardSeq;
-					}
-					const affectedSeatIDs = this.collectAffectedHandAllocationSeats(observedSeatIDs, rounds === 1 ? null : pendingAllocationTouchedSeats);
-					computeHandSlotAllocation(room, affectedSeatIDs, playerCards).forEach((allocation, seatID) => {
-						handAllocations.set(seatID, allocation);
-					});
-					pendingAllocationTouchedSeats.clear();
-					const allocationSeq = room.dirtyCardSeq;
-					for (const [seatID, player] of room.players.entries()) {
-						if (!affectedSeatIDs.includes(seatID)) continue;
-						const allocation = handAllocations.get(seatID);
-						changed = player.refreshUnknownCardCount(allocation) || changed;
-						const lockedKnownCount = allocation.exactKnownCount;
-						if (player.hasObservedHandCount && player.observedHandCount - lockedKnownCount <= 0) for (const card of allocation.candidateKnownCards) card.locationCandidates.filter((candidate) => candidate.type === "player" && candidate.seatID === seatID && candidate.subZone === "hand").forEach((candidate) => {
-							changed = card.removeLocationCandidate(candidate, "room:unknownQuotaExclusion") || changed;
-						});
-					}
-					const anonymousHandChanges = room.dirtyCardSeq === allocationSeq ? this.reconcileAnonymousHandCards(handAllocations) : {
-						created: [],
-						released: []
-					};
-					if (anonymousHandChanges.created.length > 0 || anonymousHandChanges.released.length > 0) changed = true;
-					if (changed && playerSnapshotSeq !== room.dirtyCardSeq) {
-						playerCards = room.refreshPlayerSnapshot();
-						playerSnapshotSeq = room.dirtyCardSeq;
-					}
-				}
-			} finally {
-				room.resolveTouchedSeats = null;
-			}
-			room.lastResolveRounds = rounds;
-			if (rounds > room.maxResolveRounds) room.maxResolveRounds = rounds;
-			if (changed) this.suspendOverbroadKnownCards();
-			else this.suspendOverbroadKnownCards(overbroadKnownCards);
-			const affectedSeats = new Set();
-			room.locationIndex.applyDirtyCardEvents(room, {
-				dirtyPublicZones: room.dirtyPublicZones,
-				affectedSeats
-			});
-			room.dirtyPublicZones.clear();
-			this.syncViewGroups(affectedSeats);
-			const constraintGroups = Array.from(room.constraintGroups.values());
-			const walkedIncremental = room.ambiguousKnownIndex.applyDirtyCardEvents(constraintGroups);
-			if (room.constraintGroupsDirty) {
-				if (walkedIncremental) room.ambiguousKnownIndex.refreshGroupDescriptions(constraintGroups);
-				room.constraintGroupsDirty = false;
-			}
-			room.counter.update();
-		}
-		collectAffectedHandAllocationSeats(observedSeatIDs, touchedSeats) {
-			if (touchedSeats === null) return observedSeatIDs;
-			const affectedSeats = new Set(touchedSeats);
-			if (affectedSeats.size === 0) return [];
-			const pendingGroups = new Set(Array.from(this.room.constraintGroups.values(), (group) => {
-				const seats = new Set(Array.from(group.cards).flatMap((card) => Array.from(card.seats)));
-				group.expectedSlotsByLocation.forEach((_, key) => {
-					const location = parseLocationCandidateKey(key);
-					if (location?.type === "player" && location.subZone === "hand") seats.add(location.seatID);
-				});
-				return seats;
-			}));
-			let expanded = true;
-			while (expanded) {
-				expanded = false;
-				for (const seats of pendingGroups) {
-					if (!Array.from(seats).some((seatID) => affectedSeats.has(seatID))) continue;
-					pendingGroups.delete(seats);
-					seats.forEach((seatID) => affectedSeats.add(seatID));
-					expanded = true;
-				}
-			}
-			return observedSeatIDs.filter((seatID) => affectedSeats.has(seatID));
-		}
-		reconcileAnonymousHandCards(allocations) {
-			const room = this.room;
-			const created = [];
-			const released = [];
-			room.players.forEach((player, seatID) => {
-				if (!player.hasObservedHandCount) return;
-				const allocation = allocations.get(seatID);
-				if (!allocation?.canReconcileAnonymous) return;
-				const materializationTargets = allocation.exactHiddenCards.filter((card) => card.isAnonymous);
-				let materialized = false;
-				for (const identity of allocation.detachedKnownCards) {
-					const target = materializationTargets.shift();
-					if (!target) break;
-					room.materialize(identity.id, target);
-					room.applyPileIdentityReveal([identity.id]);
-					created.push(target);
-					materialized = true;
-				}
-				if (materialized) return;
-				const missingCount = allocation.anonymousMissingCount;
-				if (missingCount > 0) {
-					const placeholders = room.createExternalCards([], missingCount);
-					placeholders.forEach((card) => {
-						card.bindCandidates([seatID], "hand", null, { known: false });
-					});
-					created.push(...placeholders);
-				}
-				let excessCount = allocation.anonymousExcessCount;
-				for (const card of allocation.exactHiddenCards) {
-					if (excessCount <= 0) break;
-					if (card.hasRealIdentity) continue;
-					room.removeCardsFromConstraintGroups([card]);
-					card.moveToPublicZone("outside");
-					released.push(card);
-					excessCount -= 1;
-				}
-			});
-			if (created.length > 0 || released.length > 0) {}
-			return {
-				created,
-				released
-			};
-		}
-		getResolvedExpectedLocationCandidate(card) {
-			const possibleLocations = card.getPossibleLocations();
-			if (possibleLocations.length === 1 && possibleLocations[0].type === "popup") return possibleLocations[0];
-			if (card.hasLocationCandidates()) {
-				const locationCandidates = card.locationCandidates;
-				return locationCandidates.length === 1 ? locationCandidates[0] : null;
-			}
-			if (card.location !== "player" || card.owner === null || card.subZone === null) return null;
-			return {
-				type: "player",
-				seatID: card.owner,
-				subZone: card.subZone,
-				spellID: card.spellID
-			};
-		}
-		replaceCardInConstraintGroups(previousCard, nextCard) {
-			if (previousCard === nextCard) return false;
-			let changed = false;
-			this.room.constraintGroups.forEach((group) => {
-				if (!group.cards.has(previousCard)) return;
-				group.cards.delete(previousCard);
-				group.cards.add(nextCard);
-				changed = true;
-			});
-			if (changed) this.room.markConstraintGroupsDirty("replaceCardInConstraintGroups");
-			return changed;
-		}
-		removeCardsFromConstraintGroups(cards = []) {
-			const cardSet = new Set(cards);
-			let changed = false;
-			let affectsAmbiguousKnownIndex = false;
-			for (const [groupID, group] of this.room.constraintGroups.entries()) {
-				cardSet.forEach((card) => {
-					if (group.cards.has(card)) {
-						affectsAmbiguousKnownIndex = affectsAmbiguousKnownIndex || this.affectsAmbiguousKnownIndex(card);
-						const locationKey = createLocationCandidateKey(this.getResolvedExpectedLocationCandidate(card));
-						const currentExpected = group.expectedSlotsByLocation.get(locationKey);
-						if (locationKey && currentExpected) group.expectedSlotsByLocation.set(locationKey, {
-							min: Math.max(0, currentExpected.min - 1),
-							max: Math.max(0, currentExpected.max - 1)
-						});
-						group.cards.delete(card);
-						changed = true;
-					}
-				});
-				if (group.cards.size === 0) {
-					this.room.deleteConstraintGroup(groupID);
-					changed = true;
-				}
-			}
-			if (changed && affectsAmbiguousKnownIndex) this.room.markConstraintGroupsDirty("removeCardsFromConstraintGroups");
-			return changed;
-		}
-		syncStableCardList(existingCards = [], currentCards = []) {
-			const currentSet = new Set(currentCards);
-			const existingSet = new Set(existingCards);
-			const nextCards = existingCards.filter((card) => currentSet.has(card));
-			currentCards.forEach((card) => {
-				if (!existingSet.has(card)) nextCards.push(card);
-			});
-			return nextCards;
-		}
-		syncViewGroups(seatIDs) {
-			const idx = this.room.locationIndex;
-			(seatIDs === void 0 ? Array.from(this.room.players.values()) : Array.from(seatIDs, (seatID) => this.room.getPlayer(seatID)).filter((player) => Boolean(player))).forEach((player) => {
-				const seat = player.seatID;
-				const knownHand = idx.knownHandBySeat.get(seat) ?? [];
-				const candidateHand = idx.candidateHandBySeat.get(seat) ?? [];
-				const equip = idx.equipBySeat.get(seat) ?? [];
-				const judge = idx.judgeBySeat.get(seat) ?? [];
-				const mark = idx.markBySeatAndSpell.get(seat) ?? new Map();
-				player.knownHandCards = this.syncStableCardList(player.knownHandCards, knownHand);
-				player.candidateHandCards = this.syncStableCardList(player.candidateHandCards, candidateHand);
-				player.equipCards = this.syncStableCardList(player.equipCards, equip);
-				player.judgeCards = this.syncStableCardList(player.judgeCards, judge);
-				for (const spellID of player.markCards.keys()) if (!mark.has(spellID)) player.markCards.delete(spellID);
-				mark.forEach((spellCards, spellID) => {
-					player.markCards.set(spellID, this.syncStableCardList(player.markCards.get(spellID) ?? [], spellCards));
-				});
-			});
-		}
-		createConstraintGroup(options = {}) {
-			const groupID = options.id ?? `group_${++this.room.constraintGroupSeq}`;
-			const targetSeats = options.candidateSeats ?? [];
-			const cards = Array.from(new Set(options.cards ?? []));
-			let group = this.room.constraintGroups.get(groupID);
-			let structureChanged = false;
-			let affectsAmbiguousKnownIndex = cards.some((card) => this.affectsAmbiguousKnownIndex(card));
-			if (!group) {
-				group = new ConstraintGroup({
-					...options,
-					id: groupID,
-					candidateSeats: targetSeats,
-					cards
-				});
-				this.room.constraintGroups.set(groupID, group);
-				structureChanged = true;
-			} else {
-				affectsAmbiguousKnownIndex = affectsAmbiguousKnownIndex || Array.from(group.cards).some((card) => this.affectsAmbiguousKnownIndex(card));
-				const previousCardCount = group.cards.size;
-				group.addCards(cards);
-				if (group.cards.size !== previousCardCount) structureChanged = true;
-				if (targetSeats.length > 0) {
-					const nextCandidateSeats = this.room.mergeCandidateSeats(group.candidateSeats, targetSeats);
-					if (!areNumberSetsEqual(group.candidateSeats, nextCandidateSeats)) {
-						group.candidateSeats = nextCandidateSeats;
-						structureChanged = true;
-					}
-				}
-				if (options.expectedSlotsByLocation !== void 0) {
-					const nextExpectedSlotsByLocation = group.normalizeExpectedLocationSlots(options.expectedSlotsByLocation);
-					if (!areSlotMapsEqual(group.expectedSlotsByLocation, nextExpectedSlotsByLocation)) {
-						group.expectedSlotsByLocation = nextExpectedSlotsByLocation;
-						structureChanged = true;
-					}
-				}
-				const nextKnown = group.known || options.known === true;
-				if (nextKnown !== group.known) {
-					group.known = nextKnown;
-					structureChanged = true;
-				}
-				if (options.sourceEvent !== null && options.sourceEvent !== void 0) {
-					if (!areSourceEventsEqual(options.sourceEvent, group.sourceEvent)) structureChanged = true;
-					group.sourceEvent = options.sourceEvent;
-				}
-			}
-			group.apply();
-			if (structureChanged && affectsAmbiguousKnownIndex) this.room.markConstraintGroupsDirty("createConstraintGroup");
-			return group;
-		}
-		affectsAmbiguousKnownIndex(card) {
-			if (this.room.ambiguousKnownIndex.items.has(card.id)) return true;
-			return isAmbiguousKnownCard(card);
-		}
-		isOverbroadKnownCard(card) {
-			return card.isKnown === true && card.suspended !== true && card.location === "player" && card.seats.size >= MAX_TRACKED_CANDIDATE_SEATS;
-		}
-		suspendOverbroadKnownCards(cards = this.room.trackedCards) {
-			for (const card of cards) if (this.isOverbroadKnownCard(card)) this.suspendKnownCard(card, "candidateSeats>=4");
-		}
-		suspendKnownCard(card, reason) {
-			if (!card || card.suspended) return;
-			this.removeCardsFromConstraintGroups([card]);
-			card.clearSeats(`suspendKnownCard:${reason}`);
-			card.setLocationCandidates([], `suspendKnownCard:${reason}:candidates`);
-			card.location = "suspended";
-			card.subZone = null;
-			card.suspended = true;
-			this.room.markCounterDirty(card);
-			this.room.suspendedKnownCards.add(card);
-		}
-		resumeSuspendedKnownCard(card) {
-			if (!card || card.suspended !== true && !this.room.suspendedKnownCards.has(card)) return;
-			card.suspended = false;
-			this.room.suspendedKnownCards.delete(card);
-		}
-	};
 	var RoomIdentity = class {
 		room;
 		constructor(room) {
 			this.room = room;
 		}
+		ledger = new PileIdentityLedger(() => this.room.trackingMode === "full");
+		_cardIndex = new Map();
+		_unlocatedIdentities = new Set();
+		_deckIdentities = new Set();
+		_suspendedKnownCards = new Set();
+		_detachedKnownCards = new Set();
+		get cardIndex() {
+			return this._cardIndex;
+		}
+		get unlocatedIdentities() {
+			return this._unlocatedIdentities;
+		}
+		get deckIdentities() {
+			return this._deckIdentities;
+		}
+		get suspendedKnownCards() {
+			return this._suspendedKnownCards;
+		}
+		get detachedKnownCards() {
+			return this._detachedKnownCards;
+		}
+		detachedIdentitySeq = 0;
+		cardOrder = new WeakMap();
+		trackedCardsCache = null;
+		get ledgerView() {
+			return this.ledger;
+		}
+		get trackedCards() {
+			if (this._detachedKnownCards.size === 0) return this.room.cards;
+			return this.trackedCardsCache ??= [...this.room.cards, ...this._detachedKnownCards];
+		}
+		reset() {
+			this._cardIndex.clear();
+			this._unlocatedIdentities.clear();
+			this._deckIdentities.clear();
+			this._suspendedKnownCards.clear();
+			this._detachedKnownCards.clear();
+			this.detachedIdentitySeq = 0;
+			this.cardOrder = new WeakMap();
+			this.trackedCardsCache = null;
+			this.ledger = new PileIdentityLedger(() => this.room.trackingMode === "full");
+		}
+		unbindIdentity(card) {
+			this._cardIndex.delete(card.id);
+			this._unlocatedIdentities.add(card.id);
+			this._deckIdentities.add(card.id);
+			this._suspendedKnownCards.delete(card);
+		}
+		bindIdentity(card) {
+			this._deckIdentities.add(card.id);
+			this._cardIndex.set(card.id, card);
+			this._unlocatedIdentities.delete(card.id);
+		}
+		discoverIdentity(cardID) {
+			this._deckIdentities.add(cardID);
+			if (!this._cardIndex.has(cardID)) this._unlocatedIdentities.add(cardID);
+		}
+		initialize(cardIDs) {
+			cardIDs.filter((id) => id > 0).forEach((id) => this.discoverIdentity(id));
+			this.ledger.initialize(cardIDs);
+		}
+		commitMove(move) {
+			return this.ledger.applyMove(move);
+		}
+		commitReveal(reveal) {
+			return this.ledger.applyReveal(reveal);
+		}
+		commitShuffle(move) {
+			return this.ledger.applyMove(move);
+		}
+		reconcilePileCount(count) {
+			this.ledger.reconcilePileCount(count);
+		}
+		registerAmbiguousOutsideGroup(cardIDs) {
+			return this.ledger.registerAmbiguousOutsideGroup(cardIDs);
+		}
+		anonymizeKnownPileIdentities(...args) {
+			return this.ledger.anonymizeKnownPileIdentities(...args);
+		}
+		insertKnown(...args) {
+			return this.ledger.insertKnown(...args);
+		}
+		applyPileIdentityMove(move) {
+			try {
+				const context = `move:${move.eventType}`;
+				this.commitMove({
+					...move,
+					pileCountAfter: this.room.getZone("pile").cards.length,
+					discardCountAfter: this.room.getZone("discard").cards.length
+				});
+				this.anonymizePileCohortIdentityEntities(context);
+			} catch (error) {
+				if (trackerLogger.enabled !== false) trackerLogger.warn("牌堆身份账本移动更新失败", {
+					error,
+					move
+				});
+			}
+		}
+		applyPileIdentityReveal(cardIDs, location) {
+			try {
+				const knownCardIDs = getPositiveIDs(cardIDs);
+				const revealGroups = [
+					["pile", []],
+					["discard", []],
+					["outside", []]
+				];
+				const groupByLocation = new Map(revealGroups);
+				knownCardIDs.forEach((cardID) => {
+					const card = this._cardIndex.get(cardID);
+					if (card && this._detachedKnownCards.has(card)) return;
+					const actualLocation = card?.location;
+					const revealLocation = actualLocation === "pile" ? "pile" : actualLocation === "discard" ? "discard" : actualLocation ? "outside" : location;
+					if (!revealLocation) return;
+					groupByLocation.get(revealLocation).push(cardID);
+				});
+				for (const [revealLocation, groupedCardIDs] of revealGroups) {
+					if (groupedCardIDs.length === 0) continue;
+					this.commitReveal({
+						cardIDs: groupedCardIDs,
+						location: revealLocation,
+						pileCountAfter: this.room.getZone("pile").cards.length,
+						discardCountAfter: this.room.getZone("discard").cards.length
+					});
+				}
+				this.room.pileOrder.observePile(groupByLocation.get("pile"));
+			} catch (error) {
+				if (trackerLogger.enabled !== false) trackerLogger.warn("牌堆身份账本揭示更新失败", {
+					error,
+					cardIDs,
+					location
+				});
+			}
+		}
+		registerCardEntity(card) {
+			this._detachedKnownCards.delete(card);
+			this.cardOrder.set(card, this.room.cards.length);
+			this.room.cards.push(card);
+			this.trackedCardsCache = null;
+		}
+		registerDetachedKnownCard(card) {
+			this._detachedKnownCards.add(card);
+			const order = 2 ** 32 + this.detachedIdentitySeq++;
+			this.cardOrder.set(card, order);
+			this.trackedCardsCache = null;
+		}
+		releaseDetachedKnownCard(card) {
+			if (!this._detachedKnownCards.delete(card)) return;
+			this.trackedCardsCache = null;
+			this.cardOrder.delete(card);
+			this.room.removeCardsFromConstraintGroups([card]);
+			card.isKnown = false;
+			card.moveToPublicZone("outside");
+			this.room.notifyCardChanged(card, { type: "detached-identity-released" });
+			this.unbindIdentity(card);
+			this.room.counter?.removeCard(card);
+		}
+		getCardOrder(card) {
+			return this.cardOrder.get(card);
+		}
+		hasCardEntity(card) {
+			return this.cardOrder.has(card);
+		}
+		revealPublicCandidates(cardIDs, candidate) {
+			const cards = cardIDs.map((cardID) => this.ensureDetachedKnownIdentity(cardID)).filter((card) => Boolean(card));
+			cards.forEach((card) => card.setLocationCandidates([candidate], "revealPublicCandidate"));
+			this.ledger.applyReveal({
+				cardIDs: cards.map((card) => card.id),
+				location: candidate.zone === "pile" ? "pile" : candidate.zone === "discard" ? "discard" : "outside",
+				pileCountAfter: this.room.getZone("pile").cards.length,
+				discardCountAfter: this.room.getZone("discard").cards.length
+			});
+			if (candidate.zone === "pile") {
+				const size = this.room.getZone("pile").cards.length;
+				const count = Math.min(candidate.count ?? size, size);
+				const position = normalizePublicPosition(candidate.position);
+				const start = position === "bottom" ? size - count : 0;
+				const end = position === "top" ? count : size;
+				this.room.pileOrder.observeRange(cardIDs, start, end);
+			}
+			this.room.resolveConstraints();
+			return cards;
+		}
+		isOverbroadKnownCard(card) {
+			return card.isKnown === true && card.suspended !== true && card.location === "player" && card.seats.size >= MAX_TRACKED_CANDIDATE_SEATS;
+		}
+		suspendOverbroadKnownCards(cards = this.trackedCards) {
+			for (const card of cards) if (this.isOverbroadKnownCard(card)) this.suspendKnownCard(card, "candidateSeats>=4");
+		}
+		suspendKnownCard(card, reason) {
+			if (!card || card.suspended) return;
+			this.room.removeCardsFromConstraintGroups([card]);
+			card.suspend(reason);
+			this._suspendedKnownCards.add(card);
+		}
+		resumeSuspendedKnownCard(card) {
+			if (!card || card.suspended !== true && !this._suspendedKnownCards.has(card)) return;
+			card.resume();
+			if (this._suspendedKnownCards.delete(card)) this.room.markViewDirty("identity-resumed");
+		}
 		capturePileMoveSnapshot(context) {
 			const pileCards = this.room.getZone("pile").cards;
 			const pileCountBefore = pileCards.length;
 			const cardIDs = context.pileIdentityEvent?.protocol.CardIDs ?? context.knownIDs;
-			if (getMoveZone(context.from) !== "pile" || cardIDs.some((id) => id > 0) || context.moveType !== MOVE_TYPE.DRAW) return {
+			if (getMoveZone(context.from) !== "pile" || context.unknownCount <= 0 || context.moveType !== MOVE_TYPE.DRAW) return {
 				pileCountBefore,
 				knownPileDrawCards: []
 			};
 			const count = Math.min(Math.max(0, context.cardCount), pileCountBefore);
 			return {
 				pileCountBefore,
-				knownPileDrawCards: (count === 0 ? [] : getMovePosition(context.from) === 0 ? pileCards.slice(0, count) : pileCards.slice(-count)).filter((card) => card.id > 0 && card.isKnown)
+				knownPileDrawCards: (count === 0 ? [] : getMovePosition(context.from) === 0 ? pileCards.slice(0, count) : pileCards.slice(-count)).filter((card) => card.id > 0 && card.isKnown && !cardIDs.includes(card.id))
 			};
 		}
 		commitPileIdentityForMove(context, snapshot) {
@@ -5231,19 +8872,20 @@
 			const cardIDs = (context.pileIdentityCardIDs ?? event?.protocol.CardIDs ?? context.knownIDs).filter((id) => id > 0);
 			const knownPileIdentityIDsConsumed = snapshot.knownPileDrawCards.filter((card) => card.location !== "pile" && card.id > 0).map((card) => card.id);
 			const fromZone = event?.protocol.FromZone ?? this.getIdentityZone(context.from);
-			this.room.applyPileIdentityMove({
+			this.applyPileIdentityMove({
 				eventType: event?.type ?? (context.knownIDs.length > 0 ? "moveKnown" : "moveUnknown"),
 				fromZone,
 				toZone: event?.protocol.ToZone ?? this.getIdentityZone(context.to),
 				cardIDs,
 				cardCount: event?.cardCount ?? context.cardCount,
 				pileCountBefore: snapshot.pileCountBefore,
-				anonymousPileConsumptionCount: fromZone === 1 && cardIDs.length === 0 ? Math.max(0, snapshot.pileCountBefore - pileCountAfter - knownPileIdentityIDsConsumed.length) : void 0,
+				anonymousPileConsumptionCount: fromZone === 1 ? Math.max(0, snapshot.pileCountBefore - pileCountAfter - cardIDs.length - knownPileIdentityIDsConsumed.length) : void 0,
 				knownPileIdentityIDsConsumed,
 				visiblePileIdentityIDsAfter: this.collectVisiblePileTopIdentityIDs(),
 				fromPosition: getMovePosition(context.from),
 				toPosition: getMovePosition(context.to),
 				moveType: context.moveType,
+				consumeAnonymousTopRange: context.consumeAnonymousTopRange,
 				spellID: event?.protocol.SpellID ?? context.triggerSpellID
 			});
 		}
@@ -5264,9 +8906,8 @@
 			return cardIDs;
 		}
 		anonymizeMoveSourceCards(cards, requireSuccess) {
-			const room = this.room;
 			if (requireSuccess) {
-				const invalidCards = cards.filter((card) => card.isAnonymous || room.cardIndex.get(card.id) !== card);
+				const invalidCards = cards.filter((card) => card.isAnonymous || this._cardIndex.get(card.id) !== card);
 				if (invalidCards.length > 0) {
 					invalidCards.forEach((card) => {
 						if (trackerLogger.enabled !== false) trackerLogger.warn("模糊来源实体匿名化失败，身份仍被视为已定位", {
@@ -5285,7 +8926,7 @@
 			}
 			const pileIdentityIDs = [];
 			for (const card of cards) {
-				const releasedIdentityID = room.anonymizeLocatedIdentity(card, "moveCards:ambiguousSource", { preservePlacement: true });
+				const releasedIdentityID = this.anonymizeLocatedIdentity(card, "moveCards:ambiguousSource", { preservePlacement: true });
 				if (releasedIdentityID !== null) {
 					if (card.location === "pile") pileIdentityIDs.push(releasedIdentityID);
 					continue;
@@ -5312,7 +8953,7 @@
 			const inferredIdentityIDs = [];
 			context.publicMovedCards.forEach((card) => {
 				if (card.id <= 0) return;
-				const previousCardID = this.room.anonymizeLocatedIdentity(card, "moveCards:randomPileReturn");
+				const previousCardID = this.anonymizeLocatedIdentity(card, "moveCards:randomPileReturn");
 				if (previousCardID === null) {
 					if (trackerLogger.enabled !== false) trackerLogger.warn("随机入堆匿名化失败：card/index 不一致", {
 						cardID: card.id,
@@ -5329,13 +8970,11 @@
 		anonymizeLocatedIdentity(card, reason = "anonymizeLocatedIdentity", options = {}) {
 			const room = this.room;
 			if (!card || card.isAnonymous) return null;
-			if (room.cardIndex.get(card.id) !== card) return null;
+			if (this._cardIndex.get(card.id) !== card) return null;
 			const { preservePlacement = false } = options;
 			const previousCardID = card.id;
 			const previousEntityID = card.entityID;
-			room.cardIndex.delete(previousCardID);
-			room.unlocatedIdentities.add(previousCardID);
-			room.deckIdentities.add(previousCardID);
+			this.unbindIdentity(card);
 			const nextEntityID = room.allocateAnonymousEntityID();
 			card.entityID = nextEntityID;
 			card.setCardInfo(nextEntityID);
@@ -5347,7 +8986,7 @@
 				card.clearSeats(`${reason}:seats`);
 				card.subZone = null;
 			}
-			room.suspendedKnownCards.delete(card);
+			this._suspendedKnownCards.delete(card);
 			room.notifyCardChanged(card, {
 				type: "card-identity-anonymized",
 				previousCardID,
@@ -5356,14 +8995,9 @@
 				reason,
 				preservePlacement
 			});
-			if (room.counter) {
-				room.counter.releaseLocatedIdentityToUnknown(card, previousCardID);
-				if (preservePlacement) room.counter.markDirty(card);
-			} else room.markCounterDirty(card);
 			return previousCardID;
 		}
 		releaseUnknownPlaceholderToOutside(card, reason) {
-			const room = this.room;
 			const previousCardID = card.id;
 			if (previousCardID > 0 && card.isKnown === true) {
 				if (trackerLogger.enabled !== false) trackerLogger.warn("拒绝将已知正 ID 卡牌按暗占位移出追踪区", {
@@ -5375,16 +9009,16 @@
 				return null;
 			}
 			const shouldReleaseIdentity = previousCardID > 0 && card.isKnown !== true;
-			const releasedIdentityID = shouldReleaseIdentity ? room.anonymizeLocatedIdentity(card, `${reason}:releaseIdentity`) : null;
+			const releasedIdentityID = shouldReleaseIdentity ? this.anonymizeLocatedIdentity(card, `${reason}:releaseIdentity`) : null;
 			if (shouldReleaseIdentity && releasedIdentityID === null) {
 				if (trackerLogger.enabled !== false) trackerLogger.warn("正 ID 暗占位移出追踪区前释放身份失败，改为暂停身份", {
 					reason,
 					cardID: previousCardID,
 					entityID: card.entityID,
-					indexedCardID: room.cardIndex.get(previousCardID)?.id ?? null
+					indexedCardID: this._cardIndex.get(previousCardID)?.id ?? null
 				});
 				card.confirmKnown();
-				room.constraints.suspendKnownCard(card, `${reason}:releaseIdentityFailed`);
+				this.suspendKnownCard(card, `${reason}:releaseIdentityFailed`);
 				return null;
 			}
 			card.moveToPublicZone("outside");
@@ -5394,54 +9028,47 @@
 		findPublicZoneEntry(card) {
 			const room = this.room;
 			const zoneID = card.location;
+			if (!isPublicZoneName(zoneID)) return null;
 			const zone = room.zones.get(zoneID);
 			if (!zone || !zone.cards.includes(card)) return null;
 			return [zoneID, zone];
 		}
 		probeMaterialize(cardID, target = null) {
-			const room = this.room;
 			const normalizedCardID = Number(cardID);
 			if (!(normalizedCardID > 0)) return null;
-			const existing = room.cardIndex.get(normalizedCardID);
+			const existing = this._cardIndex.get(normalizedCardID);
 			if (existing) {
-				if (room.detachedKnownCards.has(existing)) return target?.isAnonymous ? target : null;
+				if (this._detachedKnownCards.has(existing)) return target?.isAnonymous ? target : null;
 				return existing;
 			}
 			if (!target || target.hasRealIdentity) return null;
-			if (room.deckIdentities.has(normalizedCardID) && !room.unlocatedIdentities.has(normalizedCardID)) return null;
+			if (this._deckIdentities.has(normalizedCardID) && !this._unlocatedIdentities.has(normalizedCardID)) return null;
 			return target;
 		}
 		materialize(cardID, target = null) {
 			const room = this.room;
-			const probedCard = room.probeMaterialize(cardID, target);
+			const probedCard = this.probeMaterialize(cardID, target);
 			if (!probedCard) return null;
-			const existing = room.cardIndex.get(cardID);
+			const existing = this._cardIndex.get(cardID);
 			if (existing) {
-				if (room.detachedKnownCards.has(existing) && target?.isAnonymous) {
+				if (this._detachedKnownCards.has(existing) && target?.isAnonymous) {
 					room.constraints.replaceCardInConstraintGroups(existing, target);
-					existing.isKnown = false;
-					existing.moveToPublicZone("outside");
-					room.notifyCardChanged(existing, { type: "detached-identity-materialized" });
-					room.counter?.removeCard(existing);
-					room.detachedKnownCards.delete(existing);
-					room.suspendedKnownCards.delete(existing);
-					room.cardIndex.delete(cardID);
-					room.unlocatedIdentities.add(cardID);
+					this.releaseDetachedKnownCard(existing);
 					return this.materialize(cardID, target);
 				}
 				if (target && target !== existing && target.isAnonymous) this.materializeExistingIdentityAtTarget(existing, target);
 				existing.confirmKnown();
-				room.resumeSuspendedKnownCard(existing);
+				this.resumeSuspendedKnownCard(existing);
 				return existing;
 			}
-			if (!room.deckIdentities.has(cardID)) {
-				room.deckIdentities.add(cardID);
-				room.unlocatedIdentities.add(cardID);
+			if (!this._deckIdentities.has(cardID)) {
+				this._deckIdentities.add(cardID);
+				this._unlocatedIdentities.add(cardID);
 			}
 			probedCard.materializeIdentity(cardID);
 			probedCard.confirmKnown();
-			room.cardIndex.set(cardID, probedCard);
-			room.unlocatedIdentities.delete(cardID);
+			this._cardIndex.set(cardID, probedCard);
+			this._unlocatedIdentities.delete(cardID);
 			room.counter?.addCard(probedCard);
 			room.notifyCardChanged(probedCard, {
 				type: "card-identity-materialized",
@@ -5450,26 +9077,25 @@
 			return probedCard;
 		}
 		materializeAtPublicEndpoint(cardIDs, zoneID, position) {
-			const room = this.room;
-			const targets = room.getPublicEndpointCards(zoneID, cardIDs.length, position);
+			const targets = this.room.getPublicEndpointCards(zoneID, cardIDs.length, position);
 			const availableTargets = targets.filter((card) => card.isAnonymous);
 			return cardIDs.map((cardID) => {
-				const existing = room.cardIndex.get(cardID);
+				const existing = this._cardIndex.get(cardID);
 				const target = existing && targets.includes(existing) ? existing : availableTargets.shift();
-				return room.materialize(cardID, target ?? null);
+				return this.materialize(cardID, target ?? null);
 			}).filter((card) => Boolean(card));
 		}
 		resolvePublicKnownCards(ids, target = null, logger = trackerLogger) {
 			const room = this.room;
-			if (target) room.materializeAtPublicEndpoint(ids, target.zoneName, target.position);
-			const existingCards = room.findCardsByIDs(ids).filter((card) => !room.detachedKnownCards.has(card));
+			if (target) this.materializeAtPublicEndpoint(ids, target.zoneName, target.position);
+			const existingCards = room.findCardsByIDs(ids).filter((card) => !this._detachedKnownCards.has(card));
 			const existingIDs = new Set(existingCards.map((card) => card.id));
-			const missingIDs = ids.filter((id) => !existingIDs.has(id) && !room.unlocatedIdentities.has(id) && !room.cardIndex.has(id));
-			const createdCards = missingIDs.length > 0 ? room.createExternalCards(missingIDs, missingIDs.length) : [];
+			const missingIDs = ids.filter((id) => !existingIDs.has(id) && !this._unlocatedIdentities.has(id) && !this._cardIndex.has(id));
+			const createdCards = missingIDs.length > 0 ? this.createExternalCards(missingIDs, missingIDs.length) : [];
 			const cardMap = new Map();
 			existingCards.forEach((card) => cardMap.set(card.id, card));
 			createdCards.forEach((card) => cardMap.set(card.id, card));
-			const unresolvedIdentityIDs = ids.filter((id) => !cardMap.has(id) && room.unlocatedIdentities.has(id));
+			const unresolvedIdentityIDs = ids.filter((id) => !cardMap.has(id) && this._unlocatedIdentities.has(id));
 			if (unresolvedIdentityIDs.length > 0) {
 				if (logger.enabled !== false) logger.warn("揭示身份未能物化到匿名槽，已从已知牌集合中略过", {
 					reason: "resolveKnownCards:unresolvedUnlocatedIdentity",
@@ -5501,7 +9127,7 @@
 					spaceID: oldPopupSpaceID
 				});
 				if (oldLocationCandidates.length > 0) target.setLocationCandidates(oldLocationCandidates, "materialize:interop:placeholder");
-				room.movement.hiddenMarks.replaceHiddenMarkPlaceholder(existing, target);
+				room.movement.hiddenMarks.placeholders.replaceHiddenMarkPlaceholder(existing, target);
 				replacePopupSpaceCard(room, existing, target);
 				return;
 			}
@@ -5519,14 +9145,14 @@
 			const unknownCount = Math.max(0, Number(count) || 0, cardIDs.length) - ids.length;
 			const cards = [...ids.map((id) => {
 				const card = new Card(id, room);
-				room.registerCardEntity(card);
-				room.deckIdentities.add(card.id);
-				room.cardIndex.set(card.id, card);
-				room.unlocatedIdentities.delete(card.id);
+				this.registerCardEntity(card);
+				this._deckIdentities.add(card.id);
+				this._cardIndex.set(card.id, card);
+				this._unlocatedIdentities.delete(card.id);
 				return card;
 			}), ...Array.from({ length: unknownCount }, () => {
 				const card = new Card(0, room);
-				room.registerCardEntity(card);
+				this.registerCardEntity(card);
 				return card;
 			})];
 			cards.forEach((card) => card.moveToPublicZone("outside"));
@@ -5542,7 +9168,7 @@
 			pile.cards.slice().forEach((card) => {
 				const cardID = card.id;
 				if (!(cardID > 0) || !cohortIdentityIDs.has(cardID)) return;
-				const releasedIdentityID = room.anonymizeLocatedIdentity(card, `${context}:cohortPileProjection`);
+				const releasedIdentityID = this.anonymizeLocatedIdentity(card, `${context}:cohortPileProjection`);
 				if (releasedIdentityID === null) {
 					if (trackerLogger.enabled !== false) trackerLogger.warn("牌堆 cohort 身份投影匿名化失败", {
 						context,
@@ -5563,10 +9189,10 @@
 			const anonymizedIdentityIDs = [];
 			identityIDs.forEach((cardID) => {
 				if (!(cardID > 0) || recycledIdentityIDs.has(cardID)) return;
-				const existing = room.cardIndex.get(cardID);
-				if (existing && (existing.suspended === true || room.suspendedKnownCards.has(existing))) return;
+				const existing = this._cardIndex.get(cardID);
+				if (existing && (existing.suspended === true || this._suspendedKnownCards.has(existing))) return;
 				if (existing) {
-					const releasedIdentityID = room.anonymizeLocatedIdentity(existing, "shufflePile:expiredCohortIdentity", { preservePlacement: true });
+					const releasedIdentityID = this.anonymizeLocatedIdentity(existing, "shufflePile:expiredCohortIdentity", { preservePlacement: true });
 					if (releasedIdentityID === null) {
 						if (trackerLogger.enabled !== false) trackerLogger.warn("洗牌关闭旧牌堆世代时释放暗实体身份失败", {
 							cardID,
@@ -5576,7 +9202,7 @@
 						return;
 					}
 					anonymizedIdentityIDs.push(releasedIdentityID);
-				} else if (!room.unlocatedIdentities.has(cardID)) {
+				} else if (!this._unlocatedIdentities.has(cardID)) {
 					if (trackerLogger.enabled !== false) trackerLogger.warn("洗牌关闭旧牌堆世代时身份不在 Room 分区中", { cardID });
 					return;
 				}
@@ -5594,31 +9220,27 @@
 		}
 		createDetachedSuspendedIdentity(cardID) {
 			const room = this.room;
-			if (!(cardID > 0) || room.cardIndex.has(cardID)) return null;
-			if (!room.unlocatedIdentities.has(cardID)) return null;
+			if (!(cardID > 0) || this._cardIndex.has(cardID)) return null;
+			if (!this._unlocatedIdentities.has(cardID)) return null;
 			const card = this.createKnownIdentity(cardID, true);
-			room.registerCardEntity(card);
-			room.deckIdentities.add(cardID);
-			room.cardIndex.set(cardID, card);
-			room.unlocatedIdentities.delete(cardID);
-			room.suspendedKnownCards.add(card);
+			this.registerCardEntity(card);
+			this.bindIdentity(card);
+			this._suspendedKnownCards.add(card);
 			room.counter?.addCard(card);
 			return card;
 		}
 		ensureDetachedKnownIdentity(cardID) {
 			const room = this.room;
 			if (!(cardID > 0)) return null;
-			const existing = room.cardIndex.get(cardID);
+			const existing = this._cardIndex.get(cardID);
 			if (existing) {
 				existing.confirmKnown();
-				room.resumeSuspendedKnownCard(existing);
+				this.resumeSuspendedKnownCard(existing);
 				return existing;
 			}
 			const card = this.createKnownIdentity(cardID, false);
-			room.registerDetachedKnownCard(card);
-			room.deckIdentities.add(cardID);
-			room.cardIndex.set(cardID, card);
-			room.unlocatedIdentities.delete(cardID);
+			this.registerDetachedKnownCard(card);
+			this.bindIdentity(card);
 			room.counter?.addCard(card);
 			return card;
 		}
@@ -5631,20 +9253,25 @@
 			return card;
 		}
 	};
+	function appendIntents(target, result) {
+		if (!result) return;
+		if (Array.isArray(result)) {
+			target.push(...result);
+			return;
+		}
+		target.push(result);
+	}
 	var RoomMoveEvents = class {
 		room;
-		skills = new Map();
 		plugins = new Map();
+		registrationSequence = 0;
 		legacySequence = 0;
 		constructor(room) {
 			this.room = room;
 		}
-		get skillHandlers() {
-			return this.skills;
-		}
 		get moveEventHandlers() {
 			const handlers = new Map();
-			for (const plugin of this.plugins.values()) {
+			for (const { plugin } of this.getOrderedEntries(this.plugins.values())) {
 				if (!plugin.decorateMove) continue;
 				for (const spellID of new Set(plugin.spellIDs ?? ["*"])) {
 					const registered = handlers.get(spellID);
@@ -5653,9 +9280,6 @@
 				}
 			}
 			return handlers;
-		}
-		registerSkillHandler(spellID, handler) {
-			this.skills.set(spellID, handler);
 		}
 		registerMoveEventHandler(spellID, handler) {
 			this.registerSkillPlugin({
@@ -5666,14 +9290,47 @@
 		}
 		registerSkillPlugin(plugin) {
 			if (this.plugins.has(plugin.id)) throw new Error(`技能插件重复注册: ${plugin.id}`);
-			this.plugins.set(plugin.id, plugin);
+			const isWildcard = !plugin.spellIDs || plugin.spellIDs.includes("*");
+			this.plugins.set(plugin.id, {
+				plugin,
+				order: ++this.registrationSequence,
+				isWildcard
+			});
+		}
+		getSkillMoveRules(spellID) {
+			const plugins = this.selectPlugins([spellID]);
+			return {
+				positionRule: (event) => plugins.reduce((positions, plugin) => ({
+					...positions,
+					...plugin.positionRule?.(event)
+				}), {}),
+				sameZoneShowMode: (event) => {
+					for (const plugin of plugins) {
+						const mode = plugin.sameZoneShowMode?.(event);
+						if (mode !== void 0) return mode;
+					}
+				}
+			};
+		}
+		getPileGainSelection(spellID, seatID) {
+			for (const plugin of this.selectPlugins([spellID])) {
+				const selection = plugin.pileSelectionRule?.(this.room, seatID, spellID);
+				if (selection !== void 0) return selection;
+			}
+		}
+		getOrderedEntries(entries) {
+			return [...entries].sort((left, right) => {
+				const priorityDiff = (left.plugin.priority ?? 0) - (right.plugin.priority ?? 0);
+				if (priorityDiff !== 0) return priorityDiff;
+				if (left.isWildcard !== right.isWildcard) return left.isWildcard ? -1 : 1;
+				return left.order - right.order;
+			});
 		}
 		selectPlugins(spellIDs) {
-			const plugins = [...this.plugins.values()];
-			const wildcard = plugins.filter((plugin) => !plugin.spellIDs || plugin.spellIDs.includes("*"));
-			const selected = new Set(wildcard);
-			for (const spellID of spellIDs) for (const plugin of plugins) if (plugin.spellIDs?.includes(spellID)) selected.add(plugin);
-			return [...selected];
+			const selected = new Set();
+			for (const entry of this.plugins.values()) if (entry.isWildcard) selected.add(entry);
+			for (const spellID of spellIDs) for (const entry of this.plugins.values()) if (entry.plugin.spellIDs?.includes(spellID)) selected.add(entry);
+			return this.getOrderedEntries(selected).map((entry) => entry.plugin);
 		}
 		beforeNormalizeMove(patched, raw) {
 			for (const plugin of this.selectPlugins([patched.SpellID])) if (plugin.beforeNormalizeMove?.(patched, raw, this.room) === "defer") return "defer";
@@ -5698,23 +9355,22 @@
 			}, event);
 		}
 		afterMoveCommitted(event) {
-			this.notifyPlugins(this.selectPlugins([event.protocol.SpellID, getMoveCallbackSpellID(event, event.protocol.SpellID)].filter((id) => id != null)), "afterMoveCommitted", (plugin) => plugin.afterMoveCommitted?.(event, this.room));
+			const intents = [];
+			this.notifyPlugins(this.selectPlugins([event.protocol.SpellID, getMoveCallbackSpellID(event, event.protocol.SpellID)].filter((id) => id != null)), "afterMoveCommitted", (plugin) => appendIntents(intents, plugin.afterMoveCommitted?.(event, this.room)));
+			return intents;
 		}
 		notifyCardsRevealed(cardIDs) {
 			const ids = Object.freeze([...new Set(cardIDs.filter((id) => id > 0))]);
 			if (ids.length === 0) return;
-			this.notifyPlugins(this.plugins.values(), "onCardsRevealed", (plugin) => plugin.onCardsRevealed?.(ids, this.room));
+			this.notifyPlugins(this.getOrderedEntries(this.plugins.values()).map((entry) => entry.plugin), "onCardsRevealed", (plugin) => plugin.onCardsRevealed?.(ids, this.room));
 		}
 		dispatchSkillProtocolEvent(event) {
-			const moves = [];
-			for (const plugin of this.plugins.values()) {
-				const move = plugin.onProtocolEvent?.(event, this.room);
-				if (move) moves.push(move);
-			}
-			return moves;
+			const intents = [];
+			for (const { plugin } of this.getOrderedEntries(this.plugins.values())) appendIntents(intents, plugin.onProtocolEvent?.(event, this.room));
+			return intents;
 		}
 		onDeckInitialized() {
-			this.notifyPlugins(this.plugins.values(), "onDeckInitialized", (plugin) => plugin.onDeckInitialized?.(this.room));
+			this.notifyPlugins(this.getOrderedEntries(this.plugins.values()).map((entry) => entry.plugin), "onDeckInitialized", (plugin) => plugin.onDeckInitialized?.(this.room));
 		}
 		notifyPlugins(plugins, phase, notify) {
 			for (const plugin of plugins) try {
@@ -5728,8 +9384,8 @@
 			}
 		}
 		clear() {
-			this.skills.clear();
 			this.plugins.clear();
+			this.registrationSequence = 0;
 			this.legacySequence = 0;
 		}
 	};
@@ -5800,7 +9456,7 @@
 			const knownHandCards = this.room.getPlayer(seatID)?.knownHandCards ?? [];
 			for (const card of knownHandCards) {
 				if (knownIDs.has(card.id)) continue;
-				this.room.constraints.suspendKnownCard(card, "reconnect:staleHand");
+				this.room.identity.suspendKnownCard(card, "reconnect:staleHand");
 			}
 		}
 		retireStalePlayerCards(info) {
@@ -5812,12 +9468,12 @@
 				const staleHand = card.subZone === "hand" && card.isKnown && card.seats.size === 1 && !card.hasLocationCandidates();
 				if (!staleZone && !staleHand) continue;
 				if (card.id > 0 && card.isKnown) {
-					this.room.constraints.suspendKnownCard(card, "reconnect:stalePlayerZone");
+					this.room.identity.suspendKnownCard(card, "reconnect:stalePlayerZone");
 					continue;
 				}
 				this.room.removeCardsFromConstraintGroups([card]);
-				const releasedID = this.room.releaseUnknownPlaceholderToOutside(card, "reconnect:stalePlayerZone");
-				if (releasedID !== null) this.room.pileIdentityLedger.registerAmbiguousOutsideGroup([releasedID]);
+				const releasedID = this.room.identity.releaseUnknownPlaceholderToOutside(card, "reconnect:stalePlayerZone");
+				if (releasedID !== null) this.room.identity.registerAmbiguousOutsideGroup([releasedID]);
 			}
 		}
 		restorePlayerZone(info, subZone) {
@@ -5851,7 +9507,7 @@
 		const exactCards = [];
 		const candidateCards = [];
 		const excluded = new Set(excludedCards);
-		for (const card of room.cards) {
+		for (const card of room.refreshPlayerSnapshot()) {
 			if (excluded.has(card)) continue;
 			if (card.isKnown === true || card.suspended === true) continue;
 			if (!getCardPlayerLocationCandidates(card).some((candidate) => candidate.seatID === seatID && candidate.subZone === subZone && (subZone !== "mark" || spellID === null || candidate.spellID === spellID))) continue;
@@ -5887,20 +9543,28 @@
 			this.room = room;
 		}
 		shouldPropagateRandomHandTransferCandidates({ sourceSeat, targetSeat, count, unknownCount, sourceHandTotalObserved = false, sourceHandTotalBefore = 0, sourceHandUnknownCount = 0, sourceEvent }) {
-			if (!(count > 0) || sourceSeat === null || targetSeat === null || sourceSeat === targetSeat) return false;
+			if (!hasRandomHandTransferRoute(sourceSeat, targetSeat, count)) return false;
 			if (sourceEvent?.type === "showCards") return false;
 			if (!(unknownCount > 0)) return false;
 			if (sourceHandTotalObserved) return sourceHandTotalBefore > sourceHandUnknownCount;
 			return true;
 		}
-		markRandomHandTransferCandidates({ fromSeat, targetSeat, count, sourceTotalBefore, sourceHandTotalObserved = false, sourceUnknownCount, sourceEvent, force = false }) {
-			if (!(count > 0) || fromSeat === null || targetSeat === null || fromSeat === targetSeat) return [];
+		markRandomHandTransferCandidates(options) {
+			const source = this.prepareRandomHandTransfer(options);
+			if (!source) return [];
+			const sourceCandidateCards = this.allocateRandomHandTransferSource(source);
+			if (sourceCandidateCards.length === 0) return [];
+			this.createRandomHandTransferConstraint(sourceCandidateCards, source);
+			return sourceCandidateCards;
+		}
+		prepareRandomHandTransfer({ fromSeat, targetSeat, count, sourceTotalBefore, sourceHandTotalObserved = false, sourceUnknownCount, sourceEvent, force = false }) {
+			if (fromSeat === null || targetSeat === null || !hasRandomHandTransferRoute(fromSeat, targetSeat, count)) return null;
 			const sourcePlayer = this.room.getPlayer(fromSeat);
 			const observedSourceTotal = sourceTotalBefore ?? (sourcePlayer?.hasObservedHandCount ? sourcePlayer.observedHandCount : void 0);
 			const observedUnknownCount = sourceUnknownCount ?? (sourcePlayer?.hasObservedHandCount ? sourcePlayer.unknownCardCount : void 0);
-			if (!force && (sourceHandTotalObserved || sourcePlayer?.hasObservedHandCount) && typeof observedSourceTotal === "number" && typeof observedUnknownCount === "number" && observedSourceTotal <= observedUnknownCount) return [];
+			if (!force && (sourceHandTotalObserved || sourcePlayer?.hasObservedHandCount) && typeof observedSourceTotal === "number" && typeof observedUnknownCount === "number" && observedSourceTotal <= observedUnknownCount) return null;
 			const existingSourceCards = getPlayerHandCardsBySeat(this.room, fromSeat);
-			if (!force && !(sourceHandTotalObserved || sourcePlayer?.hasObservedHandCount) && !existingSourceCards.some((card) => card.isKnown === true)) return [];
+			if (!force && !(sourceHandTotalObserved || sourcePlayer?.hasObservedHandCount) && !existingSourceCards.some((card) => card.isKnown === true)) return null;
 			if (this.room.trackingMode === "degraded" && !(sourceHandTotalObserved || sourcePlayer?.hasObservedHandCount)) {
 				const knownCards = existingSourceCards.filter((card) => card.isKnown);
 				knownCards.forEach((card) => card.addSeat(targetSeat, "randomHandTransferCandidates"));
@@ -5919,7 +9583,7 @@
 					known: false,
 					sourceEvent: sourceEvent ?? { type: "randomHandTransferCandidates" }
 				});
-				return [];
+				return null;
 			}
 			const exclusiveSourceCards = existingSourceCards.filter((card) => card.seats.size === 1);
 			const ambiguousSourceCards = existingSourceCards.filter((card) => card.seats.size > 1);
@@ -5935,7 +9599,7 @@
 					ambiguousEntityCount: ambiguousSourceCards.length,
 					reason: "insufficientSource"
 				});
-				return [];
+				return null;
 			}
 			if (exclusiveSourceCards.length > sourceTotal) {
 				if (trackerLogger.enabled !== false) trackerLogger.warn("随机手牌转移无法建立完整实体候选覆盖", {
@@ -5948,8 +9612,19 @@
 					ambiguousEntityCount: ambiguousSourceCards.length,
 					reason: "entityOverflow"
 				});
-				return [];
+				return null;
 			}
+			return {
+				existingSourceCards,
+				exclusiveSourceCards,
+				sourceTotal,
+				fromSeat,
+				targetSeat,
+				count,
+				sourceEvent
+			};
+		}
+		allocateRandomHandTransferSource({ existingSourceCards, exclusiveSourceCards, sourceTotal, fromSeat, targetSeat }) {
 			const seedSourceCards = exclusiveSourceCards.length === sourceTotal ? exclusiveSourceCards : existingSourceCards;
 			const missingEntityCount = Math.max(0, sourceTotal - seedSourceCards.length);
 			const fallbackCards = missingEntityCount > 0 ? this.room.createExternalCards([], missingEntityCount) : [];
@@ -5958,11 +9633,15 @@
 			});
 			const sourceCandidateCards = seedSourceCards.concat(fallbackCards);
 			if (exclusiveSourceCards.length === sourceTotal ? sourceCandidateCards.length !== sourceTotal : sourceCandidateCards.length < sourceTotal) return [];
-			const candidateSeats = Array.from(new Set(sourceCandidateCards.flatMap((card) => Array.from(card.seats)).concat(targetSeat)));
 			sourceCandidateCards.forEach((card) => {
 				card.addSeat(targetSeat, "randomHandTransferCandidates");
 			});
 			this.invalidateHandTransferConstraintsForCards(sourceCandidateCards, fromSeat, targetSeat);
+			return sourceCandidateCards;
+		}
+		createRandomHandTransferConstraint(sourceCandidateCards, { sourceTotal, fromSeat, targetSeat, count, sourceEvent, existingSourceCards, exclusiveSourceCards }) {
+			const candidateSeats = Array.from(new Set(sourceCandidateCards.flatMap((card) => Array.from(card.seats)).concat(targetSeat)));
+			const createdAnonymousCount = Math.max(0, sourceTotal - (exclusiveSourceCards.length === sourceTotal ? exclusiveSourceCards.length : existingSourceCards.length));
 			const fromHandKey = createLocationCandidateKey({
 				type: "player",
 				seatID: fromSeat,
@@ -5989,7 +9668,7 @@
 				sourceTotal,
 				expectedSourceSlots: sourceTotal - count,
 				expectedTargetSlots: count,
-				createdAnonymousCount: fallbackCards.length,
+				createdAnonymousCount,
 				cards: sourceCandidateCards.filter((card) => card.isKnown === true).map((card) => ({
 					id: card.id,
 					name: card.name,
@@ -5997,7 +9676,6 @@
 				})),
 				hiddenEntityCount: sourceCandidateCards.filter((card) => card.isKnown !== true).length
 			});
-			return sourceCandidateCards;
 		}
 		markStoredToHandCandidates({ fromPopupSpaceID, fromSeat, fromSpellID, toSeat, count, sourceEvent }) {
 			if (!(count > 0) || toSeat === null) return false;
@@ -6090,6 +9768,7 @@
 			const sourceCandidateCards = candidateSource ? candidateSource.cards.filter((card) => card.isKnown === true && card.location === "player" && card.subZone === "hand" && card.seats.has(fromSeat)) : getKnownHandCardsBySeat(this.room, fromSeat);
 			if (candidateSource) this.invalidateHandTransferConstraintsForCards(candidateSource.cards, candidateSource.fromSeat, fromSeat);
 			if (sourceCandidateCards.length === 0) return [];
+			if (!isPublicZoneName(toZone)) return [];
 			const candidate = createPublicCandidate(toZone, position, unknownCount);
 			sourceCandidateCards.forEach((card) => card.addPublicCandidate(candidate));
 			if (trackerLogger.enabled !== false) trackerLogger.info("手牌候选进入公共区", {
@@ -6108,8 +9787,9 @@
 		}
 		updatePublicCandidatesAfterUnknownPileReturn({ toZone, position, count }) {
 			if (toZone !== "pile" || !(count > 0)) return;
+			if (!isPublicZoneName(toZone)) return;
 			const candidate = createPublicCandidate(toZone, position, count);
-			this.room.trackedCards.filter((card) => card.publicCandidates?.some((item) => item.zone === "pile" && item.position === "top")).forEach((card) => {
+			this.room.ambiguousKnownIndex.getPublicCandidateCards().filter((card) => card.publicCandidates?.some((item) => item.zone === "pile" && item.position === "top")).forEach((card) => {
 				if (candidate.position === "top") card.removePublicCandidates((item) => item.zone === "pile" && item.position === "top");
 				card.addPublicCandidate(candidate);
 			});
@@ -6117,7 +9797,7 @@
 		propagatePublicCandidatesToHand({ fromZone, fromPosition, toZone, targetSeat, subZone, count, sourceEvent }) {
 			const position = normalizePublicPosition(fromPosition);
 			if (fromZone !== "pile" || toZone !== "player" || subZone !== "hand" || targetSeat === null || !(count > 0) || !PAIDUI_POSITIONS.includes(position)) return [];
-			const affectedCards = this.room.trackedCards.filter((card) => card.publicCandidates?.some((candidate) => candidate.zone === fromZone && candidate.position === position));
+			const affectedCards = this.room.ambiguousKnownIndex.getPublicCandidateCards().filter((card) => !this.room.pileOrder.tracks(card.id) && card.publicCandidates?.some((candidate) => candidate.zone === fromZone && candidate.position === position));
 			if (affectedCards.length === 0) return [];
 			const targetHandCandidate = {
 				type: "player",
@@ -6175,18 +9855,15 @@
 				if (!hasMatchingCard) return;
 				let groupChanged = false;
 				affectedSeats.forEach((seatID) => {
-					const locationPrefix = `${createLocationCandidateKey({
-						type: "player",
-						seatID,
-						subZone: "hand",
-						spellID: null
-					}).split(":").slice(0, -1).join(":")}:`;
-					Array.from(group.expectedSlotsByLocation.keys()).filter((key) => key.startsWith(locationPrefix)).forEach((key) => {
+					Array.from(group.expectedSlotsByLocation.keys()).filter((key) => {
+						const location = group.getExpectedLocation(key);
+						return location?.type === "player" && location.seatID === seatID && location.subZone === "hand";
+					}).forEach((key) => {
 						if (group.expectedSlotsByLocation.delete(key)) groupChanged = true;
 					});
 				});
 				if (!groupChanged) return;
-				if (group.expectedSlotsByLocation.size === 0) this.room.deleteConstraintGroup(groupID);
+				if (group.expectedSlotsByLocation.size === 0) this.room.constraintGroups.delete(groupID);
 				changed = true;
 			});
 			if (changed) this.room.markConstraintGroupsDirty("invalidateHandTransferConstraintsForCards");
@@ -6200,6 +9877,12 @@
 			spellID
 		});
 		return room.refreshPlayerSnapshot().filter((card) => card.location === "player" && card.isKnown === true && card.suspended !== true && card.getPossibleLocations().some((candidate) => createLocationCandidateKey(candidate) === markKey));
+	}
+	function hasRandomHandTransferRoute(sourceSeat, targetSeat, count) {
+		return count > 0 && sourceSeat !== null && targetSeat !== null && sourceSeat !== targetSeat;
+	}
+	function isHiddenMarkMove(context) {
+		return getMoveZone(context.to) === "player" && getMoveSubZone(context.to) === "mark" && getMoveSubZone(context.from) === "hand" && context.knownIDs.length === 0 && context.unknownCount > 0 && context.sourceHandSeat !== null && getMoveTargetSeats(context.to).length === 1;
 	}
 	var EQUIPMENT_MARK_CONTAINER_BY_MARK_SPELL_ID = new Map([{
 		equipmentCardID: 161,
@@ -6217,9 +9900,6 @@
 			cardID: container.equipmentCardID,
 			spellID: container.markSpellID
 		};
-	}
-	function isHiddenMarkMove(context) {
-		return getMoveZone(context.to) === "player" && getMoveSubZone(context.to) === "mark" && getMoveSubZone(context.from) === "hand" && context.knownIDs.length === 0 && context.unknownCount > 0 && context.sourceHandSeat !== null && getMoveTargetSeats(context.to).length === 1;
 	}
 	function resolveEquipmentContainerLocationCandidates(candidate, cardIndex, observedMarkSeat) {
 		const normalized = normalizeLocationCandidate(candidate);
@@ -6264,30 +9944,24 @@
 			observedSeat
 		};
 	}
-	var RoomMovementHiddenMarks = class {
+	var EquipmentMarks = class {
 		room;
-		constructor(room) {
+		readState;
+		refreshProjection;
+		constructor(room, readState, refreshProjection) {
 			this.room = room;
+			this.readState = readState;
+			this.refreshProjection = refreshProjection;
 		}
 		resolveEquipmentContainerLocationCandidates(candidate) {
 			return resolveEquipmentContainerLocationCandidates(candidate, this.room.cardIndex, this.room.readSkillState(HIDDEN_MARK_STATE_KEY)?.muniuMarkSeat);
-		}
-		createHiddenMarkTargetLocationCandidate({ spellID, targetSeat }) {
-			const containerCandidate = spellID === null ? null : createEquipmentContainerLocationCandidate(spellID);
-			if (containerCandidate) return containerCandidate;
-			return {
-				type: "player",
-				seatID: targetSeat,
-				subZone: "mark",
-				spellID
-			};
 		}
 		handleMuniuMarkMove(context) {
 			if (context.cardCount <= 0) return false;
 			const seatChange = getEquipmentMarkSeatChange(context);
 			if (!seatChange) return false;
 			const { markSpellID, targetSeat, transferFromSeat } = seatChange;
-			const state = this.getHiddenMarkState();
+			const state = this.readState();
 			if (state.muniuMarkSeat !== targetSeat) {
 				state.muniuMarkSeat = targetSeat;
 				this.room.markConstraintGroupsDirty("muniu:markSeat");
@@ -6298,7 +9972,7 @@
 			return true;
 		}
 		moveMuniuMarkSpace(spellID, fromSeat, targetSeat) {
-			const records = Array.from(this.getHiddenMarkState().records.values()).filter((record) => record.spellID === spellID && record.targetSeat === fromSeat);
+			const records = Array.from(this.readState().records.values()).filter((record) => record.spellID === spellID && record.targetSeat === fromSeat);
 			records.forEach((record) => this.retargetMuniuRecord(record, targetSeat));
 			const movedMarkCardIDs = [];
 			this.room.refreshPlayerSnapshot().forEach((card) => {
@@ -6325,8 +9999,7 @@
 			record.placeholderCards.forEach((card) => {
 				if (card.location === "player" && card.subZone === "mark" && card.spellID === record.spellID) card.bindCandidates([targetSeat], "mark", record.spellID, { known: false });
 			});
-			this.removeHiddenMarkConstraint(record);
-			this.applyHiddenMarkProjection(record);
+			this.refreshProjection(record);
 			if (trackerLogger.enabled !== false) trackerLogger.info("木牛流马暗标记账本更新承载座位", {
 				recordID: record.id,
 				sourceSeat: record.sourceSeat,
@@ -6336,6 +10009,42 @@
 			});
 			return true;
 		}
+	};
+	var HiddenMarkStore = class {
+		room;
+		constructor(room) {
+			this.room = room;
+		}
+		readState() {
+			return this.room.readSkillState(HIDDEN_MARK_STATE_KEY);
+		}
+		createRecord(id, input) {
+			const records = this.getHiddenMarkState().records;
+			const existing = records.get(id);
+			if (existing) return existing;
+			const record = {
+				...input,
+				id,
+				groupID: "hidden_mark_" + id,
+				cards: new Set(),
+				placeholderCards: new Set(),
+				hiddenCount: 0,
+				knownMarkMin: 0,
+				knownMarkMax: 0,
+				confirmedHandCards: new Set(),
+				confirmedMarkCards: new Set()
+			};
+			records.set(id, record);
+			return record;
+		}
+		visitRecords(visit) {
+			const state = this.readState();
+			if (!state) return;
+			for (const record of Array.from(state.records.values())) {
+				if (state.records.get(record.id) !== record) continue;
+				visit(record);
+			}
+		}
 		getHiddenMarkState() {
 			return this.room.ensureSkillState(HIDDEN_MARK_STATE_KEY, () => {
 				return {
@@ -6344,90 +10053,42 @@
 				};
 			});
 		}
-		getKnownHandCandidatesForHiddenMark(sourceSeat) {
-			return this.room.refreshPlayerSnapshot().filter((card) => card.isKnown === true && card.suspended !== true && card.seats.has(sourceSeat) && (card.subZone === "hand" && !card.locationCandidates.some((candidate) => candidate.type === "player") || card.hasLocationCandidate({
-				type: "player",
-				seatID: sourceSeat,
-				subZone: "hand",
-				spellID: null
-			})));
+		setHiddenMarkConfirmation(record, card, subZone) {
+			if (subZone === "hand" && record.confirmedMarkCards.has(card)) return;
+			const confirmed = subZone === "hand" ? record.confirmedHandCards : record.confirmedMarkCards;
+			(subZone === "hand" ? record.confirmedMarkCards : record.confirmedHandCards).delete(card);
+			confirmed.add(card);
 		}
-		getHiddenMarkLocationCandidates(card, record) {
-			const targetCandidate = this.createHiddenMarkTargetLocationCandidate(record);
-			const targetCandidateKey = createLocationCandidateKey(targetCandidate);
-			const locationCandidates = [];
-			const locationCandidateKeys = new Set();
-			const appendCandidate = (candidate) => {
-				const key = createLocationCandidateKey(candidate);
-				if (!key || key === targetCandidateKey || locationCandidateKeys.has(key)) return;
-				locationCandidateKeys.add(key);
-				locationCandidates.push(candidate);
-			};
-			getCardPlayerLocationCandidates(card).filter((candidate) => !(candidate.subZone === "mark" && candidate.spellID === record.spellID && (targetCandidate.type === "container" || candidate.seatID !== record.targetSeat))).forEach((candidate) => appendCandidate(candidate));
-			card.locationCandidates.filter((candidate) => candidate.type !== "player").forEach((candidate) => appendCandidate(candidate));
-			return [...locationCandidates, targetCandidate];
+		removeHiddenMarkConstraint(record) {
+			if (this.room.constraintGroups.delete(record.groupID)) this.room.markConstraintGroupsDirty("hiddenMark:removeConstraint");
 		}
-		canCreateHiddenMarkConstraint(record, candidateLists) {
-			const targetCandidateKey = createLocationCandidateKey(this.createHiddenMarkTargetLocationCandidate(record));
-			return candidateLists.every((candidates) => candidates.every((candidate) => candidate.type === "player" && candidate.seatID === record.sourceSeat && candidate.subZone === "hand" && candidate.spellID === null || createLocationCandidateKey(candidate) === targetCandidateKey));
+		settleHiddenMarkRecord(record, reason) {
+			if (record.confirmedHandCards.size + record.confirmedMarkCards.size < record.cards.size) return;
+			this.removeHiddenMarkConstraint(record);
+			this.getHiddenMarkState().records.delete(record.id);
 		}
-		handleHiddenMarkMove(context) {
-			if (!isHiddenMarkMove(context)) return false;
-			const sourceSeat = context.sourceHandSeat;
-			const targetSeat = getMoveTargetSeats(context.to)[0];
-			const candidateCards = this.getKnownHandCandidatesForHiddenMark(sourceSeat);
-			if (candidateCards.length === 0) return false;
-			const state = this.getHiddenMarkState();
-			const spellID = getMoveMarkSpellID(context.to) ?? null;
-			const recordKey = getEquipmentMarkRecordKey(sourceSeat, spellID) ?? [
-				sourceSeat,
-				targetSeat,
-				spellID ?? "none"
-			].join(":");
-			let record = state.records.get(recordKey);
-			if (!record) {
-				record = {
-					id: recordKey,
-					groupID: `hidden_mark_${recordKey}`,
-					sourceSeat,
-					targetSeat,
-					spellID,
-					cards: new Set(),
-					placeholderCards: new Set(),
-					hiddenCount: 0,
-					knownMarkMin: 0,
-					knownMarkMax: 0,
-					confirmedHandCards: new Set(),
-					confirmedMarkCards: new Set(),
-					sourceEvent: context.sourceEvent ?? { type: "hiddenMarkCandidates" }
-				};
-				state.records.set(recordKey, record);
-			}
-			this.retargetMuniuRecord(record, targetSeat);
-			candidateCards.forEach((card) => {
-				record.cards.add(card);
-				record.confirmedHandCards.delete(card);
-			});
-			const knownMarkMin = Math.max(0, context.unknownCount - context.sourceHandUnknownCount);
-			const knownMarkMax = Math.min(context.unknownCount, candidateCards.length);
-			record.hiddenCount += context.unknownCount;
-			record.knownMarkMin += knownMarkMin;
-			record.knownMarkMax += knownMarkMax;
-			record.sourceEvent = context.sourceEvent ?? record.sourceEvent;
-			context.skipUnknownMovement = true;
-			this.applyHiddenMarkProjection(record);
-			this.moveHiddenMarkPlaceholders(context, record);
-			if (trackerLogger.enabled !== false) trackerLogger.info("手牌暗置标记区候选记录", {
-				sourceSeat,
-				targetSeat,
-				spellID,
-				hiddenCount: context.unknownCount,
-				candidateCardIDs: candidateCards.map((card) => card.id),
-				knownMarkMin,
-				knownMarkMax,
-				exact: record.knownMarkMin === record.knownMarkMax
-			});
-			return true;
+	};
+	function createHiddenMarkTargetLocationCandidate({ spellID, targetSeat }) {
+		return (spellID === null ? null : createEquipmentContainerLocationCandidate(spellID)) ?? {
+			type: "player",
+			seatID: targetSeat,
+			subZone: "mark",
+			spellID
+		};
+	}
+	var HiddenMarkPlaceholders = class {
+		room;
+		store;
+		recordsByPlaceholder = new WeakMap();
+		constructor(room, store) {
+			this.room = room;
+			this.store = store;
+		}
+		trackPlaceholder(record, card) {
+			record.placeholderCards.add(card);
+			const records = this.recordsByPlaceholder.get(card) ?? new Set();
+			records.add(record);
+			this.recordsByPlaceholder.set(card, records);
 		}
 		moveHiddenMarkPlaceholders(context, record) {
 			const count = context.unknownCount;
@@ -6437,7 +10098,7 @@
 			this.room.removeCardsFromConstraintGroups(placeholderCards);
 			placeholderCards.forEach((card) => {
 				card.bindCandidates([record.targetSeat], "mark", record.spellID, { known: false });
-				record.placeholderCards.add(card);
+				this.trackPlaceholder(record, card);
 			});
 			context.movedUnknownCards.push(...placeholderCards);
 			if (trackerLogger.enabled !== false) trackerLogger.debug("手牌暗置标记区占位移动", {
@@ -6450,7 +10111,7 @@
 			return placeholderCards;
 		}
 		findHiddenMarkSourcePlaceholder(card, sourceCards) {
-			const state = this.room.readSkillState(HIDDEN_MARK_STATE_KEY);
+			const state = this.store.readState();
 			if (!state) return null;
 			for (const record of state.records.values()) {
 				if (!record.cards.has(card)) continue;
@@ -6460,11 +10121,10 @@
 			return null;
 		}
 		removeHiddenMarkPlaceholder(card) {
-			const state = this.room.readSkillState(HIDDEN_MARK_STATE_KEY);
-			if (!state?.records?.size) return;
-			state.records.forEach((record) => {
-				record.placeholderCards?.delete(card);
-			});
+			const records = this.recordsByPlaceholder.get(card);
+			if (!records) return;
+			records.forEach((record) => record.placeholderCards.delete(card));
+			this.recordsByPlaceholder.delete(card);
 		}
 		clearHiddenMarkPlaceholdersForObservedSnapshot(record, observedCards) {
 			const clearedPlaceholderIDs = [];
@@ -6477,7 +10137,7 @@
 				if (!(card.location === "player" && card.subZone === "mark" && card.spellID === record.spellID)) return;
 				this.room.removeCardsFromConstraintGroups([card]);
 				const placeholderCardID = card.id;
-				this.room.releaseUnknownPlaceholderToOutside(card, "clearHiddenMarkPlaceholdersForObservedSnapshot");
+				this.room.identity.releaseUnknownPlaceholderToOutside(card, "clearHiddenMarkPlaceholdersForObservedSnapshot");
 				clearedPlaceholderIDs.push(placeholderCardID);
 			});
 			return clearedPlaceholderIDs;
@@ -6486,7 +10146,7 @@
 			const materialized = [];
 			const pendingIDs = getPositiveIDs(identityIDs).filter((id) => !this.room.cardIndex.has(id) && this.room.unlocatedIdentities.has(id));
 			if (pendingIDs.length === 0) return materialized;
-			const placeholders = Array.from(record.placeholderCards ?? []).filter((card) => card.isAnonymous && card.location === "player" && card.subZone === "mark" && card.spellID === record.spellID);
+			const placeholders = Array.from(record.placeholderCards ?? []).filter((card) => isLiveHiddenMarkPlaceholder(card, record));
 			pendingIDs.forEach((cardID) => {
 				const placeholder = placeholders.shift();
 				if (!placeholder) return;
@@ -6515,27 +10175,8 @@
 			}
 			return materialized;
 		}
-		bindConfirmedMarkCardToMarkSpace(record, card, reason) {
-			if (!(card.id > 0)) return false;
-			const candidate = this.createHiddenMarkTargetLocationCandidate(record);
-			let changed = false;
-			card.confirmKnown();
-			if (candidate.type === "container") {
-				if (card.location === "player" && !card.hasLocationCandidate(candidate)) {
-					const next = [...card.locationCandidates, candidate];
-					changed = card.setLocationCandidates(next, reason) || changed;
-				}
-			} else if (candidate.type === "player") {
-				if (card.subZone !== "mark" || card.spellID !== record.spellID) changed = card.resolveLocationCandidate(candidate, reason) || changed;
-			}
-			changed = this.reconcileMarkSpace(record, reason) || changed;
-			return changed;
-		}
-		isLiveHiddenMarkPlaceholder(card, record) {
-			return card.isAnonymous && card.location === "player" && card.subZone === "mark" && card.spellID === record.spellID;
-		}
 		reconcileMarkSpace(record, reason) {
-			const livePlaceholders = Array.from(record.placeholderCards ?? []).filter((card) => this.isLiveHiddenMarkPlaceholder(card, record));
+			const livePlaceholders = Array.from(record.placeholderCards ?? []).filter((card) => isLiveHiddenMarkPlaceholder(card, record));
 			const confirmedMarkSlotUsers = Array.from(record.confirmedMarkCards).filter((card) => this.occupiesHiddenMarkSlot(card, record)).length;
 			const overflow = livePlaceholders.length + confirmedMarkSlotUsers - record.hiddenCount;
 			if (overflow <= 0) return false;
@@ -6577,22 +10218,65 @@
 		occupiesHiddenMarkSlot(card, record) {
 			if (!(card.id > 0)) return false;
 			if (card.location === "player" && card.subZone === "mark" && card.spellID === record.spellID) return true;
-			const candidate = this.createHiddenMarkTargetLocationCandidate(record);
+			const candidate = createHiddenMarkTargetLocationCandidate(record);
 			return candidate.type === "container" && card.hasLocationCandidate(candidate);
 		}
 		replaceHiddenMarkPlaceholder(previousCard, nextCard) {
-			const state = this.room.readSkillState(HIDDEN_MARK_STATE_KEY);
-			if (!state?.records?.size) return;
-			state.records.forEach((record) => {
-				if (record.placeholderCards?.delete(previousCard)) record.placeholderCards.add(nextCard);
+			const state = this.store.readState();
+			const records = this.recordsByPlaceholder.get(previousCard);
+			if (!state || !records) return;
+			records.forEach((record) => {
+				if (record.placeholderCards.delete(previousCard) && state.records.get(record.id) === record) this.trackPlaceholder(record, nextCard);
 			});
+			this.recordsByPlaceholder.delete(previousCard);
 		}
-		removeHiddenMarkConstraint(record) {
-			if (this.room.deleteConstraintGroup(record.groupID)) this.room.markConstraintGroupsDirty("hiddenMark:removeConstraint");
+	};
+	function isLiveHiddenMarkPlaceholder(card, record) {
+		return card.isAnonymous && card.location === "player" && card.subZone === "mark" && card.spellID === record.spellID;
+	}
+	var HiddenMarkResolver = class {
+		room;
+		store;
+		placeholders;
+		retargetRecord;
+		constructor(room, store, placeholders, retargetRecord) {
+			this.room = room;
+			this.store = store;
+			this.placeholders = placeholders;
+			this.retargetRecord = retargetRecord;
+		}
+		retargetMuniuRecord(record, targetSeat) {
+			return this.retargetRecord(record, targetSeat);
+		}
+		finishRecord(record, reason) {
+			this.applyHiddenMarkProjection(record);
+			this.store.settleHiddenMarkRecord(record, reason);
+		}
+		getHiddenMarkLocationCandidates(card, record) {
+			const targetCandidate = createHiddenMarkTargetLocationCandidate(record);
+			const targetCandidateKey = createLocationCandidateKey(targetCandidate);
+			const locationCandidates = [];
+			const locationCandidateKeys = new Set();
+			const appendCandidate = (candidate) => {
+				const key = createLocationCandidateKey(candidate);
+				if (!key || key === targetCandidateKey || locationCandidateKeys.has(key)) return;
+				locationCandidateKeys.add(key);
+				locationCandidates.push(candidate);
+			};
+			getCardPlayerLocationCandidates(card).filter((candidate) => !(candidate.subZone === "mark" && candidate.spellID === record.spellID && (targetCandidate.type === "container" || candidate.seatID !== record.targetSeat))).forEach((candidate) => appendCandidate(candidate));
+			card.locationCandidates.filter((candidate) => candidate.type !== "player").forEach((candidate) => appendCandidate(candidate));
+			return [...locationCandidates, targetCandidate];
+		}
+		canCreateHiddenMarkConstraint(record, candidateLists) {
+			const targetCandidateKey = createLocationCandidateKey(createHiddenMarkTargetLocationCandidate(record));
+			return candidateLists.every((candidates) => candidates.every((candidate) => candidate.type === "player" && candidate.seatID === record.sourceSeat && candidate.subZone === "hand" && candidate.spellID === null || createLocationCandidateKey(candidate) === targetCandidateKey));
 		}
 		applyHiddenMarkProjection(record) {
 			const activeCards = Array.from(record.cards).filter((card) => card.location === "player" && card.isKnown === true && !record.confirmedHandCards.has(card) && !record.confirmedMarkCards.has(card));
-			if (activeCards.length === 0) return false;
+			if (activeCards.length === 0) {
+				this.store.removeHiddenMarkConstraint(record);
+				return false;
+			}
 			let changed = false;
 			const candidateLists = activeCards.map((card) => this.getHiddenMarkLocationCandidates(card, record));
 			const canCreateConstraint = this.canCreateHiddenMarkConstraint(record, candidateLists);
@@ -6604,7 +10288,7 @@
 		}
 		syncHiddenMarkConstraint(record, activeCards, canCreateConstraint) {
 			if (!canCreateConstraint) {
-				this.removeHiddenMarkConstraint(record);
+				this.store.removeHiddenMarkConstraint(record);
 				return false;
 			}
 			const remainingMarkMin = Math.max(0, Math.min(activeCards.length, record.knownMarkMin - record.confirmedMarkCards.size));
@@ -6615,7 +10299,8 @@
 				subZone: "hand",
 				spellID: null
 			};
-			const markCandidate = this.createHiddenMarkTargetLocationCandidate(record);
+			const markCandidate = createHiddenMarkTargetLocationCandidate(record);
+			this.store.removeHiddenMarkConstraint(record);
 			this.room.createConstraintGroup({
 				id: record.groupID,
 				cards: activeCards,
@@ -6632,18 +10317,26 @@
 			});
 			return true;
 		}
+		bindConfirmedMarkCardToMarkSpace(record, card, reason, exact = false) {
+			if (!(card.id > 0)) return false;
+			const candidate = createHiddenMarkTargetLocationCandidate(record);
+			let changed = false;
+			card.confirmKnown();
+			if (candidate.type === "container") {
+				const candidates = exact ? [candidate] : card.hasLocationCandidate(candidate) ? card.locationCandidates : [...card.locationCandidates, candidate];
+				changed = card.setLocationCandidates(candidates, reason) || changed;
+			} else if (exact || card.subZone !== "mark" || card.spellID !== record.spellID) changed = card.resolveLocationCandidate(candidate, reason) || changed;
+			changed = this.placeholders.reconcileMarkSpace(record, reason) || changed;
+			return changed;
+		}
 		resolveHiddenMarkCandidatesFromFullHandReveal(context) {
-			const state = this.room.readSkillState(HIDDEN_MARK_STATE_KEY);
-			if (!state?.records?.size) return false;
+			if (!this.store.readState()?.records?.size) return false;
 			const seat = context.sourceHandSeat;
 			if (seat === null || getMoveSubZone(context.from) !== "hand") return false;
 			if (!(context.sourceHandTotalObserved && context.unknownCount === 0 && context.knownIDs.length > 0 && context.knownIDs.length === context.cardCount && context.cardCount === context.sourceHandTotalBefore)) return false;
 			const revealedIDs = new Set(context.knownIDs);
 			let changed = false;
-			const records = [];
-			state.records.forEach((record) => records.push(record));
-			records.forEach((record) => {
-				if (state.records.get(record.id) !== record) return;
+			this.store.visitRecords((record) => {
 				if (record.sourceSeat !== seat) return;
 				if (record.confirmedMarkCards.size >= record.knownMarkMax) return;
 				const strandedCandidates = Array.from(record.cards).filter((card) => {
@@ -6656,35 +10349,20 @@
 				});
 				strandedCandidates.forEach((card) => {
 					if (record.confirmedMarkCards.size >= record.knownMarkMax) return;
-					const candidate = this.createHiddenMarkTargetLocationCandidate(record);
-					card.confirmKnown();
-					if (candidate.type === "container") card.setLocationCandidates([candidate], "hiddenMark:fullHandReveal");
-					else card.resolveLocationCandidate(candidate, "hiddenMark:fullHandReveal");
-					this.setHiddenMarkConfirmation(record, card, "mark");
+					this.store.setHiddenMarkConfirmation(record, card, "mark");
+					this.bindConfirmedMarkCardToMarkSpace(record, card, "hiddenMark:fullHandReveal", true);
 					changed = true;
-					if (trackerLogger.enabled !== false) trackerLogger.info("整手完整揭示反向收敛木马候选", {
-						spellID: record.spellID,
-						sourceSeat: record.sourceSeat,
-						targetSeat: record.targetSeat,
-						cardID: card.id,
-						revealedIDs: context.knownIDs,
-						confirmedMarkCount: record.confirmedMarkCards.size,
-						placeholderCount: record.placeholderCards.size
-					});
 				});
-				if (strandedCandidates.length > 0) changed = this.reconcileMarkSpace(record, "hiddenMark:fullHandReveal") || changed;
-				this.settleHiddenMarkRecord(record, "fullHandReveal");
+				if (strandedCandidates.length > 0) changed = this.placeholders.reconcileMarkSpace(record, "hiddenMark:fullHandReveal") || changed;
+				this.finishRecord(record, "fullHandReveal");
+				return false;
 			});
 			return changed;
 		}
 		resolveHiddenMarkCandidateFromMove(card, context) {
-			const state = this.room.readSkillState(HIDDEN_MARK_STATE_KEY);
-			if (!state?.records?.size) return false;
+			if (!this.store.readState()?.records?.size) return false;
 			let changed = false;
-			const records = [];
-			state.records.forEach((record) => records.push(record));
-			records.forEach((record) => {
-				if (state.records.get(record.id) !== record) return;
+			this.store.visitRecords((record) => {
 				if (!record.cards.has(card)) return;
 				if (getMoveSubZone(context.from) === "mark") {
 					const moveSpellID = getMoveMarkSpellID(context.from);
@@ -6696,22 +10374,8 @@
 						if (!getEquipmentMarkContainerByMarkSpellID(record.spellID)) return;
 						this.retargetMuniuRecord(record, moveMarkSeat);
 					}
-					const candidate = this.createHiddenMarkTargetLocationCandidate(record);
-					this.setHiddenMarkConfirmation(record, card, "mark");
-					changed = this.bindConfirmedMarkCardToMarkSpace(record, card, "hiddenMark:confirmedMark") || changed;
-					if (candidate.type === "container" && card.hasLocationCandidate(candidate)) changed = card.setLocationCandidates([candidate], "hiddenMark:confirmedMark") || changed;
-					else if (card.hasLocationCandidate(candidate)) changed = card.resolveLocationCandidate(candidate, "hiddenMark:confirmedMark") || changed;
-					if (trackerLogger.enabled !== false) trackerLogger.info("手牌暗置标记区候选确认进标记", {
-						spellID: record.spellID,
-						sourceSeat: record.sourceSeat,
-						targetSeat: record.targetSeat,
-						cardID: card.id,
-						fromSubZone: getMoveSubZone(context.from),
-						fromSpellID: getMoveMarkSpellID(context.from),
-						confirmedMarkCount: record.confirmedMarkCards.size,
-						confirmedHandCount: record.confirmedHandCards.size,
-						placeholderCount: record.placeholderCards.size
-					});
+					this.store.setHiddenMarkConfirmation(record, card, "mark");
+					changed = this.bindConfirmedMarkCardToMarkSpace(record, card, "hiddenMark:confirmedMark", true) || changed;
 				} else if (getMoveSubZone(context.from) === "hand") {
 					const moveHandSeat = getMoveSeat(context.from) !== null ? getMoveSeat(context.from) : record.sourceSeat;
 					if (moveHandSeat !== record.sourceSeat) return;
@@ -6721,29 +10385,16 @@
 						subZone: "hand",
 						spellID: null
 					};
-					this.setHiddenMarkConfirmation(record, card, "hand");
+					this.store.setHiddenMarkConfirmation(record, card, "hand");
 					if (card.hasLocationCandidate(candidate)) changed = card.resolveLocationCandidate(candidate, "hiddenMark:confirmedHand") || changed;
-					if (trackerLogger.enabled !== false) trackerLogger.info("手牌暗置标记区候选确认回手牌", {
-						spellID: record.spellID,
-						sourceSeat: record.sourceSeat,
-						targetSeat: record.targetSeat,
-						cardID: card.id,
-						fromSubZone: getMoveSubZone(context.from),
-						confirmedMarkCount: record.confirmedMarkCards.size,
-						confirmedHandCount: record.confirmedHandCards.size,
-						placeholderCount: record.placeholderCards.size
-					});
 				}
-				this.settleHiddenMarkRecord(record, "move");
+				this.finishRecord(record, "move");
+				return false;
 			});
 			return changed;
 		}
-		getObservedEquipmentMarkSnapshot(context) {
-			return getObservedEquipmentMarkSnapshot(context);
-		}
 		resolveHiddenMarkCandidatesFromObservedMarkSnapshot(context) {
-			const state = this.room.readSkillState(HIDDEN_MARK_STATE_KEY);
-			if (!state?.records?.size) return false;
+			if (!this.store.readState()?.records?.size) return false;
 			const snapshot = getObservedEquipmentMarkSnapshot(context);
 			if (!snapshot || context.cardCount <= 0) return false;
 			const { markSpellID, observedSeat } = snapshot;
@@ -6752,13 +10403,12 @@
 			const observedCardIDs = new Set(context.knownIDs);
 			const resolvedHandCardIDs = [];
 			const clearedPlaceholderIDs = [];
-			Array.from(state.records.values()).forEach((record) => {
-				if (state.records.get(record.id) !== record) return;
+			this.store.visitRecords((record) => {
 				if (record.spellID !== markSpellID) return;
-				const targetCandidate = this.createHiddenMarkTargetLocationCandidate(record);
+				const targetCandidate = createHiddenMarkTargetLocationCandidate(record);
 				if (targetCandidate.type !== "container") return;
 				if (record.targetSeat !== observedSeat) changed = this.retargetMuniuRecord(record, observedSeat) || changed;
-				const materialized = this.materializeUnlocatedIdentitiesOntoMarkPlaceholders(record, context.knownIDs, "hiddenMark:observedContainerSnapshot");
+				const materialized = this.placeholders.materializeUnlocatedIdentitiesOntoMarkPlaceholders(record, context.knownIDs, "hiddenMark:observedContainerSnapshot");
 				if (materialized.length > 0) {
 					materialized.forEach(({ cardID }) => {
 						const card = this.room.cardIndex.get(cardID);
@@ -6769,7 +10419,7 @@
 					});
 					changed = true;
 				}
-				const clearedRecordPlaceholderIDs = this.clearHiddenMarkPlaceholdersForObservedSnapshot(record, observedCards);
+				const clearedRecordPlaceholderIDs = this.placeholders.clearHiddenMarkPlaceholdersForObservedSnapshot(record, observedCards);
 				if (clearedRecordPlaceholderIDs.length > 0) {
 					clearedPlaceholderIDs.push(...clearedRecordPlaceholderIDs);
 					changed = true;
@@ -6780,51 +10430,128 @@
 					if (!record.cards.has(card) && !materialized.some((item) => item.cardID === cardID)) return;
 					record.cards.add(card);
 					if (record.confirmedMarkCards.has(card)) return;
-					this.setHiddenMarkConfirmation(record, card, "mark");
+					this.store.setHiddenMarkConfirmation(record, card, "mark");
 					changed = this.bindConfirmedMarkCardToMarkSpace(record, card, "hiddenMark:observedContainerSnapshot:mark") || changed;
 				});
 				record.cards.forEach((card) => {
 					if (observedCards.has(card) || observedCardIDs.has(card.id) || record.confirmedMarkCards.has(card)) return;
-					this.setHiddenMarkConfirmation(record, card, "hand");
+					this.store.setHiddenMarkConfirmation(record, card, "hand");
 					if (card.hasLocationCandidate(targetCandidate)) {
 						changed = card.removeLocationCandidate(targetCandidate, "hiddenMark:observedContainerSnapshot") || changed;
 						resolvedHandCardIDs.push(card.id);
 					}
 				});
-				this.removeHiddenMarkConstraint(record);
-				changed = this.applyHiddenMarkProjection(record) || changed;
-				this.settleHiddenMarkRecord(record, "observedContainerSnapshot");
-			});
-			if (trackerLogger.enabled !== false) trackerLogger.info("手牌暗置标记区候选按可见装备容器快照收敛", {
-				spellID: markSpellID,
-				targetSeat: observedSeat,
-				visibleCardIDs: context.knownIDs,
-				resolvedHandCardIDs,
-				clearedPlaceholderIDs,
-				knownCardCount: context.knownCards.length,
-				knownIDs: context.knownIDs
+				this.finishRecord(record, "observedContainerSnapshot");
+				return false;
 			});
 			return changed;
 		}
-		setHiddenMarkConfirmation(record, card, subZone) {
-			const confirmed = subZone === "hand" ? record.confirmedHandCards : record.confirmedMarkCards;
-			(subZone === "hand" ? record.confirmedMarkCards : record.confirmedHandCards).delete(card);
-			confirmed.add(card);
-		}
-		settleHiddenMarkRecord(record, reason) {
-			if (record.confirmedHandCards.size + record.confirmedMarkCards.size < record.cards.size) return;
-			if (trackerLogger.enabled !== false) trackerLogger.info("手牌暗置标记区候选账本结清", {
-				spellID: record.spellID,
-				sourceSeat: record.sourceSeat,
-				targetSeat: record.targetSeat,
-				reason,
-				confirmedMarkCardIDs: Array.from(record.confirmedMarkCards, (card) => card.id),
-				confirmedHandCardIDs: Array.from(record.confirmedHandCards, (card) => card.id),
-				remainingPlaceholderCount: record.placeholderCards.size
+	};
+	var RoomMovementHiddenMarks = class {
+		room;
+		store;
+		placeholders;
+		equipment;
+		resolver;
+		constructor(room) {
+			this.room = room;
+			this.store = new HiddenMarkStore(room);
+			this.placeholders = new HiddenMarkPlaceholders(room, this.store);
+			this.equipment = new EquipmentMarks(room, () => this.store.getHiddenMarkState(), (record) => {
+				this.store.removeHiddenMarkConstraint(record);
+				this.resolver.applyHiddenMarkProjection(record);
 			});
-			this.getHiddenMarkState().records.delete(record.id);
+			this.resolver = new HiddenMarkResolver(room, this.store, this.placeholders, (record, seat) => this.equipment.retargetMuniuRecord(record, seat));
+		}
+		getKnownHandCandidatesForHiddenMark(sourceSeat) {
+			return this.room.refreshPlayerSnapshot().filter((card) => card.isKnown === true && card.suspended !== true && card.seats.has(sourceSeat) && (card.subZone === "hand" && !card.locationCandidates.some((candidate) => candidate.type === "player") || card.hasLocationCandidate({
+				type: "player",
+				seatID: sourceSeat,
+				subZone: "hand",
+				spellID: null
+			})));
+		}
+		handleHiddenMarkMove(context) {
+			if (!isHiddenMarkMove(context)) return false;
+			const sourceSeat = context.sourceHandSeat;
+			const targetSeat = getMoveTargetSeats(context.to)[0];
+			const candidateCards = this.getKnownHandCandidatesForHiddenMark(sourceSeat);
+			if (candidateCards.length === 0) return false;
+			const spellID = getMoveMarkSpellID(context.to) ?? null;
+			const recordKey = getEquipmentMarkRecordKey(sourceSeat, spellID) ?? [
+				sourceSeat,
+				targetSeat,
+				spellID ?? "none"
+			].join(":");
+			const record = this.store.createRecord(recordKey, {
+				sourceSeat,
+				targetSeat,
+				spellID,
+				sourceEvent: context.sourceEvent ?? { type: "hiddenMarkCandidates" }
+			});
+			this.equipment.retargetMuniuRecord(record, targetSeat);
+			candidateCards.forEach((card) => {
+				record.cards.add(card);
+				record.confirmedHandCards.delete(card);
+			});
+			const knownMarkMin = Math.max(0, context.unknownCount - context.sourceHandUnknownCount);
+			const knownMarkMax = Math.min(context.unknownCount, candidateCards.length);
+			record.hiddenCount += context.unknownCount;
+			record.knownMarkMin += knownMarkMin;
+			record.knownMarkMax += knownMarkMax;
+			record.sourceEvent = context.sourceEvent ?? record.sourceEvent;
+			context.skipUnknownMovement = true;
+			this.resolver.applyHiddenMarkProjection(record);
+			this.placeholders.moveHiddenMarkPlaceholders(context, record);
+			return true;
 		}
 	};
+	function restorePublicSourceSlot(room, card, placeholder, oldLocation, keepPreviousPosition = false) {
+		const zone = room.zones.get(oldLocation);
+		const oldZoneCardCount = zone?.cards.length ?? null;
+		const oldZoneHasKnownCard = zone?.cards.includes(card) ?? false;
+		if (oldLocation === "suspended") {
+			placeholder.id;
+			room.identity.releaseUnknownPlaceholderToOutside(placeholder, "restoreUnknownPlaceholderToPreviousPublicLocation:suspended");
+			return;
+		}
+		if (zone) {
+			if (keepPreviousPosition) {
+				placeholder.moveToPublicZone(oldLocation);
+				zone.replaceCard(card, placeholder);
+				return;
+			}
+			zone.removeCard(card);
+			if (oldLocation === "pile") insertUnknownPlaceholderIntoPile(zone, placeholder);
+			else zone.add(placeholder, POSITION_TOP);
+			return;
+		}
+		const placeholderCardID = placeholder.id;
+		const releasedIdentityID = room.identity.releaseUnknownPlaceholderToOutside(placeholder, "restoreUnknownPlaceholderToPreviousPublicLocation:missingZone");
+		if (trackerLogger.enabled !== false) trackerLogger.warn("占位置换未回补公共区，已将占位移出追踪区", {
+			knownCardID: card.id,
+			placeholderCardID,
+			releasedIdentityID,
+			oldLocation,
+			keepPreviousPosition,
+			oldZoneCardCount,
+			oldZoneCardCountAfter: null,
+			oldZoneHasKnownCard
+		});
+	}
+	function insertUnknownPlaceholderIntoPile(zone, placeholder) {
+		const pileCards = zone.cards;
+		let knownTopCount = 0;
+		for (let i = pileCards.length - 1; i >= 0; i -= 1) if (pileCards[i]?.isKnown === true) knownTopCount += 1;
+		else break;
+		if (knownTopCount === 0 || knownTopCount === pileCards.length) {
+			zone.add(placeholder, POSITION_TOP);
+			return;
+		}
+		const knownTopCards = zone.remove(knownTopCount, POSITION_TOP);
+		zone.add(placeholder, POSITION_TOP);
+		zone.add([...knownTopCards].reverse(), POSITION_TOP);
+	}
 	var RoomMovementSources = class {
 		room;
 		hiddenMarks;
@@ -6834,14 +10561,6 @@
 		}
 		takeCardsFromPublicZone(count, zoneID = "pile", position = POSITION_TOP) {
 			return this.room.getPublicZone(zoneID)?.remove(count, position) ?? [];
-		}
-		takeUnknownCardsFromPublicZone(count, zoneID = "pile", position = POSITION_TOP) {
-			const sourceZone = this.room.getPublicZone(zoneID);
-			if (!sourceZone || count <= 0) return [];
-			const hiddenCards = sourceZone.cards.filter((card) => card.isKnown !== true);
-			const selected = position === 0 ? hiddenCards.slice(0, count) : hiddenCards.slice(-count).reverse();
-			selected.forEach((card) => sourceZone.removeCard(card));
-			return selected;
 		}
 		takeSpecificSourceCards(cards = [], count, fallback = {}) {
 			const uniqueCards = Array.from(new Set(cards)).filter(Boolean).slice(0, count);
@@ -6903,7 +10622,7 @@
 		}
 		isCardInPublicSource(card, context) {
 			const fromZone = getMoveZone(context.from);
-			return (typeof fromZone === "string" ? this.room.zones.get(fromZone) : void 0)?.cards.includes(card) === true;
+			return (fromZone !== null && isPublicZoneName(fromZone) ? this.room.zones.get(fromZone) : void 0)?.cards.includes(card) === true;
 		}
 		findUnknownStoredSourcePlaceholder(context, excludeCard = null) {
 			const fromSeat = getMoveSeat(context.from);
@@ -6964,7 +10683,6 @@
 			card.subZone = fromSubZone;
 			card.spellID = fromSubZone === "mark" ? this.getSourceSpellID(context) : null;
 			card.setSeats([fromSeat], "alignVisibleSubZoneTransfer");
-			this.room.markCounterDirty(card);
 			this.room.notifyCardChanged(card, {
 				type: "card-bound",
 				subZone: fromSubZone,
@@ -6982,8 +10700,8 @@
 			});
 			return true;
 		}
-		swapKnownCardWithPlayerSourcePlaceholder(card, context) {
-			const placeholder = this.findUnknownStoredSourcePlaceholder(context, card);
+		swapKnownCardWithPlayerSourcePlaceholder(card, context, sourcePlaceholder) {
+			const placeholder = sourcePlaceholder ?? this.findUnknownStoredSourcePlaceholder(context, card);
 			if (!placeholder) return null;
 			const fromSeat = getMoveSeat(context.from);
 			const fromSubZone = getMoveSubZone(context.from);
@@ -7032,77 +10750,24 @@
 				spaceID: oldPopupSpaceID
 			});
 			else if (oldLocation === "player") placeholder.bindCandidates(oldSeats, oldSubZone, oldSpellID);
-			else this.restoreUnknownPlaceholderToPreviousPublicLocation(card, placeholder, oldLocation, keepPlaceholderAtPreviousPublicPosition);
+			else restorePublicSourceSlot(this.room, card, placeholder, oldLocation, keepPlaceholderAtPreviousPublicPosition);
 			this.hiddenMarks.removeHiddenMarkPlaceholder(placeholder);
 			return placeholder;
-		}
-		restoreUnknownPlaceholderToPreviousPublicLocation(card, placeholder, oldLocation, keepPreviousPosition = false) {
-			const zone = this.room.zones.get(oldLocation);
-			const oldZoneCardCount = zone?.cards.length ?? null;
-			const oldZoneHasKnownCard = zone?.cards.includes(card) ?? false;
-			if (oldLocation === "suspended") {
-				const placeholderCardID = placeholder.id;
-				const releasedIdentityID = this.room.releaseUnknownPlaceholderToOutside(placeholder, "restoreUnknownPlaceholderToPreviousPublicLocation:suspended");
-				if (trackerLogger.enabled !== false) trackerLogger.debug("暂停追踪来源占位置换后移出占位", {
-					knownCardID: card.id,
-					placeholderCardID,
-					releasedIdentityID,
-					oldLocation,
-					keepPreviousPosition
-				});
-				return;
-			}
-			if (zone) {
-				if (keepPreviousPosition) {
-					placeholder.moveToPublicZone(oldLocation);
-					zone.replaceCard(card, placeholder);
-					return;
-				}
-				zone.removeCard(card);
-				if (oldLocation === "pile") this.insertUnknownPlaceholderIntoPile(zone, placeholder);
-				else zone.add(placeholder, POSITION_TOP);
-				return;
-			}
-			const placeholderCardID = placeholder.id;
-			const releasedIdentityID = this.room.releaseUnknownPlaceholderToOutside(placeholder, "restoreUnknownPlaceholderToPreviousPublicLocation:missingZone");
-			if (trackerLogger.enabled !== false) trackerLogger.warn("占位置换未回补公共区，已将占位移出追踪区", {
-				knownCardID: card.id,
-				placeholderCardID,
-				releasedIdentityID,
-				oldLocation,
-				keepPreviousPosition,
-				oldZoneCardCount,
-				oldZoneCardCountAfter: null,
-				oldZoneHasKnownCard
-			});
 		}
 		hasPublicCandidateAt(card, zoneID) {
 			if (!this.room.zones.has(zoneID)) return false;
 			return card.locationCandidates.some((candidate) => candidate.type === "public" && candidate.zone === zoneID);
 		}
-		insertUnknownPlaceholderIntoPile(zone, placeholder) {
-			const pileCards = zone.cards;
-			let knownTopCount = 0;
-			for (let i = pileCards.length - 1; i >= 0; i -= 1) if (pileCards[i]?.isKnown === true) knownTopCount += 1;
-			else break;
-			if (knownTopCount === 0 || knownTopCount === pileCards.length) {
-				zone.add(placeholder, POSITION_TOP);
-				return;
-			}
-			const knownTopCards = zone.remove(knownTopCount, POSITION_TOP);
-			zone.add(placeholder, POSITION_TOP);
-			zone.add([...knownTopCards].reverse(), POSITION_TOP);
-		}
 		swapKnownCardWithPublicSourcePlaceholder(card, context) {
 			const fromZone = getMoveZone(context.from);
 			const fromPosition = getMovePosition(context.from);
-			const sourceZone = typeof fromZone === "string" ? this.room.zones.get(fromZone) : void 0;
+			const sourceZone = fromZone !== null && isPublicZoneName(fromZone) ? this.room.zones.get(fromZone) : void 0;
 			if (!sourceZone || sourceZone.cards.includes(card) || card.suspended === true) return null;
 			const previousPublicZoneEntry = Array.from(this.room.zones.entries()).find(([, zone]) => {
 				return zone.cards.includes(card);
 			});
 			if (!(card.location === "player" || card.location === "popup") && !previousPublicZoneEntry) return null;
-			const replacement = this.takeCardsFromPublicZone(1, fromZone, fromPosition)[0];
+			const replacement = this.takeCardsFromPublicZone(1, sourceZone.zoneID, fromPosition)[0];
 			if (!replacement) return null;
 			this.room.removeCardsFromConstraintGroups([replacement]);
 			if (previousPublicZoneEntry) {
@@ -7183,8 +10848,26 @@
 				return [...unknownCards, ...knownCards];
 			}
 			if (from.type === "unresolved") return this.takeCardsFromPublicZone(count, "pile", from.position);
+			if (from.zone === "pile" && moveType === MOVE_TYPE.DRAW && options.knownCards?.length) {
+				const known = new Set(options.knownCards);
+				const remaining = this.room.getPublicEndpointCards("pile", count + known.size, from.position).filter((card) => !known.has(card)).slice(0, count);
+				return this.takeSpecificSourceCards(remaining, remaining.length);
+			}
 			if (from.zone !== "pile" || moveType === MOVE_TYPE.DRAW) return this.takeCardsFromPublicZone(count, from.zone, from.position);
-			return this.takeUnknownCardsFromPublicZone(count, from.zone, from.position);
+			const pile = this.room.getZone("pile");
+			const selection = options.pileSelection;
+			const position = selection === "bottomSearch" ? 0 : from.position;
+			const topCount = typeof selection === "object" ? selection.topCount : void 0;
+			const selected = pile.removeHidden(count, position, topCount);
+			if (selection !== "bottomSearch" || selected.length === count) return selected;
+			const remaining = pile.cards.filter((card) => !options.knownCards?.includes(card));
+			this.room.removeCardsFromConstraintGroups(remaining);
+			const released = remaining.flatMap((card) => {
+				const id = this.room.anonymizeLocatedIdentity(card, "bottomSearch");
+				return id === null ? [] : [id];
+			});
+			this.room.identity.anonymizeKnownPileIdentities(released, "bottomSearch");
+			return [...selected, ...pile.removeHidden(count - selected.length, position)];
 		}
 		applyHandTotalDelta(sourceSeat, targetSeat, count) {
 			if (!(count > 0) || sourceSeat === targetSeat) return;
@@ -7218,55 +10901,26 @@
 		}
 		confirm(context, resolution) {
 			const { knownIDs } = context;
-			const fromZone = getMoveZone(context.from);
-			const fromSeat = getMoveSeat(context.from);
-			const sourceIsOutside = context.from.type === "outside";
+			getMoveZone(context.from);
+			getMoveSeat(context.from);
+			context.from.type;
 			const { missingIDs, createdCards, knownCardCreationReason, isExternalSource } = resolution;
 			const createdCardSet = new Set(createdCards);
 			const resumedCardIDs = [];
 			const confirmedFromUnknownIDs = [];
 			context.knownCards.forEach((card) => {
-				if (this.room.detachedKnownCards.delete(card)) {
-					this.room.registerCardEntity(card);
+				if (this.room.detachedKnownCards.has(card)) {
+					this.room.identity.registerCardEntity(card);
 					if (trackerLogger.enabled !== false) trackerLogger.warn("已知移动缺少匿名来源槽，范围身份转为物理实体", { cardID: card.id });
 				}
 				const wasSuspended = card.suspended === true || this.room.suspendedKnownCards.has(card);
-				this.room.resumeSuspendedKnownCard(card);
+				this.room.identity.resumeSuspendedKnownCard(card);
 				if (wasSuspended) resumedCardIDs.push(card.id);
 				const isExpectedExternalCreation = knownCardCreationReason === "external-source" && createdCardSet.has(card);
 				if (card.id > 0 && card.isKnown !== true && !isExpectedExternalCreation) confirmedFromUnknownIDs.push(card.id);
 				if (card.id > 0) card.confirmKnown();
 			});
-			if (confirmedFromUnknownIDs.length > 0) {
-				if (trackerLogger.enabled !== false) trackerLogger.info("已知牌解析后补确认明牌", {
-					knownIDs,
-					confirmedFromUnknownIDs,
-					createdCardIDs: createdCards.map((card) => card.id),
-					missingIDs,
-					fromZone,
-					fromSeat,
-					sourceIsOutside,
-					isExternalSource,
-					knownCardCreationReason
-				});
-			}
-			if (trackerLogger.enabled !== false) trackerLogger.debug("已知牌解析完成", {
-				knownIDs,
-				resolvedCardIDs: context.knownCards.map((card) => card.id),
-				knownCardStates: context.knownCards.map((card) => ({
-					id: card.id,
-					entityID: card.entityID,
-					isKnown: card.isKnown === true,
-					location: card.location
-				})),
-				missingIDs,
-				createdCardIDs: createdCards.map((card) => card.id),
-				resumedCardIDs,
-				confirmedFromUnknownIDs,
-				sourceIsOutside,
-				isExternalSource,
-				knownCardCreationReason
-			});
+			if (confirmedFromUnknownIDs.length > 0) {}
 		}
 		resolveOutsideSource(context, isExternalSource) {
 			const { knownIDs } = context;
@@ -7290,91 +10944,32 @@
 		resolvePublicSource(context, fromZone, isExternalSource) {
 			const { knownIDs } = context;
 			const fromPosition = getMovePosition(context.from);
-			let missingIDs;
-			let createdCards = [];
-			let knownCardCreationReason = isExternalSource ? "external-source" : null;
 			const sourceZone = this.room.zones.get(fromZone);
 			const endpointCount = Math.max(knownIDs.length, Math.max(0, Math.floor(Number(context.cardCount) || 0)));
-			const endpointCards = fromZone === "pile" && normalizePublicPosition(fromPosition) === "random" ? (sourceZone?.cards ?? []).filter((card) => card.isAnonymous).slice(-endpointCount).reverse() : this.room.getPublicEndpointCards(fromZone, endpointCount, fromPosition);
-			const availableTargets = endpointCards.filter((card) => card.isAnonymous);
-			const anonymousTargetCountBefore = availableTargets.length;
-			const collectDetails = trackerLogger.enabled !== false;
-			const resolveAttempts = collectDetails ? [] : void 0;
-			context.knownCards = knownIDs.map((cardID) => {
+			let endpointCards = [];
+			let availableTargets;
+			return this.resolveKnownCardsFromCandidates(context, isExternalSource, (cardID) => {
 				const existing = this.room.cardIndex.get(cardID);
-				const existingInSource = Boolean(existing && sourceZone?.cards.includes(existing));
-				const hadAnonymousTarget = !existingInSource && availableTargets.length > 0;
-				const target = existingInSource ? existing : availableTargets.shift();
-				const ledgerBefore = collectDetails ? {
-					inCardIndex: this.room.cardIndex.has(cardID),
-					inUnlocated: this.room.unlocatedIdentities.has(cardID),
-					inDeckIdentities: this.room.deckIdentities.has(cardID),
-					existingLocation: existing?.location ?? null,
-					existingIsKnown: existing?.isKnown === true,
-					existingInSource,
-					tookAnonymousTarget: Boolean(target && target !== existing && target.isAnonymous),
-					targetEntityID: target?.entityID ?? null,
-					remainingAnonymousTargets: availableTargets.length
-				} : void 0;
-				const resolved = (isExternalSource && existingInSource ? existing : this.room.materialize(cardID, target ?? null)) ?? existing;
-				resolveAttempts?.push({
-					cardID,
-					...ledgerBefore,
-					hadAnonymousTarget,
-					materializeOk: Boolean(resolved),
-					afterInCardIndex: this.room.cardIndex.has(cardID)
-				});
-				return resolved;
-			}).filter((card) => Boolean(card));
-			missingIDs = knownIDs.filter((id) => !this.room.cardIndex.has(id));
-			if (missingIDs.length > 0) {
-				if (trackerLogger.enabled !== false) trackerLogger.info("known 路径实体缺口，将 createExternal", {
-					knownIDs,
-					missingIDs,
-					fromZone,
-					fromPosition,
-					anonymousTargetCountBefore,
-					anonymousTargetCountAfter: availableTargets.length,
-					sourceZoneCards: (sourceZone?.cards ?? []).map((card) => ({
-						id: card.id,
-						entityID: card.entityID,
-						isKnown: card.isKnown === true,
-						isAnonymous: card.isAnonymous
-					})),
-					endpointCards: endpointCards.map((card) => ({
-						id: card.id,
-						entityID: card.entityID,
-						isKnown: card.isKnown === true,
-						isAnonymous: card.isAnonymous
-					})),
-					resolveAttempts,
-					knownIDLedgers: knownIDs.map((cardID) => ({
-						cardID,
-						inCardIndex: this.room.cardIndex.has(cardID),
-						inUnlocated: this.room.unlocatedIdentities.has(cardID),
-						inDeckIdentities: this.room.deckIdentities.has(cardID)
-					}))
-				});
-				knownCardCreationReason = isExternalSource ? "external-source" : "known-fallback";
-				createdCards = this.room.createExternalCards(missingIDs, missingIDs.length);
-				const cardMap = new Map(context.knownCards.map((card) => [card.id, card]));
-				createdCards.forEach((card) => cardMap.set(card.id, card));
-				context.knownCards = knownIDs.map((id) => cardMap.get(id)).filter((card) => Boolean(card));
-				missingIDs = knownIDs.filter((id) => !cardMap.has(id));
-			}
-			return {
-				missingIDs,
-				createdCards,
-				knownCardCreationReason,
-				isExternalSource
-			};
+				const existingInSource = Boolean(existing && sourceZone && sourceZone.cards.lastIndexOf(existing) >= 0);
+				if (!existingInSource && !availableTargets) {
+					endpointCards = this.getMaterializationEndpoints(fromZone, fromPosition, endpointCount, context.pileSelection === "bottomSearch");
+					availableTargets = endpointCards.filter((card) => card.isAnonymous);
+					availableTargets.length;
+				}
+				const target = existingInSource ? existing : availableTargets?.shift();
+				return (isExternalSource && existingInSource ? existing : this.room.materialize(cardID, target ?? null)) ?? existing;
+			}, (missingIDs) => {});
+		}
+		getMaterializationEndpoints(zone, position, count, fromBottom) {
+			if (zone !== "pile" || normalizePublicPosition(position) !== "random") return this.room.getPublicEndpointCards(zone, count, position);
+			const pile = this.room.getZone("pile").cards;
+			const targets = [];
+			for (let i = fromBottom ? 0 : pile.length - 1; i >= 0 && i < pile.length && targets.length < count; i += fromBottom ? 1 : -1) if (pile[i].isAnonymous) targets.push(pile[i]);
+			return targets;
 		}
 		resolvePlayerSource(context, fromSeat, isExternalSource) {
 			const { knownIDs, sourceCards } = context;
 			const fromSubZone = getMoveSubZone(context.from);
-			let missingIDs;
-			let createdCards = [];
-			let knownCardCreationReason = isExternalSource ? "external-source" : null;
 			const markSpellID = getMoveMarkSpellID(context.from);
 			const explicitTargets = sourceCards?.filter((card) => card.isAnonymous) ?? [];
 			let sourceTargets = explicitTargets.length > 0 ? explicitTargets : getUnknownStoredSourceCards(this.room, context).filter((card) => card.isAnonymous).slice(0, knownIDs.length);
@@ -7394,7 +10989,7 @@
 			}
 			const collectDetails = trackerLogger.enabled !== false;
 			const resolveAttempts = collectDetails ? [] : void 0;
-			context.knownCards = knownIDs.map((cardID) => {
+			return this.resolveKnownCardsFromCandidates(context, isExternalSource, (cardID) => {
 				const existing = this.room.cardIndex.get(cardID);
 				const existingInSource = Boolean(existing && !this.room.detachedKnownCards.has(existing) && this.sources.isCardInStoredSource(existing, context));
 				const target = existingInSource ? existing : availableTargets.shift();
@@ -7418,9 +11013,7 @@
 					afterInCardIndex: this.room.cardIndex.has(cardID)
 				});
 				return resolved;
-			}).filter((card) => Boolean(card));
-			missingIDs = knownIDs.filter((id) => !this.room.cardIndex.has(id));
-			if (missingIDs.length > 0) {
+			}, (missingIDs) => {
 				if (trackerLogger.enabled !== false) trackerLogger.warn("玩家来源 known 路径实体缺口，将 createExternal", {
 					knownIDs,
 					missingIDs,
@@ -7437,21 +11030,80 @@
 						inDeckIdentities: this.room.deckIdentities.has(cardID)
 					}))
 				});
-				knownCardCreationReason = "known-fallback";
-				createdCards = this.room.createExternalCards(missingIDs, missingIDs.length);
-				const cardMap = new Map(context.knownCards.map((card) => [card.id, card]));
-				createdCards.forEach((card) => cardMap.set(card.id, card));
-				context.knownCards = knownIDs.map((id) => cardMap.get(id)).filter((card) => Boolean(card));
-				missingIDs = knownIDs.filter((id) => !cardMap.has(id));
-			}
-			return {
+			});
+		}
+		resolveKnownCardsFromCandidates(context, isExternalSource, resolveCard, reportMissing) {
+			const { knownIDs } = context;
+			context.knownCards = knownIDs.map(resolveCard).filter((card) => Boolean(card));
+			const missingIDs = knownIDs.filter((id) => !this.room.cardIndex.has(id));
+			if (missingIDs.length === 0) return {
 				missingIDs,
+				createdCards: [],
+				knownCardCreationReason: isExternalSource ? "external-source" : null,
+				isExternalSource
+			};
+			reportMissing(missingIDs);
+			const createdCards = this.room.createExternalCards(missingIDs, missingIDs.length);
+			const cardMap = new Map(context.knownCards.map((card) => [card.id, card]));
+			createdCards.forEach((card) => cardMap.set(card.id, card));
+			context.knownCards = knownIDs.map((id) => cardMap.get(id)).filter((card) => Boolean(card));
+			return {
+				missingIDs: knownIDs.filter((id) => !cardMap.has(id)),
 				createdCards,
-				knownCardCreationReason,
+				knownCardCreationReason: isExternalSource ? "external-source" : "known-fallback",
 				isExternalSource
 			};
 		}
 	};
+	function isUnconstrainedPileToHand(context) {
+		return context.from.type === "public" && context.from.zone === "pile" && context.to.type === "player" && context.to.subZone === "hand" && context.combinationID == null && context.expectedSlotsByLocation === void 0;
+	}
+	function createMoveContext(room, cardIDs, opt) {
+		const { from, to: requestedTo, triggerSpellID, combinationID, cardCount = cardIDs.length, handMoveCount: requestedHandMoveCount, moveType = opt.sourceEvent?.moveType, expectedSlotsByLocation, anonymizeCards = [], requireAnonymizeSuccess = false, sourceCards, publicCandidateSource, forceRandomHandTransferCandidates = false, postMovePublicCandidates, sourceEvent } = opt;
+		const to = requestedTo.type === "playerCandidates" ? playerMoveTarget(requestedTo.seatIDs, requestedTo) : requestedTo;
+		const handMoveCount = Math.max(0, Number(requestedHandMoveCount ?? cardCount ?? cardIDs.length));
+		const sourceHandSeat = getMoveSubZone(from) === "hand" ? getMoveSeat(from) : null;
+		const targetHandSeat = getMoveSubZone(to) === "hand" ? getMoveSeat(to) : null;
+		const isPileGain = from.type === "public" && from.zone === "pile" && targetHandSeat !== null && moveType === MOVE_TYPE.GAIN;
+		const pileSelection = opt.pileSelection ?? (isPileGain ? room.getPileGainSelection(triggerSpellID ?? sourceEvent?.spellID ?? 0, targetHandSeat) ?? "bottomSearch" : void 0);
+		const knownIDs = cardIDs.filter((id) => id > 0);
+		const sourcePlayer = from.type === "player" ? room.getPlayer(from.seatID) : null;
+		const context = {
+			from,
+			to,
+			triggerSpellID,
+			pileIdentityCardIDs: opt.pileIdentityCardIDs,
+			pileIdentityEvent: opt.pileIdentityEvent,
+			cardIDs,
+			combinationID,
+			cardCount: Number(cardCount),
+			moveType,
+			expectedSlotsByLocation,
+			anonymizeCards: Array.from(new Set(anonymizeCards)).filter(Boolean),
+			requireAnonymizeSuccess,
+			sourceCards,
+			pileSelection,
+			consumeAnonymousTopRange: opt.consumeAnonymousTopRange,
+			publicCandidateSource,
+			forceRandomHandTransferCandidates,
+			postMovePublicCandidates,
+			sourceEvent,
+			handMoveCount,
+			sourceHandSeat,
+			targetHandSeat,
+			sourceHandTotalObserved: sourcePlayer?.hasObservedHandCount === true,
+			sourceHandTotalBefore: sourcePlayer?.observedHandCount ?? 0,
+			sourceHandUnknownCount: sourcePlayer?.unknownCardCount ?? 0,
+			knownIDs,
+			unknownCount: Math.max(0, Number(cardCount) || 0, cardIDs.length) - knownIDs.length,
+			knownCards: [],
+			movedUnknownCards: [],
+			publicMovedCards: [],
+			skipUnknownMovement: false
+		};
+		if (trackerLogger.enabled !== false) trackerLogger.debug("移动上下文创建", summarizeMoveContext(context, { includeSourceCardIDs: true }));
+		return context;
+	}
 	var RoomMovementKnownPlacement = class {
 		room;
 		sources;
@@ -7465,18 +11117,16 @@
 			const { knownCards } = context;
 			const toZone = getMoveZone(context.to);
 			if (knownCards.length === 0) {
-				if (toZone === "player") this.hiddenMarks.resolveHiddenMarkCandidatesFromObservedMarkSnapshot(context);
+				if (toZone === "player") this.hiddenMarks.resolver.resolveHiddenMarkCandidatesFromObservedMarkSnapshot(context);
 				return null;
 			}
 			removePopupSpaceCards(this.room, knownCards);
 			const swappedCardIDs = [];
-			const handledSpellCardIDs = [];
 			const resolvedSourceCardIDs = [];
-			const playerSourceSwapAttempts = [];
+			const playerSourceSwapAttempts = trackerLogger.enabled !== false ? [] : void 0;
 			const observedEquipmentMarkSnapshot = getObservedEquipmentMarkSnapshot(context);
 			return {
 				swappedCardIDs,
-				handledSpellCardIDs,
 				resolvedSourceCardIDs,
 				playerSourceSwapAttempts,
 				playerSourceContext: observedEquipmentMarkSnapshot ? {
@@ -7491,13 +11141,13 @@
 			};
 		}
 		moveEachCard(context, placement) {
-			const { knownCards, sourceEvent } = context;
+			const { knownCards } = context;
 			const fromSubZone = getMoveSubZone(context.from);
 			const spellID = getMoveCallbackSpellID(context, context.triggerSpellID);
 			const subZone = getMoveSubZone(context.to);
 			const targetSeats = getMoveTargetSeats(context.to);
 			const toZone = getMoveZone(context.to);
-			const { swappedCardIDs, handledSpellCardIDs, resolvedSourceCardIDs, playerSourceContext } = placement;
+			const { swappedCardIDs, resolvedSourceCardIDs, playerSourceContext } = placement;
 			knownCards.forEach((card) => {
 				const isFromPlayerSource = playerSourceContext.from.type === "popup" || playerSourceContext.from.type === "player";
 				const shouldSwapSpeculativePlayerIdentity = isFromPlayerSource && card.isKnown !== true && card.locationCandidates.length > 1 && Boolean(this.sources.findExactUnknownStoredSourcePlaceholder(playerSourceContext, card));
@@ -7509,17 +11159,9 @@
 						this.registerPopupReplacement(placeholder);
 					}
 				}
-				this.hiddenMarks.resolveHiddenMarkCandidateFromMove(card, context);
+				this.hiddenMarks.resolver.resolveHiddenMarkCandidateFromMove(card, context);
 				if (this.sources.resolveStoredSourceCandidate(card, context)) resolvedSourceCardIDs.push(card.id);
 				this.room.removeCardsFromConstraintGroups([card]);
-				if (spellID && this.room.skillHandlers.has(spellID)) {
-					this.room.skillHandlers.get(spellID)?.(card, {
-						from: context.from,
-						to: context.to,
-						sourceEvent
-					});
-					handledSpellCardIDs.push(card.id);
-				}
 				if (toZone === "player") {
 					this.room.clearCardsFromPublicZones([card]);
 					card.bindCandidates(targetSeats, subZone, subZone === "hand" && fromSubZone === "mark" ? null : spellID, { known: true });
@@ -7538,7 +11180,7 @@
 			let fallbackPlaceholder = null;
 			if (!placeholder && getMoveZone(context.from) !== "popup" && fromSubZone === "hand") {
 				const createdSourcePlaceholder = !(context.sourceHandTotalObserved && context.sourceHandTotalBefore <= context.handMoveCount && toZone !== "player") ? this.sources.createPlayerSourcePlaceholderForKnownCard(card, playerSourceContext) : null;
-				if (createdSourcePlaceholder) fallbackPlaceholder = this.sources.swapKnownCardWithPlayerSourcePlaceholder(card, playerSourceContext);
+				if (createdSourcePlaceholder) fallbackPlaceholder = this.sources.swapKnownCardWithPlayerSourcePlaceholder(card, playerSourceContext, createdSourcePlaceholder);
 				if (!fallbackPlaceholder && createdSourcePlaceholder) {
 					if (trackerLogger.enabled !== false) trackerLogger.warn("已创建来源瞬时匿名占位但仍未完成置换", {
 						knownCardID: card.id,
@@ -7570,7 +11212,7 @@
 			}
 			this.registerPopupReplacement(placeholder);
 			this.registerPopupReplacement(fallbackPlaceholder);
-			playerSourceSwapAttempts.push({
+			playerSourceSwapAttempts?.push({
 				knownCardID: card.id,
 				locationBeforeSwap,
 				locationAfterSwap: card.location,
@@ -7590,11 +11232,11 @@
 		finishMove(context, placement) {
 			const { combinationID, expectedSlotsByLocation, knownCards, sourceEvent } = context;
 			const position = getMovePosition(context.to);
-			const spellID = getMoveCallbackSpellID(context, context.triggerSpellID);
-			const subZone = getMoveSubZone(context.to);
+			getMoveCallbackSpellID(context, context.triggerSpellID);
+			getMoveSubZone(context.to);
 			const targetSeats = getMoveTargetSeats(context.to);
 			const toZone = getMoveZone(context.to);
-			const { swappedCardIDs, handledSpellCardIDs, resolvedSourceCardIDs } = placement;
+			const { swappedCardIDs, resolvedSourceCardIDs } = placement;
 			if (toZone === "popup") {
 				knownCards.forEach((card) => card.resolveLocationCandidate({
 					type: "popup",
@@ -7604,24 +11246,14 @@
 				return;
 			}
 			if (toZone === "player") {
-				this.hiddenMarks.resolveHiddenMarkCandidatesFromObservedMarkSnapshot(context);
-				this.room.createConstraintGroup({
+				this.hiddenMarks.resolver.resolveHiddenMarkCandidatesFromObservedMarkSnapshot(context);
+				if (!isUnconstrainedPileToHand(context)) this.room.createConstraintGroup({
 					id: combinationID ?? void 0,
 					cards: knownCards,
 					candidateSeats: targetSeats,
 					expectedSlotsByLocation,
 					known: true,
 					sourceEvent: sourceEvent ?? { type: "moveCards" }
-				});
-				if (trackerLogger.enabled !== false) trackerLogger.debug("已知牌进入玩家区", {
-					cardIDs: knownCards.map((card) => card.id),
-					targetSeats,
-					subZone,
-					spellID,
-					combinationID,
-					swappedCardIDs,
-					handledSpellCardIDs,
-					resolvedSourceCardIDs
 				});
 				return;
 			}
@@ -7630,18 +11262,9 @@
 			if (targetZone) targetZone.add(knownCards, position);
 			else knownCards.forEach((card) => card.moveToPublicZone(toZone));
 			context.publicMovedCards.push(...knownCards);
-			if (trackerLogger.enabled !== false) trackerLogger.debug("已知牌进入公共区", {
-				cardIDs: knownCards.map((card) => card.id),
-				toZone,
-				position,
-				spellID,
-				swappedCardIDs,
-				handledSpellCardIDs,
-				resolvedSourceCardIDs,
-				targetZoneExists: Boolean(targetZone)
-			});
 		}
 		collectPublicResidues(knownCards) {
+			const collectDetails = trackerLogger.enabled !== false;
 			return knownCards.flatMap((card) => {
 				const residues = [];
 				this.room.zones.forEach((zone, zoneID) => {
@@ -7649,15 +11272,17 @@
 					if (index === -1) return;
 					residues.push({
 						card,
-						cardID: card.id,
 						zoneID,
-						index,
-						zoneCardCount: zone.cards.length,
-						cardLocation: card.location,
-						cardSubZone: card.subZone,
-						cardSeats: Array.from(card.seats, Number),
-						hasLocationCandidates: card.hasLocationCandidates(),
-						hasPlayerLocationCandidates: card.locationCandidates.some((candidate) => candidate.type === "player")
+						details: collectDetails ? {
+							cardID: card.id,
+							index,
+							zoneCardCount: zone.cards.length,
+							cardLocation: card.location,
+							cardSubZone: card.subZone,
+							cardSeats: Array.from(card.seats, Number),
+							hasLocationCandidates: card.hasLocationCandidates(),
+							hasPlayerLocationCandidates: card.locationCandidates.some((candidate) => candidate.type === "player")
+						} : void 0
 					});
 				});
 				return residues;
@@ -7677,12 +11302,16 @@
 			const canUseKnownSourcePlaceholder = context.sourceHandTotalObserved && fromSubZone === "hand" && context.sourceHandTotalBefore <= context.handMoveCount;
 			const publicResidues = this.collectPublicResidues(knownCards);
 			if (publicResidues.length > 0) {
-				const repairedResidues = [];
-				const unrepairedResidues = [];
-				publicResidues.forEach(({ card, ...residue }) => {
-					const zone = this.room.zones.get(residue.zoneID);
+				const collectDetails = trackerLogger.enabled !== false;
+				const repairedResidues = collectDetails ? [] : void 0;
+				const unrepairedResidues = collectDetails ? [] : void 0;
+				publicResidues.forEach(({ card, zoneID, details }) => {
+					const zone = this.room.zones.get(zoneID);
 					if (fromSubZone !== "hand" || !zone?.cards.includes(card)) {
-						unrepairedResidues.push(residue);
+						unrepairedResidues?.push({
+							zoneID,
+							...details
+						});
 						return;
 					}
 					let placeholder = sourceHandCards.find((sourceCard) => {
@@ -7698,7 +11327,10 @@
 								reason: "moveKnownCardsForContext:publicResidueFallback",
 								knownCardID: card.id,
 								placeholderCardID: placeholder.id,
-								residue,
+								residue: {
+									zoneID,
+									...details
+								},
 								fromSeat,
 								fromSubZone,
 								toZone,
@@ -7712,25 +11344,21 @@
 						}
 					}
 					if (!placeholder) {
-						unrepairedResidues.push(residue);
+						unrepairedResidues?.push({
+							zoneID,
+							...details
+						});
 						return;
 					}
 					usedPublicResiduePlaceholders.add(placeholder);
 					this.room.removeCardsFromConstraintGroups([placeholder]);
 					const placeholderWasKnown = placeholder.isKnown === true;
-					if (this.sources.hasPublicCandidateAt(card, residue.zoneID)) {
-						placeholder.moveToPublicZone(residue.zoneID);
-						zone.replaceCard(card, placeholder);
-					} else if (residue.zoneID === "pile") {
-						zone.removeCard(card);
-						this.sources.insertUnknownPlaceholderIntoPile(zone, placeholder);
-					} else {
-						zone.removeCard(card);
-						zone.add(placeholder, POSITION_TOP);
-					}
-					this.hiddenMarks.removeHiddenMarkPlaceholder(placeholder);
-					repairedResidues.push({
-						...residue,
+					const keepPreviousPosition = this.sources.hasPublicCandidateAt(card, zoneID);
+					restorePublicSourceSlot(this.room, card, placeholder, zoneID, keepPreviousPosition);
+					this.hiddenMarks.placeholders.removeHiddenMarkPlaceholder(placeholder);
+					repairedResidues?.push({
+						zoneID,
+						...details,
 						placeholderCardID: placeholder.id,
 						placeholderWasKnown,
 						createdFallback,
@@ -7751,48 +11379,6 @@
 			}
 		}
 	};
-	function createMoveContext(room, cardIDs, opt) {
-		const { from, to: requestedTo, triggerSpellID, combinationID, cardCount = cardIDs.length, handMoveCount: requestedHandMoveCount, moveType, expectedSlotsByLocation, anonymizeCards = [], requireAnonymizeSuccess = false, sourceCards, publicCandidateSource, forceRandomHandTransferCandidates = false, postMovePublicCandidates, sourceEvent } = opt;
-		const to = requestedTo.type === "playerCandidates" ? playerMoveTarget(requestedTo.seatIDs, requestedTo) : requestedTo;
-		const handMoveCount = Math.max(0, Number(requestedHandMoveCount ?? cardCount ?? cardIDs.length));
-		const sourceHandSeat = getMoveSubZone(from) === "hand" ? getMoveSeat(from) : null;
-		const targetHandSeat = getMoveSubZone(to) === "hand" ? getMoveSeat(to) : null;
-		const knownIDs = cardIDs.filter((id) => id > 0);
-		const sourcePlayer = from.type === "player" ? room.getPlayer(from.seatID) : null;
-		const context = {
-			from,
-			to,
-			triggerSpellID,
-			pileIdentityCardIDs: opt.pileIdentityCardIDs,
-			pileIdentityEvent: opt.pileIdentityEvent,
-			cardIDs,
-			combinationID,
-			cardCount: Number(cardCount),
-			moveType,
-			expectedSlotsByLocation,
-			anonymizeCards: Array.from(new Set(anonymizeCards)).filter(Boolean),
-			requireAnonymizeSuccess,
-			sourceCards,
-			publicCandidateSource,
-			forceRandomHandTransferCandidates,
-			postMovePublicCandidates,
-			sourceEvent,
-			handMoveCount,
-			sourceHandSeat,
-			targetHandSeat,
-			sourceHandTotalObserved: sourcePlayer?.hasObservedHandCount === true,
-			sourceHandTotalBefore: sourcePlayer?.observedHandCount ?? 0,
-			sourceHandUnknownCount: sourcePlayer?.unknownCardCount ?? 0,
-			knownIDs,
-			unknownCount: Math.max(0, Number(cardCount) || 0, cardIDs.length) - knownIDs.length,
-			knownCards: [],
-			movedUnknownCards: [],
-			publicMovedCards: [],
-			skipUnknownMovement: false
-		};
-		if (trackerLogger.enabled !== false) trackerLogger.debug("移动上下文创建", summarizeMoveContext(context, { includeSourceCardIDs: true }));
-		return context;
-	}
 	var RoomMovementUnknownPlacement = class {
 		room;
 		sources;
@@ -7814,17 +11400,7 @@
 			const targetSeats = getMoveTargetSeats(context.to);
 			const toZone = getMoveZone(context.to);
 			if (unknownCount <= 0) return;
-			if (context.skipUnknownMovement) {
-				if (trackerLogger.enabled !== false) trackerLogger.debug("未知牌移动已由特殊候选逻辑接管", {
-					requestedCount: unknownCount,
-					fromSeat,
-					fromSubZone,
-					targetSeats,
-					subZone,
-					spellID
-				});
-				return;
-			}
+			if (context.skipUnknownMovement) return;
 			if (toZone === "player") {
 				const movedUnknownCards = this.sources.takeSourceCards(unknownCount, context);
 				if (this.room.trackingMode === "degraded" && movedUnknownCards.length < unknownCount) movedUnknownCards.push(...this.room.createExternalCards([], unknownCount - movedUnknownCards.length));
@@ -7836,7 +11412,8 @@
 				movedUnknownCards.forEach((card) => {
 					card.bindCandidates(targetSeats, subZone, subZone === "hand" && fromSubZone === "mark" ? null : spellID, { known: card.isKnown });
 				});
-				if (movedUnknownCards.length > 0 && targetSeats.length > 0) this.room.createConstraintGroup({
+				const constraintCreated = movedUnknownCards.length > 0 && targetSeats.length > 0 && !isUnconstrainedPileToHand(context);
+				if (constraintCreated) this.room.createConstraintGroup({
 					id: combinationID ?? void 0,
 					cards: movedUnknownCards,
 					candidateSeats: targetSeats,
@@ -7854,7 +11431,7 @@
 					subZone,
 					spellID,
 					knownSourceCardIDs: movedUnknownCards.filter((card) => card.isKnown === true).map((card) => card.id),
-					constraintCreated: movedUnknownCards.length > 0 && targetSeats.length > 0
+					constraintCreated
 				});
 				return;
 			}
@@ -7888,7 +11465,6 @@
 				this.sources.resolveStoredSourceCandidate(card, context);
 			});
 			this.room.removeCardsFromConstraintGroups(movedUnknownCards);
-			const targetZone = this.room.zones.get(toZone);
 			if (toZone === "popup") {
 				movedUnknownCards.forEach((card) => card.resolveLocationCandidate({
 					type: "popup",
@@ -7897,6 +11473,7 @@
 				registerPopupSpaceCards(this.room, getPopupSpaceID(context.to), movedUnknownCards);
 				return;
 			}
+			const targetZone = this.room.zones.get(toZone);
 			if (targetZone) targetZone.add(movedUnknownCards, position);
 			else movedUnknownCards.forEach((card) => card.moveToPublicZone(toZone));
 			context.publicMovedCards.push(...movedUnknownCards);
@@ -7905,24 +11482,11 @@
 				position,
 				count: unknownCount
 			});
-			if (trackerLogger.enabled !== false) trackerLogger.debug("未知牌进入公共区", {
-				requestedCount: unknownCount,
-				takenCount,
-				createdFallbackCount: Math.max(0, unknownCount - takenCount),
-				movedCardIDs: movedUnknownCards.map((card) => card.id),
-				fromSeat,
-				fromSubZone,
-				fromZone,
-				toZone,
-				position,
-				knownSourceCardIDs: movedUnknownCards.filter((card) => card.isKnown === true).map((card) => card.id),
-				targetZoneExists: Boolean(targetZone)
-			});
 		}
 		anonymizeDiscardReturnSource(context) {
 			if (getMoveZone(context.from) !== "discard" || getMoveZone(context.to) !== "pile" || context.moveType !== MOVE_TYPE.POPUP_RETURN || context.knownIDs.length > 0 || context.sourceCards?.length) return;
 			const sourceCards = this.room.getPublicZone("discard").cards.filter((card) => card.id > 0);
-			this.room.pileIdentityLedger.registerAmbiguousOutsideGroup(sourceCards.map((card) => card.id));
+			this.room.identity.registerAmbiguousOutsideGroup(sourceCards.map((card) => card.id));
 			sourceCards.forEach((card) => this.room.anonymizeLocatedIdentity(card, "moveCards:anonymousDiscardReturn", { preservePlacement: true }));
 		}
 	};
@@ -7937,7 +11501,7 @@
 		constructor(room) {
 			this.room = room;
 			this.hiddenMarks = new RoomMovementHiddenMarks(room);
-			this.sources = new RoomMovementSources(room, this.hiddenMarks);
+			this.sources = new RoomMovementSources(room, this.hiddenMarks.placeholders);
 			this.candidates = new RoomMovementCandidates(room);
 			this.knownSources = new RoomMovementKnownSources(room, this.sources);
 			this.knownPlacement = new RoomMovementKnownPlacement(room, this.sources, this.hiddenMarks);
@@ -7947,6 +11511,7 @@
 			return createMoveContext(this.room, cardIDs, request);
 		}
 		resolveKnownMoveCards(context) {
+			if (!context.knownIDs.length) return;
 			const resolution = this.knownSources.resolve(context);
 			this.knownSources.confirm(context, resolution);
 		}
@@ -7957,7 +11522,7 @@
 			const position = getMovePosition(context.to);
 			const subZone = getMoveSubZone(context.to);
 			const toZone = getMoveZone(context.to);
-			if (this.hiddenMarks.handleMuniuMarkMove(context)) return;
+			if (this.hiddenMarks.equipment.handleMuniuMarkMove(context)) return;
 			if (this.hiddenMarks.handleHiddenMarkMove(context)) return;
 			if (this.candidates.markStoredToHandCandidates({
 				fromPopupSpaceID: context.knownIDs.length === 0 ? getPopupSpaceID(context.from) : void 0,
@@ -7976,16 +11541,19 @@
 				sourceHandTotalBefore: context.sourceHandTotalBefore,
 				sourceHandUnknownCount: context.sourceHandUnknownCount,
 				sourceEvent
-			})) context.skipUnknownMovement = this.candidates.markRandomHandTransferCandidates({
-				fromSeat: sourceHandSeat,
-				targetSeat: targetHandSeat,
-				count: handMoveCount,
-				sourceTotalBefore: context.sourceHandTotalObserved ? context.sourceHandTotalBefore : void 0,
-				sourceHandTotalObserved: context.sourceHandTotalObserved,
-				sourceUnknownCount: context.sourceHandTotalObserved ? context.sourceHandUnknownCount : void 0,
-				sourceEvent,
-				force: forceRandomHandTransferCandidates
-			}).length > 0;
+			})) {
+				const propagatedCards = this.candidates.markRandomHandTransferCandidates({
+					fromSeat: sourceHandSeat,
+					targetSeat: targetHandSeat,
+					count: handMoveCount,
+					sourceTotalBefore: context.sourceHandTotalObserved ? context.sourceHandTotalBefore : void 0,
+					sourceHandTotalObserved: context.sourceHandTotalObserved,
+					sourceUnknownCount: context.sourceHandTotalObserved ? context.sourceHandUnknownCount : void 0,
+					sourceEvent,
+					force: forceRandomHandTransferCandidates
+				});
+				context.skipUnknownMovement = context.skipUnknownMovement || propagatedCards.length > 0;
+			}
 			if (this.candidates.shouldMarkRandomHandToPublicCandidates(sourceHandSeat, targetHandSeat, toZone, unknownCount)) this.candidates.markRandomHandToPublicCandidates({
 				fromSeat: sourceHandSeat,
 				toZone,
@@ -7993,7 +11561,7 @@
 				unknownCount,
 				candidateSource: context.publicCandidateSource
 			});
-			this.candidates.propagatePublicCandidatesToHand({
+			if (!context.pileSelection || context.sourceCards?.length) this.candidates.propagatePublicCandidatesToHand({
 				fromZone,
 				fromPosition,
 				toZone,
@@ -8004,7 +11572,20 @@
 			});
 		}
 		moveUnknownCardsForContext(context) {
+			const pile = context.pileSelection && context.from.type === "public" && context.from.zone === "pile" ? this.room.getZone("pile") : void 0;
+			const pileTop = context.pileSelection === "bottomSearch" ? pile?.cards[pile.cards.length - 1] : void 0;
 			this.unknownPlacement.move(context);
+			const emptiedPile = pile?.cards.length === 0 && context.movedUnknownCards.length > 0;
+			if (!emptiedPile && (!pileTop || !context.movedUnknownCards.includes(pileTop)) || context.to.type !== "player" || context.to.subZone !== "hand") return;
+			for (const { card } of this.room.ambiguousKnownIndex.items.values()) {
+				if (card.location !== "player" || !card.publicCandidates.some((candidate) => candidate.zone === "pile" && (emptiedPile || candidate.position === "top"))) continue;
+				card.setLocationCandidates([...card.locationCandidates.filter((candidate) => candidate.type !== "public" || candidate.zone !== "pile" || !emptiedPile && candidate.position !== "top"), {
+					type: "player",
+					seatID: context.to.seatID,
+					subZone: "hand",
+					spellID: null
+				}], "pileSelection:publicConsumed");
+			}
 		}
 		moveKnownCardsForContext(context) {
 			const placement = this.knownPlacement.prepare(context);
@@ -8022,56 +11603,6 @@
 			});
 		}
 	};
-	var GUI_FU_ROLE_DATA_ID = 3709;
-	var FULL_HAND_ROLE_OPT_SPELL_IDS = new Set([
-		4,
-		5,
-		357,
-		372,
-		501,
-		811,
-		921,
-		3119,
-		3437,
-		3876,
-		4025
-	]);
-	var PARTIAL_HAND_ROLE_OPT_SPELL_IDS = new Set([
-		774,
-		851,
-		3310
-	]);
-	function shouldIgnoreTrackerMove({ CardCount, MoveType, ToZone, isSend }) {
-		return CardCount === 0 || MoveType === 0 || ToZone === 11 || !!isSend;
-	}
-	function hasMixedTrackerMoveVisibility({ CardIDs, CardCount }) {
-		const knownCount = CardIDs.filter((cardID) => cardID > 0).length;
-		return knownCount !== CardCount && knownCount !== 0;
-	}
-	function normalizeTrackerMovePosition({ CardIDs, CardCount, FromZone, FromPosition, ToID, ToZone, ToPosition, MoveType, SpellID }) {
-		let fromPosition = FromPosition;
-		let toPosition = ToPosition;
-		if (FromZone === 1 && FromPosition === 65282 && SpellID === 3208) fromPosition = POSITION_TOP;
-		if (FromZone === 1 && FromPosition === 65282 && MoveType === 13 && CardCount === 1) fromPosition = POSITION_TOP;
-		if (FromZone === 1 && FromPosition === 65282 && ToZone === 4 && MoveType === 8 && SpellID === 795 && CardCount === 1) fromPosition = POSITION_TOP;
-		if (FromZone === 1 && FromPosition === 65282 && ToZone === 5 && SpellID === 3101 && CardCount === 1) fromPosition = 0;
-		if (FromZone === 1 && FromPosition === 65281 && ToZone === 5 && SpellID === 0 && MoveType === 1 && CardCount === 4 && CardIDs.length === CardCount && CardIDs.every((id) => CardConfig.GetInstance().getCard(id)?.type == 8)) fromPosition = POSITION_RANDOM;
-		if (SpellID === 3694 && FromZone === 0 && ToZone === 1 && ToPosition === 65281 && MoveType === 19) toPosition = POSITION_RANDOM;
-		if (ToZone === 1 && ToID === 255 && ToPosition === 65280 && CardIDs.some((cardID) => cardID === 4400 || cardID === 4401)) toPosition = POSITION_RANDOM;
-		if (FromZone === 5 && ToZone === 1 && SpellID === 0 && MoveType === 19) toPosition = POSITION_RANDOM;
-		return {
-			FromPosition: fromPosition,
-			ToPosition: toPosition
-		};
-	}
-	function shouldRevealAsFullHand({ handCount, observedHandCount, localHandCount }) {
-		const count = Number(handCount) || 0;
-		if (count <= 0) return false;
-		if (observedHandCount !== void 0 && observedHandCount !== null) return count === Number(observedHandCount);
-		const fallbackCount = Number(localHandCount) || 0;
-		return fallbackCount > 0 && count === fallbackCount;
-	}
-	var DIRTY_CARD_EVENT_LIMIT = 500;
 	var Room = class extends RoomBase {
 		trackingModeValue = "full";
 		get trackingMode() {
@@ -8081,24 +11612,47 @@
 			return this.isDeckReady && (this.trackingMode === "full" || this.hasProtocolPileCount);
 		}
 		cards = [];
-		detachedKnownCards = new Set();
-		get trackedCards() {
-			return this.detachedKnownCards.size === 0 ? this.cards : [...this.cards, ...this.detachedKnownCards];
+		exchangeZone = new ExchangeZone(this);
+		get detachedKnownCards() {
+			return this.identity.detachedKnownCards;
 		}
-		cardIndex = new Map();
-		unlocatedIdentities = new Set();
-		deckIdentities = new Set();
+		get trackedCards() {
+			return this.identity.trackedCards;
+		}
+		get cardIndex() {
+			return this.identity.cardIndex;
+		}
+		get unlocatedIdentities() {
+			return this.identity.unlocatedIdentities;
+		}
+		get deckIdentities() {
+			return this.identity.deckIdentities;
+		}
 		constraintGroups = new Map();
-		suspendedKnownCards = new Set();
-		dirtyCards = new Set();
+		get suspendedKnownCards() {
+			return this.identity.suspendedKnownCards;
+		}
+		publicViewRevision = 0;
+		dirtyCardLog = new DirtyCardLog();
+		mainHand = new MainHandProjection(this);
+		get dirtyCardEvents() {
+			return this.dirtyCardLog.events;
+		}
+		get dirtyCardSeq() {
+			return this.dirtyCardLog.seq;
+		}
 		dirtyPublicZones = new Set();
+		get pileIdentityLedger() {
+			return this.identity.ledgerView;
+		}
 		playerSnapshot = new PlayerSnapshot(this);
 		identity = new RoomIdentity(this);
+		pileOrder = new RoomPileOrder(this);
+		shuffle = new RoomShuffle(this, (known) => {
+			this.hasProtocolPileCount = known;
+		});
 		moveEvents = new RoomMoveEvents(this);
 		reconnection = new RoomReconnect(this);
-		get skillHandlers() {
-			return this.moveEvents.skillHandlers;
-		}
 		get moveEventHandlers() {
 			return this.moveEvents.moveEventHandlers;
 		}
@@ -8110,7 +11664,7 @@
 				["discard", new Zone("discard", this)],
 				["exile", new Zone("exile", this)],
 				["process", new Zone("process", this)],
-				["exchange", new Zone("exchange", this)]
+				["exchange", this.exchangeZone]
 			]);
 			this.ambiguousKnownIndex = new AmbiguousKnownIndex(this);
 			this.locationIndex = new CardLocationIndex();
@@ -8121,27 +11675,20 @@
 			this.game.bindRoom(this);
 		}
 		resetMutableRoomState() {
+			this.pileOrder.clear();
+			this.mainHand.reset();
+			this.publicViewRevision = 0;
 			this.isDeckReady = false;
 			this.hasProtocolPileCount = false;
 			this.cards.length = 0;
-			this.detachedKnownCards.clear();
-			this.detachedIdentitySeq = 0;
-			this.detachedCardOrder = new WeakMap();
-			this.cardIndex.clear();
-			this.unlocatedIdentities.clear();
-			this.deckIdentities.clear();
 			this.anonymousEntitySeq = -1;
-			this.pileIdentityLedger = new PileIdentityLedger(() => this.trackingMode === "full");
+			this.identity.reset();
 			this.constraintGroups.clear();
 			this.constraintGroupSeq = 0;
 			this.constraintGroupsDirty = false;
-			this.suspendedKnownCards.clear();
-			this.resolveTouchedSeats = null;
 			this.lastResolveRounds = 0;
 			this.maxResolveRounds = 0;
-			this.dirtyCards.clear();
-			this.dirtyCardEvents = [];
-			this.dirtyCardSeq = 0;
+			this.dirtyCardLog.reset();
 			this.dirtyPublicZones.clear();
 			this.viewDirty = false;
 			this.playerSnapshot.reset();
@@ -8150,97 +11697,55 @@
 		}
 		degradeTracking(snapshot) {
 			if (this.trackingMode === "degraded") {
-				if (snapshot) this.reconnection.restore(snapshot);
+				if (snapshot) {
+					this.pileOrder.clear();
+					this.reconnection.restore(snapshot);
+				}
 				return;
 			}
+			this.pileOrder.clear();
 			this.trackingModeValue = "degraded";
 			this.players.forEach((player) => player.invalidateObservedHandCount());
-			this.pileIdentityLedger.reconcilePileCount(this.getZone("pile").cards.length);
+			this.identity.reconcilePileCount(this.getZone("pile").cards.length);
 			if (snapshot) this.reconnection.restore(snapshot);
 			if (!snapshot && this.isDeckReady) this.resolveConstraints();
 			this.markViewDirty("tracking-mode:degraded");
 		}
 		restoreReconnectHand(snapshot) {
+			this.pileOrder.clear();
 			this.reconnection.restoreHand(snapshot);
 		}
 		restorePileCount(cardCount) {
+			this.pileOrder.clear();
 			this.publicZones.restorePileCount(cardCount);
 			this.hasProtocolPileCount = true;
 		}
 		initDeck(cardIDs) {
 			this.zones.forEach((zone) => zone.clear());
 			this.resetMutableRoomState();
-			this.unlocatedIdentities = new Set(cardIDs.filter((id) => id > 0));
-			this.deckIdentities = new Set(this.unlocatedIdentities);
 			const pile = this.getZone("pile");
 			const deckCards = [];
 			for (let i = 0; i < cardIDs.length; i += 1) {
 				const card = new Card(0, this);
-				this.registerCardEntity(card);
+				this.identity.registerCardEntity(card);
 				deckCards.push(card);
 			}
 			pile.replaceAll(deckCards);
-			this.pileIdentityLedger.initialize(cardIDs);
+			this.identity.initialize(cardIDs);
 			this.locationIndex.rebuild(this);
 			this.ambiguousKnownIndex.rebuild(Array.from(this.constraintGroups.values()));
-			this.constraints.syncViewGroups();
+			syncPlayerViewGroups(this);
 			this.rebuildPlayerSnapshot();
 			this.constraintGroupsDirty = false;
 			this.dirtyPublicZones.clear();
 			this.counter = new CardCounter(this);
 			this.isDeckReady = true;
+			this.mainHand.refresh();
 			this.moveEvents.onDeckInitialized();
 			this.reconnection.onDeckInitialized();
 		}
-		applyPileIdentityMove(move) {
-			try {
-				const context = `move:${move.eventType}`;
-				this.pileIdentityLedger.applyMove({
-					...move,
-					pileCountAfter: this.getZone("pile").cards.length,
-					discardCountAfter: this.getZone("discard").cards.length
-				});
-				this.identity.anonymizePileCohortIdentityEntities(context);
-			} catch (error) {
-				if (trackerLogger.enabled !== false) trackerLogger.warn("牌堆身份账本移动更新失败", {
-					error,
-					move
-				});
-			}
-		}
 		applyPileIdentityReveal(cardIDs, location) {
-			try {
-				const knownCardIDs = getPositiveIDs(cardIDs);
-				const revealGroups = [
-					["pile", []],
-					["discard", []],
-					["outside", []]
-				];
-				const groupByLocation = new Map(revealGroups);
-				knownCardIDs.forEach((cardID) => {
-					const card = this.cardIndex.get(cardID);
-					if (card && this.detachedKnownCards.has(card)) return;
-					const actualLocation = card?.location;
-					const revealLocation = actualLocation === "pile" ? "pile" : actualLocation === "discard" ? "discard" : actualLocation ? "outside" : location;
-					if (!revealLocation) return;
-					groupByLocation.get(revealLocation).push(cardID);
-				});
-				for (const [revealLocation, groupedCardIDs] of revealGroups) {
-					if (groupedCardIDs.length === 0) continue;
-					this.pileIdentityLedger.applyReveal({
-						cardIDs: groupedCardIDs,
-						location: revealLocation,
-						pileCountAfter: this.getZone("pile").cards.length,
-						discardCountAfter: this.getZone("discard").cards.length
-					});
-				}
-			} catch (error) {
-				if (trackerLogger.enabled !== false) trackerLogger.warn("牌堆身份账本揭示更新失败", {
-					error,
-					cardIDs,
-					location
-				});
-			}
+			return this.identity.applyPileIdentityReveal(cardIDs, location);
 		}
 		registerPlayers(infos, currentUserID) {
 			this.seatIDs = [];
@@ -8260,8 +11765,9 @@
 			this.game.isRecord = this.mySeatID === void 0;
 			if (this.isDeckReady) {
 				this.locationIndex.rebuild(this);
-				this.constraints.syncViewGroups();
+				syncPlayerViewGroups(this);
 			}
+			this.mainHand.refresh();
 		}
 		setPlayerShowStatuses(statuses) {
 			let changed = false;
@@ -8277,20 +11783,23 @@
 			}
 			return changed;
 		}
-		registerSkillHandler(spellID, handler) {
-			this.moveEvents.registerSkillHandler(spellID, handler);
-		}
 		registerMoveEventHandler(spellID, handler) {
 			this.moveEvents.registerMoveEventHandler(spellID, handler);
 		}
 		registerSkillPlugin(plugin) {
 			this.moveEvents.registerSkillPlugin(plugin);
 		}
+		getSkillMoveRules(spellID) {
+			return this.moveEvents.getSkillMoveRules(spellID);
+		}
+		getPileGainSelection(spellID, seatID) {
+			return this.moveEvents.getPileGainSelection(spellID, seatID);
+		}
 		beforeNormalizeMove(patched, raw) {
 			return this.moveEvents.beforeNormalizeMove(patched, raw);
 		}
 		afterMoveCommitted(event) {
-			this.moveEvents.afterMoveCommitted(event);
+			return this.moveEvents.afterMoveCommitted(event);
 		}
 		notifyCardsRevealed(cardIDs) {
 			this.moveEvents.notifyCardsRevealed(cardIDs);
@@ -8320,9 +11829,6 @@
 		anonymizeLocatedIdentity(card, reason = "anonymizeLocatedIdentity", options = {}) {
 			return this.identity.anonymizeLocatedIdentity(card, reason, options);
 		}
-		releaseUnknownPlaceholderToOutside(card, reason) {
-			return this.identity.releaseUnknownPlaceholderToOutside(card, reason);
-		}
 		probeMaterialize(cardID, target = null) {
 			return this.identity.probeMaterialize(cardID, target);
 		}
@@ -8332,26 +11838,11 @@
 		materializeAtPublicEndpoint(cardIDs, zoneID, position) {
 			return this.identity.materializeAtPublicEndpoint(cardIDs, zoneID, position);
 		}
-		resolvePublicKnownCards(ids, target = null, logger) {
-			return this.identity.resolvePublicKnownCards(ids, target, logger);
+		getCardOrder(card) {
+			return this.identity.getCardOrder(card);
 		}
-		placePublicRevealCards(knownCards, zoneName, options = {}, logger) {
-			this.publicZones.placePublicRevealCards(knownCards, zoneName, options, logger);
-		}
-		registerCardEntity(card) {
-			this.cards.push(card);
-			this.playerSnapshot.registerCard(card, this.cards.length - 1);
-			this.locationIndex.registerCard(card, this.cards.length - 1);
-		}
-		registerDetachedKnownCard(card) {
-			this.detachedKnownCards.add(card);
-			const order = 2 ** 32 + this.detachedIdentitySeq++;
-			this.detachedCardOrder.set(card, order);
-			this.playerSnapshot.registerCard(card, order);
-			this.locationIndex.registerCard(card, order);
-		}
-		getDetachedCardOrder(card) {
-			return this.detachedKnownCards.has(card) ? this.detachedCardOrder.get(card) : void 0;
+		hasCardEntity(card) {
+			return this.identity.hasCardEntity(card);
 		}
 		allocateAnonymousEntityID() {
 			return this.anonymousEntitySeq--;
@@ -8369,7 +11860,7 @@
 			return zoneID && this.zones.has(zoneID) ? this.getZone(zoneID) : this.getZone("pile");
 		}
 		resolveEquipmentContainerLocationCandidates(candidate) {
-			return this.movement.hiddenMarks.resolveEquipmentContainerLocationCandidates(candidate);
+			return this.movement.hiddenMarks.equipment.resolveEquipmentContainerLocationCandidates(candidate);
 		}
 		getPlayerHandCardIDs(seatID, options = {}) {
 			return this.publicZones.getPlayerHandCardIDs(seatID, options);
@@ -8392,170 +11883,34 @@
 		}
 		notifyCardChanged(card, event = {}) {
 			if (!card) return;
-			const touchedSeats = this.resolveTouchedSeats;
-			if (touchedSeats) {
-				card.seats.forEach((seatID) => touchedSeats.add(seatID));
-				if (Array.isArray(event.previousSeats)) {
-					for (const seatID of event.previousSeats) if (typeof seatID === "number") touchedSeats.add(seatID);
-				}
-				for (const key of [
-					"previousOwner",
-					"nextOwner",
-					"previousResolvedSeat",
-					"nextResolvedSeat"
-				]) {
-					const seatID = event[key];
-					if (typeof seatID === "number") touchedSeats.add(seatID);
-				}
-			}
-			this.markCounterDirty(card);
-			this.markViewDirty("card-changed");
-			this.dirtyCards.add(card);
-			this.dirtyCardSeq += 1;
-			this.dirtyCardEvents.push({
-				seq: this.dirtyCardSeq,
-				card,
-				detail: event
-			});
-			if (this.dirtyCardEvents.length > DIRTY_CARD_EVENT_LIMIT) this.dirtyCardEvents.splice(0, this.dirtyCardEvents.length - DIRTY_CARD_EVENT_LIMIT);
+			this.constraints?.recordTouchedSeats(card, event);
+			this.dirtyCardLog.append(card, event);
 		}
-		markCounterDirty(card) {
-			this.counter?.markDirty(card);
-		}
-		ensureDetachedKnownIdentity(cardID) {
-			return this.identity.ensureDetachedKnownIdentity(cardID);
+		notifyCardStatusChanged(card) {
+			this.dirtyCardLog.append(card, { type: "card-status-changed" }, true);
 		}
 		revealPublicCandidates(cardIDs, candidate) {
-			const cards = cardIDs.map((cardID) => this.ensureDetachedKnownIdentity(cardID)).filter((card) => Boolean(card));
-			cards.forEach((card) => card.setLocationCandidates([candidate], "revealPublicCandidate"));
-			this.pileIdentityLedger.applyReveal({
-				cardIDs: cards.map((card) => card.id),
-				location: candidate.zone === "pile" ? "pile" : candidate.zone === "discard" ? "discard" : "outside",
-				pileCountAfter: this.getZone("pile").cards.length,
-				discardCountAfter: this.getZone("discard").cards.length
-			});
-			this.resolveConstraints();
-			return cards;
+			return this.identity.revealPublicCandidates(cardIDs, candidate);
 		}
 		markViewDirty(_reason = "view-dirty") {
 			this.viewDirty = true;
 		}
+		clearViewDirty() {
+			this.viewDirty = false;
+		}
+		notifyPublicProjectionChanged() {
+			this.publicViewRevision += 1;
+		}
 		markPublicZoneDirty(zoneID) {
 			if (zoneID === null || zoneID === void 0) return;
 			this.dirtyPublicZones.add(zoneID);
-			this.markViewDirty(`public-zone:${zoneID}`);
+			this.publicViewRevision += 1;
 		}
 		markConstraintGroupsDirty(_reason = "constraint-groups-dirty") {
 			this.constraintGroupsDirty = true;
 		}
-		deleteConstraintGroup(groupID) {
-			return this.constraintGroups.delete(groupID);
-		}
 		shufflePile(options = {}) {
-			const pile = this.getZone("pile");
-			const discard = this.getZone("discard");
-			const normalizedCardCount = options.cardCount !== null && options.cardCount !== void 0 ? Math.floor(options.cardCount) : NaN;
-			const hasProtocolPileCount = Number.isFinite(normalizedCardCount) && normalizedCardCount >= 0;
-			this.hasProtocolPileCount = hasProtocolPileCount;
-			const remainingPileCards = [...pile.cards];
-			const recycledCards = [...discard.cards];
-			const projectedPileCount = remainingPileCards.length + recycledCards.length;
-			const targetPileCount = hasProtocolPileCount ? normalizedCardCount : projectedPileCount;
-			const knownRemainingPileCards = remainingPileCards.filter((card) => card.id > 0 && card.isKnown === true);
-			const ambiguousRemainingPileCards = knownRemainingPileCards.length > targetPileCount ? knownRemainingPileCards : [];
-			const shuffleIdentityCards = [...recycledCards, ...ambiguousRemainingPileCards];
-			const knownDiscardIdentityIDsBefore = shuffleIdentityCards.map((card) => card.id).filter((cardID) => cardID > 0);
-			const identityMove = {
-				eventType: "shuffleDiscardIntoPile",
-				fromZone: 2,
-				toZone: 9,
-				cardIDs: [],
-				cardCount: targetPileCount,
-				pileCountBefore: remainingPileCards.length,
-				visiblePileIdentityIDsAfter: ambiguousRemainingPileCards.length > 0 ? [] : this.identity.collectVisiblePileTopIdentityIDs(),
-				ambiguousDiscardRecycleGroups: options.ambiguousDiscardRecycleGroups
-			};
-			const shuffleTransition = this.applyPileIdentityShuffleBeforePhysicalMove(identityMove, targetPileCount, Math.max(0, targetPileCount - remainingPileCards.length), knownDiscardIdentityIDsBefore);
-			const closesPileGeneration = shuffleTransition?.closesGeneration === true;
-			const recycledIdentityIDs = new Set(shuffleTransition?.recycledIdentityIDs ?? knownDiscardIdentityIDsBefore);
-			const expiringIdentityIDs = shuffleTransition?.expiringIdentityIDs ?? [];
-			const identityContext = `move:${identityMove.eventType}`;
-			const newlySuspendedCardIDs = [];
-			const rebuildPileAfterShuffle = () => {
-				for (let i = recycledCards.length - 1; i > 0; i -= 1) {
-					const randomIndex = Math.floor(Math.random() * (i + 1));
-					const recycledCard = recycledCards[randomIndex];
-					recycledCards[randomIndex] = recycledCards[i];
-					recycledCards[i] = recycledCard;
-				}
-				const rebuiltPileCards = this.publicZones.resizeShuffledPile([...recycledCards, ...remainingPileCards], targetPileCount);
-				pile.replaceAll(rebuiltPileCards);
-				return rebuiltPileCards;
-			};
-			if (closesPileGeneration) {
-				const suspensionResult = this.identity.suspendUnresolvedPileIdentitiesForShuffle(expiringIdentityIDs, recycledIdentityIDs);
-				newlySuspendedCardIDs.push(...suspensionResult.suspendedIdentityIDs);
-			}
-			if (shuffleIdentityCards.length > 0) shuffleIdentityCards.forEach((card) => {
-				if (card.id <= 0) return;
-				this.anonymizeLocatedIdentity(card, "shufflePile:recycledIdentity");
-			});
-			recycledCards.forEach((card) => card.reset());
-			this.removeCardsFromConstraintGroups(remainingPileCards);
-			this.removeCardsFromConstraintGroups(recycledCards);
-			const rebuiltPileCards = rebuildPileAfterShuffle();
-			const actualPileCount = pile.cards.length;
-			const rebuiltPileCount = rebuiltPileCards.length;
-			const discardCountAfterShuffle = discard.cards.length;
-			if (actualPileCount !== targetPileCount || actualPileCount !== rebuiltPileCount || discardCountAfterShuffle !== 0) {
-				if (trackerLogger.enabled !== false) trackerLogger.warn("洗牌后实际牌堆实体数量不一致", {
-					reason: "shufflePile:actualPileConsistency",
-					targetPileCount,
-					actualPileCount,
-					rebuiltPileCount,
-					discardCountAfterShuffle,
-					rebuiltPileCardIDs: rebuiltPileCards.map((card) => card.id),
-					actualPileCardIDs: pile.cards.map((card) => card.id)
-				});
-			}
-			if (newlySuspendedCardIDs.length > 0) {
-				if (trackerLogger.enabled !== false) trackerLogger.info("洗牌后暂停追踪旧牌堆世代中尚未出现的身份", {
-					suspendedCardIDs: newlySuspendedCardIDs,
-					activeSuspendedCardIDs: Array.from(this.suspendedKnownCards, (card) => card.id).filter((cardID) => cardID > 0)
-				});
-			}
-			this.identity.anonymizePileCohortIdentityEntities(identityContext);
-			this.detachedKnownCards.forEach((card) => {
-				card.removePublicCandidates((candidate) => candidate.zone === "pile" || candidate.zone === "discard");
-			});
-			this.resolveConstraints();
-		}
-		applyPileIdentityShuffleBeforePhysicalMove(move, pileCountAfter, discardCountBefore, knownDiscardIdentityIDsBefore) {
-			try {
-				const result = this.pileIdentityLedger.applyMove({
-					...move,
-					discardCountBefore,
-					knownDiscardIdentityIDsBefore,
-					pileCountAfter,
-					discardCountAfter: 0
-				});
-				if (result.committed && result.shuffleTransition) return result.shuffleTransition;
-				if (trackerLogger.enabled !== false) trackerLogger.warn("洗牌前牌堆身份账本事务未提交，已跳过旧世代身份暂停", {
-					move,
-					pileCountAfter,
-					discardCountBefore,
-					knownDiscardIdentityIDsBefore
-				});
-			} catch (error) {
-				if (trackerLogger.enabled !== false) trackerLogger.warn("洗牌前牌堆身份账本更新失败，已跳过旧世代身份暂停", {
-					error,
-					move,
-					pileCountAfter,
-					discardCountBefore,
-					knownDiscardIdentityIDsBefore
-				});
-			}
-			return null;
+			this.shuffle.shufflePile(options);
 		}
 		createConstraintGroup(options = {}) {
 			return this.constraints.createConstraintGroup(options);
@@ -8570,13 +11925,10 @@
 		refreshPlayerSnapshot() {
 			return this.playerSnapshot.refresh();
 		}
-		resumeSuspendedKnownCard(card) {
-			return this.constraints.resumeSuspendedKnownCard(card);
-		}
 		syncObservedPlayerHandCount(seatID, count, options = {}) {
 			const player = this.getPlayer(seatID);
 			if (!player) return;
-			player.syncObservedHandCount(count);
+			player.syncObservedHandCount(count, { deferRefresh: true });
 			if (options.resolve !== false) this.resolveConstraints();
 		}
 		moveCards(cardIDs, request) {
@@ -8584,32 +11936,34 @@
 			const pileSnapshot = this.identity.capturePileMoveSnapshot(context);
 			const anonymization = this.identity.anonymizeMoveSourceCards(context.anonymizeCards, context.requireAnonymizeSuccess);
 			if (!anonymization.success) return false;
-			if (anonymization.pileIdentityIDs.length > 0) this.pileIdentityLedger.anonymizeKnownPileIdentities(anonymization.pileIdentityIDs, "moveCards:ambiguousSource");
+			if (anonymization.pileIdentityIDs.length > 0) this.identity.anonymizeKnownPileIdentities(anonymization.pileIdentityIDs, "moveCards:ambiguousSource");
+			const finishPileSelection = this.pileOrder.prepareMove(context);
 			this.movement.sources.applyHandTotalDelta(context.sourceHandSeat, context.targetHandSeat, context.handMoveCount);
-			this.movement.hiddenMarks.resolveHiddenMarkCandidatesFromFullHandReveal(context);
+			this.movement.hiddenMarks.resolver.resolveHiddenMarkCandidatesFromFullHandReveal(context);
 			this.movement.resolveKnownMoveCards(context);
 			this.movement.applyMoveCandidatePropagation(context);
 			this.movement.moveUnknownCardsForContext(context);
 			this.movement.moveKnownCardsForContext(context);
 			const inferredIdentityIDs = this.identity.anonymizeRandomPileReturn(context);
-			if (inferredIdentityIDs.length > 0) this.pileIdentityLedger.insertKnown(inferredIdentityIDs, inferredIdentityIDs.length, POSITION_RANDOM, "moveCards:inferredRandomPileReturn");
+			if (inferredIdentityIDs.length > 0) this.identity.insertKnown(inferredIdentityIDs, inferredIdentityIDs.length, POSITION_RANDOM, "moveCards:inferredRandomPileReturn");
 			context.postMovePublicCandidates?.forEach(({ card, candidate }) => {
 				if (!context.publicMovedCards.includes(card) || card.location !== candidate.zone) return;
 				card.addPublicCandidate(candidate);
 			});
 			this.movement.createPublicMoveConstraintGroup(context);
-			this.getZone("exchange").completeExchangeMove();
+			this.exchangeZone.completeExchangeMove();
 			if (this.trackingMode === "degraded" && this.hasProtocolPileCount) {
 				const expectedPileCount = pileSnapshot.pileCountBefore + (getMoveZone(context.to) === "pile" ? context.cardCount : 0) - (getMoveZone(context.from) === "pile" ? context.cardCount : 0);
 				this.hasProtocolPileCount = this.getZone("pile").cards.length === expectedPileCount;
 			}
 			this.identity.commitPileIdentityForMove(context, pileSnapshot);
+			finishPileSelection?.();
 			this.resolveConstraints();
 			if (trackerLogger.enabled !== false) trackerLogger.info("moveCards 完成", {
 				...summarizeMoveContext(context, { includeKnownCardIDs: true }),
 				publicMovedCardIDs: context.publicMovedCards.map((card) => card.id),
 				movedUnknownCardIDs: context.movedUnknownCards.map((card) => card.id),
-				dirtyCardCount: this.dirtyCards.size,
+				dirtyCardCount: this.dirtyCardEvents.length,
 				constraintGroupCount: this.constraintGroups.size
 			});
 			return true;
@@ -8629,2161 +11983,162 @@
 			this.mySeatID = void 0;
 		}
 	};
-	function getCount(event) {
-		return event.cardCount;
-	}
-	function hasPositiveID(cardIDs = []) {
-		return cardIDs.some((id) => id > 0);
-	}
-	function nextGroupID(room, spellID, label) {
-		return `${label}_${spellID}_${++room.constraintGroupSeq}`;
-	}
-	function patchEvent(event, patch = {}) {
-		return {
-			...event,
-			type: patch.type ?? event.type,
-			cardIDs: patch.cardIDs ?? event.cardIDs,
-			cardCount: patch.cardCount ?? event.cardCount,
-			from: patch.from ?? event.from,
-			to: patch.to ?? event.to,
-			options: {
-				...event.options,
-				...patch.options ?? {}
-			}
-		};
-	}
-	function getSourceZoneCards(event, room) {
-		if (event.from.type !== "public") return [];
-		return room.zones.get(event.from.zone)?.cards ?? [];
-	}
-	function getEventSourceCards(event, room) {
-		const count = getCount(event);
-		const knownCards = room.findCardsByIDs(event.cardIDs);
-		if (knownCards.length > 0) return knownCards.slice(0, count);
-		if (event.from.type === "player") return getUnknownPlayerCards(room, event.from.seatID, count, event.from.subZone);
-		return getTopFirstCards(getSourceZoneCards(event, room)).slice(0, count);
-	}
-	function getUnknownPlayerCards(room, seatID, count, subZone = "hand") {
-		if (seatID === void 0) return [];
-		const playerCards = [];
-		if (!(count > 0)) return playerCards;
-		const unknownCards = room.counter?.cardsByStatus?.[CARD_INSTANCE_STATUS.UNKNOWN] ?? room.cards;
-		for (const card of unknownCards) if (card.location === "player" && card.subZone === subZone && card.seats.has(seatID) && card.isKnown !== true) {
-			playerCards.push(card);
-			if (playerCards.length >= count) break;
+	var RoomLifecycleManager = class {
+		view;
+		logger;
+		gameState;
+		getSeatUIs;
+		registerMoveEventHandlers;
+		trackerRoom = null;
+		awaitingReconnectSeats = false;
+		mainHandListeners = new Set();
+		unsubscribeMainHand = null;
+		constructor(options) {
+			this.view = options.view;
+			this.logger = options.logger;
+			this.gameState = options.gameState;
+			this.getSeatUIs = options.getSeatUIs;
+			this.registerMoveEventHandlers = options.registerMoveEventHandlers;
 		}
-		return playerCards;
-	}
-	function getTopFirstCards(cards = []) {
-		return cards.slice().reverse();
-	}
-	function defineSkillState(key, dispose) {
-		return {
-			read(room) {
-				return room.readSkillState(key);
-			},
-			ensure(room, create) {
-				return room.ensureSkillState(key, create);
-			},
-			set(room, state) {
-				room.setSkillState(key, state);
-			},
-			clear(room) {
-				const state = room.readSkillState(key);
-				if (state !== void 0) dispose?.(room, state);
-				room.deleteSkillState(key);
-			}
-		};
-	}
-	function deleteSpellState(room, key, spellID) {
-		const state = room.readSkillState(key);
-		if (!state) return;
-		delete state.bySpell[String(spellID)];
-		if (Object.keys(state.bySpell).length === 0) room.deleteSkillState(key);
-	}
-	var chengLieDiscardQueue = defineSkillState("chengLieDiscardQueue");
-	function decorateChengLieMove(event, room) {
-		const move = event.protocol;
-		if (event.type === "noop" || move.SpellID !== 3208) return event;
-		const fromZone = move.FromZone;
-		const toZone = move.ToZone;
-		const fromZoneParam = move.FromZoneParam;
-		const moveType = move.MoveType;
-		const pendingIDs = chengLieDiscardQueue.read(room);
-		if (hasPositiveID(event.cardIDs)) {
-			if (pendingIDs) {
-				const ids = new Set(getPositiveIDs(event.cardIDs));
-				chengLieDiscardQueue.set(room, pendingIDs.filter((id) => !ids.has(id)));
-			}
-			return event;
+		getRoom() {
+			return this.trackerRoom;
 		}
-		if (fromZone === 4 && fromZoneParam === 3208 && toZone === 2 && moveType === 15 && pendingIDs) {
-			const availableIDs = pendingIDs.filter((id) => room.cardIndex.get(id)?.location === "outside");
-			const cardIDs = availableIDs.slice(0, getCount(event));
-			const remainingIDs = availableIDs.slice(cardIDs.length);
-			if (remainingIDs.length > 0) chengLieDiscardQueue.set(room, remainingIDs);
-			else chengLieDiscardQueue.clear(room);
-			return patchEvent(event, {
-				cardIDs,
-				options: { pileIdentityCardIDs: cardIDs }
-			});
+		isReady() {
+			return Boolean(this.trackerRoom?.isDeckReady);
 		}
-		if (fromZone === 10) {
-			if (toZone === 10) return event;
-			const exchange = room.getZone("exchange");
-			const knownCards = exchange.cards.filter((card) => card.id > 0);
-			const placeholders = room.createExternalCards([], knownCards.length);
-			knownCards.forEach((card, index) => {
-				const placeholder = placeholders[index];
-				placeholder.moveToPublicZone("exchange");
-				exchange.replaceCard(card, placeholder);
-				if (pendingIDs?.includes(card.id)) {
-					room.removeCardsFromConstraintGroups([card]);
-					card.moveToPublicZone("outside");
-				} else room.constraints.suspendKnownCard(card, "chengLie:hiddenExchange");
-			});
-			return event;
+		getReadyRoom() {
+			return this.isReady() ? this.trackerRoom : null;
 		}
-		if (moveType !== MOVE_TYPE.EXCHANGE || fromZone !== 1 || toZone !== 10) return event;
-		const cards = room.getPublicEndpointCards("pile", getCount(event), POSITION_TOP);
-		const knownCards = new Set(cards.filter((card) => card.id > 0 && card.isKnown === true));
-		const cardIDs = Array.from(knownCards, (card) => card.id);
-		chengLieDiscardQueue.set(room, [...new Set([...pendingIDs ?? [], ...cardIDs])]);
-		return patchEvent(event, {
-			cardIDs,
-			from: event.from.type === "public" ? {
-				...event.from,
-				position: POSITION_TOP
-			} : event.from,
-			options: {
-				sourceCards: cards.filter((card) => !knownCards.has(card)),
-				pileIdentityCardIDs: cardIDs
-			}
-		});
-	}
-	var FEN_CHAO_SPELL_ID = 3752;
-	var FEN_CHAO_CARD_SPELL_IDS = new Set([
-		1,
-		8,
-		9,
-		10,
-		83
-	]);
-	function decorateFenChao(event, room) {
-		const move = event.protocol;
-		if (hasPositiveID(event.cardIDs) || move.FromZone !== PROTOCOL_ZONE.DISCARD || move.ToZone !== PROTOCOL_ZONE.HAND || move.MoveType !== MOVE_TYPE.GAIN || move.FromPosition !== 65282) return event;
-		const cardCount = getCount(event);
-		if (cardCount === 0) return event;
-		const sourceCards = [];
-		for (const card of room.getZone("discard").cards) {
-			if (!FEN_CHAO_CARD_SPELL_IDS.has(card.spellId)) continue;
-			sourceCards.push(card);
-			if (sourceCards.length === cardCount) break;
+		beginReconnect() {
+			if (!this.trackerRoom) return;
+			this.awaitingReconnectSeats = false;
+			this.initRoom();
+			if (!this.trackerRoom) return;
+			this.degradeRoom();
+			this.awaitingReconnectSeats = true;
+			this.view.mount(this.trackerRoom);
 		}
-		if (sourceCards.length === 0) return event;
-		return patchEvent(event, { options: {
-			sourceCards,
-			combinationID: nextGroupID(room, FEN_CHAO_SPELL_ID, "fenchao_discard_candidate")
-		} });
-	}
-	function planExchangeKnownCards(room, cardIDs, candidates) {
-		const cards = [];
-		const selected = new Set();
-		const anonymousTargets = candidates.filter((card) => card.isAnonymous);
-		const plannedCardsByID = new Map();
-		const commits = [];
-		for (const cardID of getPositiveIDs(cardIDs)) {
-			const existing = candidates.find((card) => card.id === cardID);
-			const planned = plannedCardsByID.get(cardID);
-			const target = anonymousTargets[0] ?? null;
-			const card = existing ?? planned ?? room.probeMaterialize(cardID, target);
-			if (!card || !candidates.includes(card) || selected.has(card)) continue;
-			const materialize = !existing && !planned && card === target;
-			if (materialize) {
-				anonymousTargets.shift();
-				plannedCardsByID.set(cardID, card);
-			}
-			selected.add(card);
-			cards.push(card);
-			commits.push({
-				card,
-				cardID,
-				materialize
-			});
+		degradeRoom(snapshot) {
+			if (!this.trackerRoom) return;
+			this.trackerRoom.degradeTracking(snapshot);
+			this.view.scheduleRender();
 		}
-		return {
-			cards,
-			commits
-		};
-	}
-	function commitExchangeKnownCards(room, plan) {
-		if (!plan.commits.every(({ card, cardID, materialize }) => materialize ? room.probeMaterialize(cardID, card) === card : card.id === cardID)) return false;
-		plan.commits.forEach(({ card, cardID, materialize }) => {
-			if (materialize) {
-				room.materialize(cardID, card);
+		restoreReconnectHand(snapshot) {
+			if (!this.trackerRoom) return;
+			this.setMySeatID(snapshot.SeatIndex, { overwrite: true });
+			this.trackerRoom.degradeTracking();
+			this.trackerRoom.restoreReconnectHand(snapshot);
+			this.view.scheduleRender();
+		}
+		updateSeatLabel(seatID) {
+			if (this.trackerRoom) this.view.updateSeatLabel?.(this.trackerRoom, seatID);
+		}
+		getMainHandCardIDs() {
+			return this.trackerRoom?.mainHand.snapshot ?? null;
+		}
+		subscribeMainHandCardIDs(listener) {
+			this.mainHandListeners.add(listener);
+			return () => this.mainHandListeners.delete(listener);
+		}
+		initRoom() {
+			if (this.awaitingReconnectSeats) {
+				this.awaitingReconnectSeats = false;
 				return;
 			}
-			card.confirmKnown();
-		});
-		return true;
-	}
-	function splitExchangeCards(cards) {
-		const knownIDs = [];
-		const unknownCards = [];
-		cards.forEach((card) => {
-			if (card.isKnown === true && card.id > 0) {
-				knownIDs.push(card.id);
-				return;
-			}
-			unknownCards.push(card);
-		});
-		return {
-			knownIDs,
-			unknownCards
-		};
-	}
-	function getExchangeSourceCards(cardIDs, cards) {
-		const knownIDs = new Set(getPositiveIDs(cardIDs));
-		return cards.filter((card) => !knownIDs.has(card.id));
-	}
-	function clearExchangeBatches(room, keys) {
-		for (const key of keys) if (key !== null) room.publicZones.deleteExchangeBatch(key);
-	}
-	var GUAN_XU_STATE_KEY = "guanXuExchange";
-	var GUAN_XU_SPELL_IDS = new Set([987, 988]);
-	var guanXuState = defineSkillState(GUAN_XU_STATE_KEY);
-	function getBatch$1(room, spellID) {
-		return guanXuState.read(room)?.bySpell[String(spellID)];
-	}
-	function clearBatch$1(room, spellID) {
-		const state = guanXuState.read(room);
-		if (!state) return;
-		clearExchangeBatches(room, Object.values(state.bySpell[String(spellID)]?.buckets ?? {}).map((bucket) => bucket.batchKey));
-		deleteSpellState(room, GUAN_XU_STATE_KEY, spellID);
-	}
-	function clearBatchIfEmpty(room, spellID, batch) {
-		if (Object.keys(batch.buckets).length === 0) clearBatch$1(room, spellID);
-	}
-	function getHandCards$1(room, seatID) {
-		return room.refreshPlayerSnapshot().filter((card) => card.subZone === "hand" && card.seats.has(seatID));
-	}
-	function selectCardsForKnownMove(event, room, candidates) {
-		const count = getCount(event);
-		const protocolKnownCount = getPositiveIDs(event.cardIDs ?? []).length;
-		const knownResolution = planExchangeKnownCards(room, event.cardIDs, candidates);
-		const selected = [...knownResolution.cards];
-		if (selected.length !== protocolKnownCount) return {
-			cards: [],
-			knownResolution
-		};
-		const selectedSet = new Set(selected);
-		candidates.forEach((card) => {
-			if (selected.length >= count || selectedSet.has(card) || card.isKnown === true) return;
-			selectedSet.add(card);
-			selected.push(card);
-		});
-		return {
-			cards: selected.slice(0, count),
-			knownResolution
-		};
-	}
-	function stagePileToExchange$1(event, room, spellID) {
-		const move = event.protocol;
-		const count = getCount(event);
-		const pileBucketID = move.ToID;
-		const selectedCards = room.getZone("pile").cards.slice(-count);
-		if (!(count > 0) || !Number.isFinite(pileBucketID) || selectedCards.length !== count) {
-			clearBatch$1(room, spellID);
-			return event;
-		}
-		const knownResolution = planExchangeKnownCards(room, event.cardIDs, selectedCards);
-		if (knownResolution.cards.length !== getPositiveIDs(event.cardIDs).length || !commitExchangeKnownCards(room, knownResolution)) {
-			clearBatch$1(room, spellID);
-			return event;
-		}
-		clearBatch$1(room, spellID);
-		const batchKey = `${spellID}:pile:${pileBucketID}`;
-		room.publicZones.getExchangeBatch(batchKey).stage(selectedCards);
-		guanXuState.ensure(room, () => ({ bySpell: {} })).bySpell[String(spellID)] = {
-			buckets: { [String(pileBucketID)]: {
-				batchKey,
-				expectedCount: count
-			} },
-			pileRangeCards: new Set(),
-			pileBucketID,
-			spellID
-		};
-		return patchEvent(event, {
-			from: event.from.type === "public" ? {
-				...event.from,
-				position: POSITION_TOP
-			} : event.from,
-			options: { sourceCards: getExchangeSourceCards(event.cardIDs, selectedCards) }
-		});
-	}
-	function stageHandToExchange$1(event, room, spellID) {
-		const move = event.protocol;
-		const batch = getBatch$1(room, spellID);
-		const fromSeat = move.FromID;
-		const bucketID = move.ToID;
-		if (!batch || !Number.isFinite(fromSeat) || !Number.isFinite(bucketID)) return event;
-		const selection = selectCardsForKnownMove(event, room, getHandCards$1(room, fromSeat));
-		if (selection.cards.length !== getCount(event) || !commitExchangeKnownCards(room, selection.knownResolution)) {
-			clearBatch$1(room, spellID);
-			return event;
-		}
-		const selectedCards = selection.cards;
-		const batchKey = `${spellID}:seat:${bucketID}`;
-		room.publicZones.getExchangeBatch(batchKey).stage(selectedCards);
-		batch.buckets[String(bucketID)] = {
-			batchKey,
-			expectedCount: getCount(event)
-		};
-		const sourceCards = getExchangeSourceCards(event.cardIDs, selectedCards);
-		return patchEvent(event, { options: { ...sourceCards.length > 0 ? { sourceCards } : {} } });
-	}
-	function transferExchangeBucket(event, room, spellID) {
-		const move = event.protocol;
-		const batch = getBatch$1(room, spellID);
-		const fromKey = String(move.FromID);
-		const toKey = String(move.ToID);
-		const sourceBucket = batch?.buckets[fromKey];
-		const targetBucket = batch?.buckets[toKey];
-		if (!batch || !sourceBucket || !targetBucket || fromKey === toKey) return event;
-		const sourceBatch = room.publicZones.getExchangeBatch(sourceBucket.batchKey);
-		const targetBatch = room.publicZones.getExchangeBatch(targetBucket.batchKey);
-		const exchangeCards = sourceBatch.cards;
-		const selection = selectCardsForKnownMove(event, room, exchangeCards);
-		if (selection.cards.length !== getCount(event) || !commitExchangeKnownCards(room, selection.knownResolution)) return event;
-		const selectedCards = selection.cards;
-		const targetIsPileBucket = move.ToID === batch.pileBucketID;
-		const insertedAtExactPosition = sourceBatch.transferTo(targetBatch, selectedCards, targetIsPileBucket ? move.ToPosition : POSITION_RANDOM);
-		if (move.FromID === batch.pileBucketID) selectedCards.forEach((card) => batch.pileRangeCards.delete(card));
-		if (targetIsPileBucket) selectedCards.forEach((card) => {
-			if (insertedAtExactPosition) {
-				batch.pileRangeCards.delete(card);
-				return;
-			}
-			batch.pileRangeCards.add(card);
-		});
-		const sourceCards = getExchangeSourceCards(event.cardIDs, selectedCards);
-		return patchEvent(event, { options: { ...sourceCards.length > 0 ? { sourceCards } : {} } });
-	}
-	function returnBucketToPile(event, room, spellID) {
-		const move = event.protocol;
-		const batch = getBatch$1(room, spellID);
-		const bucketKey = String(move.FromID);
-		const bucket = batch?.buckets[bucketKey];
-		if (!batch || !bucket || move.FromID !== batch.pileBucketID) return event;
-		const cardsBottomFirst = room.publicZones.getExchangeBatch(bucket.batchKey).cards;
-		if (cardsBottomFirst.length !== getCount(event) || cardsBottomFirst.length !== bucket.expectedCount) return event;
-		const protocolKnownIDs = getPositiveIDs(event.cardIDs ?? []);
-		const protocolKnownIDSet = new Set(protocolKnownIDs);
-		const hasCompletePileOrder = protocolKnownIDs.length === cardsBottomFirst.length && protocolKnownIDSet.size === cardsBottomFirst.length && cardsBottomFirst.every((card) => protocolKnownIDSet.has(card.id));
-		const pileCandidate = createPublicCandidate("pile", POSITION_TOP, bucket.expectedCount);
-		const postMovePublicCandidates = hasCompletePileOrder ? [] : cardsBottomFirst.filter((card) => batch.pileRangeCards.has(card) && card.id > 0 && card.isKnown === true).map((card) => ({
-			card,
-			candidate: pileCandidate
-		}));
-		room.publicZones.deleteExchangeBatch(bucket.batchKey);
-		delete batch.buckets[bucketKey];
-		clearBatchIfEmpty(room, spellID, batch);
-		return patchEvent(event, {
-			to: event.to.type === "public" ? {
-				...event.to,
-				position: POSITION_TOP
-			} : event.to,
-			options: {
-				sourceCards: getExchangeSourceCards(event.cardIDs, cardsBottomFirst),
-				...postMovePublicCandidates.length > 0 ? { postMovePublicCandidates } : {}
-			}
-		});
-	}
-	function returnBucketToHand(event, room, spellID) {
-		const move = event.protocol;
-		const batch = getBatch$1(room, spellID);
-		const bucketKey = String(move.FromID);
-		const bucket = batch?.buckets[bucketKey];
-		if (!batch || !bucket || move.FromID === batch.pileBucketID) return event;
-		const cards = room.publicZones.getExchangeBatch(bucket.batchKey).cards;
-		if (cards.length !== getCount(event) || cards.length !== bucket.expectedCount) return event;
-		const knownIDSet = new Set([...getPositiveIDs(event.cardIDs ?? []), ...cards.filter((card) => card.isKnown === true && card.id > 0).map((card) => card.id)]);
-		const sourceCards = cards.filter((card) => !knownIDSet.has(card.id));
-		room.publicZones.deleteExchangeBatch(bucket.batchKey);
-		delete batch.buckets[bucketKey];
-		clearBatchIfEmpty(room, spellID, batch);
-		return patchEvent(event, { options: { ...sourceCards.length > 0 ? { sourceCards } : {} } });
-	}
-	function isGuanXuSpellID(spellID) {
-		return GUAN_XU_SPELL_IDS.has(spellID);
-	}
-	function decorateGuanXu(event, room) {
-		const move = event.protocol;
-		const spellID = move.SpellID;
-		if (!isGuanXuSpellID(spellID)) return event;
-		if (event.moveType !== MOVE_TYPE.EXCHANGE) return event;
-		const fromZone = move.FromZone;
-		const toZone = move.ToZone;
-		if (fromZone === 1 && toZone === 10) return stagePileToExchange$1(event, room, spellID);
-		if (fromZone === 5 && toZone === 10) return stageHandToExchange$1(event, room, spellID);
-		if (fromZone === 10 && toZone === 10) return transferExchangeBucket(event, room, spellID);
-		if (fromZone === 10 && toZone === 1) return returnBucketToPile(event, room, spellID);
-		if (fromZone === 10 && toZone === 5) return returnBucketToHand(event, room, spellID);
-		return event;
-	}
-	var HAND_EXCHANGE_STATE_KEY = "handExchangeBatches";
-	var handExchangeState = defineSkillState(HAND_EXCHANGE_STATE_KEY);
-	function resolveSpellID(event) {
-		const spellID = event.protocol.SpellID;
-		return Number.isFinite(spellID) ? spellID : 0;
-	}
-	function ensureRoomExchangeState(room) {
-		return handExchangeState.ensure(room, () => ({
-			bySpell: {},
-			nextBatchSeq: 0
-		}));
-	}
-	function ensureSpellExchangeState(room, spellID) {
-		const roomState = ensureRoomExchangeState(room);
-		const key = String(spellID);
-		if (!roomState.bySpell[key]) roomState.bySpell[key] = {
-			batches: {},
-			candidateRecords: new Map()
-		};
-		return roomState.bySpell[key];
-	}
-	function readSpellExchangeState(room, spellID) {
-		return handExchangeState.read(room)?.bySpell[String(spellID)];
-	}
-	function clearSpellExchangeStateIfEmpty(room, spellID) {
-		const roomState = handExchangeState.read(room);
-		if (!roomState) return;
-		const state = roomState.bySpell[String(spellID)];
-		if (state && (Object.keys(state.batches).length > 0 || state.candidateRecords.size > 0)) return;
-		deleteSpellState(room, HAND_EXCHANGE_STATE_KEY, spellID);
-	}
-	function getPlayerHandCards(room, seatID) {
-		return room.refreshPlayerSnapshot().filter((card) => card.subZone === "hand" && card.seats.has(seatID));
-	}
-	function isHandCandidate(candidate, seatID) {
-		return candidate.type === "player" && candidate.subZone === "hand" && candidate.seatID === seatID;
-	}
-	function isBatchCandidate(candidate) {
-		return candidate.type === "outside" && candidate.zone === "exchange" && Boolean(candidate.batchID);
-	}
-	function createCandidateRecord(card) {
-		if (card.locationCandidates.length <= 1) return null;
-		return {
-			card,
-			spellID: card.spellID,
-			subZone: card.subZone
-		};
-	}
-	function projectCandidateRecord(room, record) {
-		const candidates = record.card.locationCandidates;
-		const hasPlayerCandidate = candidates.some((candidate) => candidate.type === "player");
-		const hasBatchCandidate = candidates.some(isBatchCandidate);
-		if (hasPlayerCandidate || hasBatchCandidate) room.clearCardsFromPublicZones([record.card]);
-		if (hasPlayerCandidate) {
-			record.card.subZone = record.subZone;
-			record.card.spellID = record.spellID;
-		} else if (hasBatchCandidate) {
-			record.card.location = "exchange";
-			record.card.subZone = null;
-			record.card.spellID = null;
-		}
-		room.notifyCardChanged(record.card, { type: "hand-exchange-candidate-projected" });
-	}
-	function stageCandidateAlternatives(room, state, handCards, fromSeat, batchID, protocolKnownIDs) {
-		handCards.forEach((card) => {
-			if (protocolKnownIDs.has(card.id) || state.candidateRecords.has(card)) return;
-			if (!(card.isKnown === true && card.id > 0)) return;
-			const record = createCandidateRecord(card);
-			if (record && card.locationCandidates.some((candidate) => isHandCandidate(candidate, fromSeat))) state.candidateRecords.set(card, record);
-		});
-		const stagedCandidates = new Set();
-		state.candidateRecords.forEach((record) => {
-			let staged = false;
-			const nextCandidates = record.card.locationCandidates.map((candidate) => {
-				if (!isHandCandidate(candidate, fromSeat)) return candidate;
-				staged = true;
-				return {
-					type: "outside",
-					zone: "exchange",
-					batchID
-				};
-			});
-			if (!staged) return;
-			stagedCandidates.add(record.card);
-			record.card.setLocationCandidates(nextCandidates, "handExchange:candidateStage");
-			projectCandidateRecord(room, record);
-		});
-		return stagedCandidates;
-	}
-	function returnCandidateAlternatives(room, state, batchID, toSeat, protocolKnownIDs, revealsWholeBatch) {
-		const logicallyResolvedKnownIDs = new Set();
-		state.candidateRecords.forEach((record, card) => {
-			const currentCandidates = card.locationCandidates;
-			const belongsToBatch = currentCandidates.some((candidate) => isBatchCandidate(candidate) && candidate.batchID === batchID);
-			if (protocolKnownIDs.has(card.id) && belongsToBatch) {
-				card.setLocationCandidates([{
-					type: "player",
-					seatID: toSeat,
-					subZone: "hand",
-					spellID: null
-				}], "handExchange:candidateKnownReturn");
-				projectCandidateRecord(room, record);
-				state.candidateRecords.delete(card);
-				logicallyResolvedKnownIDs.add(card.id);
-				return;
-			}
-			let returned = false;
-			const nextCandidates = currentCandidates.map((candidate) => {
-				if (!isBatchCandidate(candidate) || candidate.batchID !== batchID) return candidate;
-				returned = true;
-				if (revealsWholeBatch) return null;
-				return {
-					type: "player",
-					seatID: toSeat,
-					subZone: "hand",
-					spellID: null
-				};
-			}).filter((candidate) => candidate !== null);
-			if (!returned) return;
-			card.setLocationCandidates(nextCandidates, "handExchange:candidateReturn");
-			projectCandidateRecord(room, record);
-			if (nextCandidates.length === 0 || !nextCandidates.some(isBatchCandidate)) state.candidateRecords.delete(card);
-		});
-		return logicallyResolvedKnownIDs;
-	}
-	function nextBatchID(roomState, spellID, fromSeat) {
-		return `${spellID}:${fromSeat}:${++roomState.nextBatchSeq}`;
-	}
-	function isWholeHandExchangeStage(event, room, fromSeat, handCards) {
-		const cardCount = getCount(event);
-		const player = room.getPlayer(fromSeat);
-		if (cardCount === 0) return handCards.length === 0 && player?.hasObservedHandCount === true && player.observedHandCount === 0;
-		if (handCards.length === 0) return false;
-		if (player?.hasObservedHandCount === true) return cardCount === player.observedHandCount;
-		return cardCount === handCards.length;
-	}
-	function alignProtocolKnownCards(event, cards) {
-		const protocolKnownIDs = new Set(getPositiveIDs(event.cardIDs ?? []));
-		if (protocolKnownIDs.size > 0) cards.forEach((card) => {
-			if (protocolKnownIDs.has(card.id) && card.isKnown !== true) card.confirmKnown();
-		});
-	}
-	function buildExchangePatch(event, room, cards, spellID, label, hasCandidateAlternatives = false, logicallyResolvedKnownIDs = new Set(), moveOnlyStagedCards = false) {
-		const { knownIDs: stagedKnownIDs, unknownCards } = splitExchangeCards(cards);
-		const protocolKnownIDs = getPositiveIDs(event.cardIDs ?? []).filter((id) => !logicallyResolvedKnownIDs.has(id));
-		const knownIDs = Array.from(new Set([...stagedKnownIDs, ...protocolKnownIDs]));
-		const protocolCardCount = getCount(event);
-		const separatesEntityMovement = hasCandidateAlternatives || moveOnlyStagedCards;
-		const cardCount = separatesEntityMovement ? cards.length : Math.max(protocolCardCount, cards.length);
-		const isPureBatch = cards.length > 0 && (knownIDs.length === 0 || unknownCards.length === 0);
-		return patchEvent(event, {
-			cardIDs: knownIDs,
-			options: {
-				...unknownCards.length > 0 ? { sourceCards: unknownCards } : {},
-				cardCount,
-				...separatesEntityMovement ? { handMoveCount: protocolCardCount } : {},
-				...isPureBatch ? { combinationID: nextGroupID(room, spellID, label) } : {}
-			}
-		});
-	}
-	function stageHandToExchange(event, room, spellID) {
-		const fromSeat = event.protocol.FromID;
-		if (!Number.isFinite(fromSeat)) return event;
-		const handCards = getPlayerHandCards(room, fromSeat);
-		if (!isWholeHandExchangeStage(event, room, fromSeat, handCards)) return event;
-		alignProtocolKnownCards(event, handCards);
-		const roomState = ensureRoomExchangeState(room);
-		const state = ensureSpellExchangeState(room, spellID);
-		const batchKey = String(fromSeat);
-		const batchStack = state.batches[batchKey] ?? [];
-		const batchID = nextBatchID(roomState, spellID, fromSeat);
-		const stagedCandidates = stageCandidateAlternatives(room, state, handCards, fromSeat, batchID, new Set(getPositiveIDs(event.cardIDs ?? [])));
-		const batchCards = handCards.filter((card) => !stagedCandidates.has(card));
-		room.publicZones.getExchangeBatch(batchID).stage([...batchCards, ...stagedCandidates]);
-		batchStack.push({
-			batchID,
-			hasCandidateAlternatives: stagedCandidates.size > 0,
-			fromSeat,
-			spellID
-		});
-		state.batches[batchKey] = batchStack;
-		if (handCards.length === 0 && stagedCandidates.size === 0) return event;
-		return buildExchangePatch(event, room, batchCards, spellID, "hand_exchange_stage", stagedCandidates.size > 0);
-	}
-	function returnExchangeBatchToHand(event, room, spellID) {
-		const move = event.protocol;
-		const batchKey = String(move.FromID);
-		const state = readSpellExchangeState(room, spellID);
-		const batchStack = state?.batches[batchKey];
-		const batch = batchStack?.pop();
-		if (!batch || !state || !batchStack) return event;
-		const stagedCards = room.publicZones.getExchangeBatch(batch.batchID).cards;
-		if (batchStack.length === 0) delete state.batches[batchKey];
-		const protocolKnownIDs = new Set(getPositiveIDs(event.cardIDs ?? []));
-		const protocolCardCount = getCount(event);
-		const revealsWholeBatch = protocolCardCount > 0 && protocolKnownIDs.size >= protocolCardCount;
-		const logicallyResolvedKnownIDs = returnCandidateAlternatives(room, state, batch.batchID, move.ToID, protocolKnownIDs, revealsWholeBatch);
-		clearSpellExchangeStateIfEmpty(room, spellID);
-		room.publicZones.deleteExchangeBatch(batch.batchID);
-		alignProtocolKnownCards(event, stagedCards);
-		return buildExchangePatch(event, room, stagedCards, spellID, "hand_exchange_return", batch.hasCandidateAlternatives, logicallyResolvedKnownIDs, true);
-	}
-	function decorateHandExchange(event, room) {
-		const move = event.protocol;
-		if (event.moveType !== MOVE_TYPE.EXCHANGE) return event;
-		const fromZone = move.FromZone;
-		const toZone = move.ToZone;
-		const spellID = resolveSpellID(event);
-		if (fromZone === 5 && toZone === 10) return stageHandToExchange(event, room, spellID);
-		if (fromZone === 10 && toZone === 5) return returnExchangeBatchToHand(event, room, spellID);
-		return event;
-	}
-	var JIE_LI_SPELL_ID = 3483;
-	var jieLiState = defineSkillState(JIE_LI_SPELL_ID);
-	function getBatch(room) {
-		return jieLiState.read(room)?.batch;
-	}
-	function clearJieLiState(room) {
-		jieLiState.clear(room);
-	}
-	function recordJieLiContext(room, data) {
-		const state = jieLiState.ensure(room, () => ({}));
-		state.context = data;
-		delete state.batch;
-		delete state.observerBatch;
-	}
-	function recordJieLiSelection(room, data) {
-		const batch = getBatch(room);
-		if (!batch || batch.actorSeat !== data.actorSeat || batch.targetSeat !== data.targetSeat || batch.handCards.length !== data.handCardIDs.length || data.handCardIDs.length !== data.pileCardIDs.length) return false;
-		const handCardByID = new Map(batch.handCards.map((card) => [card.id, card]));
-		const pileSlotByProtocolID = new Map(batch.pileProtocolCardIDs.map((cardID, index) => [cardID, batch.pileSlots[index]]));
-		const handToPileCards = data.handCardIDs.map((cardID) => handCardByID.get(cardID)).filter((card) => Boolean(card));
-		const pileToHandSlots = data.pileCardIDs.map((cardID) => pileSlotByProtocolID.get(cardID)).filter((card) => Boolean(card));
-		if (handToPileCards.length !== data.handCardIDs.length || pileToHandSlots.length !== data.pileCardIDs.length || new Set(handToPileCards).size !== handToPileCards.length || new Set(pileToHandSlots).size !== pileToHandSlots.length) return false;
-		batch.selection = {
-			handToPileCards,
-			pileToHandCardIDs: data.pileCardIDs.slice(),
-			pileToHandSlots
-		};
-		return true;
-	}
-	function parseJieLiNotice(msg) {
-		const { Params, SeatID, SrcSeatID, targetSeatID } = msg;
-		if (targetSeatID === void 0 || !Array.isArray(Params) || Params.length === 0) return null;
-		const actorSeat = SrcSeatID ?? SeatID;
-		const targetSeat = targetSeatID;
-		const [pileCount, handCount] = Params;
-		if (!Number.isInteger(pileCount) || pileCount <= 0) return null;
-		if (Params.length === 1) return {
-			actorSeat,
-			targetSeat,
-			pileCount,
-			hasFullInformation: false,
-			pileCardIDs: null,
-			handCardIDs: null
-		};
-		if (!Number.isInteger(handCount) || handCount < 0 || Params.length !== 2 + pileCount + handCount) return null;
-		return {
-			actorSeat,
-			targetSeat,
-			pileCount,
-			hasFullInformation: true,
-			pileCardIDs: Params.slice(2, 2 + pileCount),
-			handCardIDs: Params.slice(2 + pileCount)
-		};
-	}
-	function handleJieLiChoice(room, msg) {
-		const { Datas, Type } = msg;
-		if (Type !== 53 || !Array.isArray(Datas) || room.mySeatID !== Datas[1]) return false;
-		const [actorSeat, targetSeat, handCount] = Datas;
-		const handEnd = 3 + handCount;
-		const pileStart = handEnd + 1;
-		const pileCount = Datas[handEnd];
-		if (!Number.isInteger(handCount) || !Number.isInteger(pileCount) || handCount <= 0 || pileCount <= 0 || handCount !== pileCount || Datas.length !== pileStart + pileCount) return false;
-		return recordJieLiSelection(room, {
-			actorSeat,
-			targetSeat,
-			handCardIDs: Datas.slice(3, handEnd),
-			pileCardIDs: Datas.slice(pileStart, pileStart + pileCount)
-		});
-	}
-	function resolveViewMode(room, eventActorSeat) {
-		const context = jieLiState.read(room)?.context;
-		const actorSeat = eventActorSeat != null && eventActorSeat !== 255 ? eventActorSeat : context?.actorSeat ?? null;
-		if (actorSeat !== null && room.mySeatID === actorSeat) return "default";
-		if (context && actorSeat === context.actorSeat && room.mySeatID === context.targetSeat) return "target-limited";
-		if (context && actorSeat === context.actorSeat && room.mySeatID !== void 0 && room.mySeatID !== context.actorSeat && room.mySeatID !== context.targetSeat) return context.hasFullInformation ? "default" : "observer-limited";
-		return "skip";
-	}
-	function noOp(event) {
-		return patchEvent(event, { type: "noop" });
-	}
-	function resolveOnlyMove(event) {
-		return patchEvent(event, {
-			cardIDs: [],
-			cardCount: 0,
-			options: {
-				cardCount: 0,
-				handMoveCount: 0,
-				pileIdentityCardIDs: [],
-				sourceCards: []
-			}
-		});
-	}
-	function failObserverInference(event, room) {
-		clearJieLiState(room);
-		return noOp(event);
-	}
-	function collectObserverTargetHandCards(room, targetSeat) {
-		const knownHandCards = room.locationIndex.knownHandBySeat.get(targetSeat) ?? [];
-		const candidateHandCards = room.locationIndex.candidateHandBySeat.get(targetSeat) ?? [];
-		return Array.from(new Set([...knownHandCards, ...candidateHandCards])).filter((card) => card.id > 0 && card.isKnown === true);
-	}
-	function hasTargetHandBranch(card, targetSeat) {
-		const locationCandidates = card.locationCandidates;
-		if (locationCandidates.length > 0) return locationCandidates.some((candidate) => candidate.type === "player" && candidate.seatID === targetSeat && candidate.subZone === "hand");
-		return card.location === "player" && card.subZone === "hand" && card.seats.has(targetSeat);
-	}
-	function stageObserverPile(event, room) {
-		const move = event.protocol;
-		const context = jieLiState.read(room)?.context;
-		const count = getCount(event);
-		const actorSeat = move.ToID;
-		if (!context || context.actorSeat !== actorSeat || context.pileCount !== count || !(count > 0)) return failObserverInference(event, room);
-		jieLiState.ensure(room, () => ({})).observerBatch = {
-			actorSeat,
-			targetSeat: context.targetSeat,
-			pileCount: count,
-			exchangeCount: 0,
-			targetHandCards: [],
-			phase: "pile-staged"
-		};
-		return noOp(event);
-	}
-	function stageObserverTargetHand(event, room) {
-		const move = event.protocol;
-		const batch = jieLiState.read(room)?.observerBatch;
-		const count = getCount(event);
-		if (!batch || batch.phase !== "pile-staged" || move.ToID !== batch.actorSeat || move.FromID !== batch.targetSeat || !(count > 0) || count > batch.pileCount) return failObserverInference(event, room);
-		batch.exchangeCount = count;
-		batch.targetHandCards = collectObserverTargetHandCards(room, batch.targetSeat);
-		batch.phase = "hand-staged";
-		return noOp(event);
-	}
-	function returnObserverCardsToPile(event, room) {
-		const move = event.protocol;
-		const batch = jieLiState.read(room)?.observerBatch;
-		if (!batch || batch.phase !== "hand-staged" || move.FromID !== batch.actorSeat || move.ToID !== 255 || getCount(event) !== batch.pileCount) return failObserverInference(event, room);
-		batch.phase = "pile-returned";
-		return noOp(event);
-	}
-	function returnObserverCardsToTargetHand(event, room) {
-		const move = event.protocol;
-		const batch = jieLiState.read(room)?.observerBatch;
-		if (!batch || batch.phase !== "pile-returned" || move.FromID !== batch.actorSeat || move.ToID !== batch.targetSeat || getCount(event) !== batch.exchangeCount) return failObserverInference(event, room);
-		const pileCandidate = createPublicCandidate("pile", POSITION_TOP, batch.pileCount);
-		let changed = false;
-		batch.targetHandCards.forEach((card) => {
-			if (!hasTargetHandBranch(card, batch.targetSeat)) return;
-			changed = card.addPublicCandidate(pileCandidate) || changed;
-		});
-		clearJieLiState(room);
-		return changed ? resolveOnlyMove(event) : noOp(event);
-	}
-	function failTargetInference(event, room, informationMode) {
-		clearJieLiState(room);
-		return informationMode === "full" ? event : noOp(event);
-	}
-	function getKnownPileIdentityIDs(cards) {
-		return cards.filter((card) => card.id > 0 && card.isKnown === true).map((card) => card.id);
-	}
-	function stagePileToExchange(event, room, informationMode) {
-		const move = event.protocol;
-		const context = jieLiState.read(room)?.context;
-		const count = getCount(event);
-		const pileProtocolCardIDs = getPositiveIDs(event.cardIDs);
-		const actorSeat = move.ToID;
-		const physicalPileSlots = room.getZone("pile").cards.slice(-count);
-		if (!context || context.actorSeat !== actorSeat || context.targetSeat !== room.mySeatID || context.pileCount !== count || !(count > 0) || pileProtocolCardIDs.length !== count || physicalPileSlots.length !== count) return failTargetInference(event, room, informationMode);
-		let pileSlots = physicalPileSlots;
-		if (informationMode === "full") {
-			const existingCards = getEventSourceCards(event, room);
-			if (existingCards.length === count && existingCards.every((card, index) => card.id === pileProtocolCardIDs[index])) pileSlots = existingCards;
-			else {
-				const probedCards = pileProtocolCardIDs.map((cardID, index) => room.probeMaterialize(cardID, physicalPileSlots[index]));
-				if (probedCards.some((card) => !card) || new Set(probedCards).size !== probedCards.length) return failTargetInference(event, room, informationMode);
-				pileSlots = pileProtocolCardIDs.map((cardID, index) => room.materialize(cardID, physicalPileSlots[index])).filter((card) => Boolean(card));
-				if (pileSlots.length !== count) return failTargetInference(event, room, informationMode);
+			try {
+				this.trackerRoom?.destroy();
+				this.gameState.beginPlayback();
+				const room = new Room({ gameState: this.gameState });
+				this.trackerRoom = room;
+				this.bindMainHandProjection(room);
+				this.registerMoveEventHandlers(room);
+			} catch (error) {
+				if (this.logger.enabled !== false) this.logger.error("Room 初始化失败", error);
+				this.view.unmount();
+				if (this.trackerRoom) {
+					this.trackerRoom.destroy();
+					this.trackerRoom = null;
+				} else this.gameState.bindRoom(null);
 			}
 		}
-		jieLiState.ensure(room, () => ({})).batch = {
-			actorSeat,
-			targetSeat: context.targetSeat,
-			informationMode,
-			pileProtocolCardIDs,
-			pileSlots,
-			handCards: [],
-			selection: null,
-			returnedToPile: false
-		};
-		if (informationMode === "full") return event;
-		return patchEvent(event, {
-			cardIDs: [],
-			options: {
-				sourceCards: pileSlots,
-				pileIdentityCardIDs: getKnownPileIdentityIDs(pileSlots)
+		initDeck(cardIDs) {
+			if (!this.trackerRoom) return;
+			this.trackerRoom.initDeck(cardIDs);
+			this.view.mount(this.trackerRoom);
+		}
+		registerPlayers(infos, currentUserID) {
+			if (!this.trackerRoom) return;
+			this.trackerRoom.registerPlayers(infos, currentUserID);
+			if (this.trackerRoom.firstID !== void 0) {
+				this.trackerRoom.updateFixedViewIds();
+				this.getSeatUIs();
 			}
-		});
-	}
-	function stageTargetHandToExchange(event, room, informationMode) {
-		const move = event.protocol;
-		const batch = getBatch(room);
-		const count = getCount(event);
-		const cardIDs = getPositiveIDs(event.cardIDs);
-		const actorSeat = move.ToID;
-		const targetSeat = move.FromID;
-		const handCards = getEventSourceCards(event, room);
-		if (!batch || batch.informationMode !== informationMode || actorSeat !== batch.actorSeat || targetSeat !== batch.targetSeat || targetSeat !== room.mySeatID || !(count > 0) || cardIDs.length !== count || handCards.length !== count) return failTargetInference(event, room, informationMode);
-		batch.handCards = handCards;
-		return event;
-	}
-	function buildFinalPileOrder(batch) {
-		const selection = batch.selection;
-		if (!selection) return null;
-		const replacementByPileSlot = new Map(selection.pileToHandSlots.map((pileSlot, index) => [pileSlot, selection.handToPileCards[index]]));
-		return batch.pileSlots.map((card) => replacementByPileSlot.get(card) ?? card);
-	}
-	function returnTargetViewCardsToPile(event, room, informationMode) {
-		const move = event.protocol;
-		const batch = getBatch(room);
-		if (!batch || batch.informationMode !== informationMode || move.FromID !== batch.actorSeat) return failTargetInference(event, room, informationMode);
-		if (informationMode === "full" && getPositiveIDs(event.cardIDs).length > 0) {
-			clearJieLiState(room);
-			return event;
+			this.view.mount(this.trackerRoom);
+			this.view.scheduleRender();
 		}
-		const pileSlots = batch.pileSlots.filter((card) => card.location === "exchange");
-		const handCards = batch.handCards.filter((card) => card.location === "exchange");
-		const finalPileCards = buildFinalPileOrder(batch);
-		if (getCount(event) !== batch.pileSlots.length || pileSlots.length !== batch.pileSlots.length || handCards.length !== batch.handCards.length || getMovePosition(event.to) !== 65280 || !finalPileCards || finalPileCards.some((card) => card.location !== "exchange")) return failTargetInference(event, room, informationMode);
-		batch.returnedToPile = true;
-		return patchEvent(event, {
-			...informationMode === "limited" ? { cardIDs: [] } : {},
-			options: {
-				sourceCards: finalPileCards,
-				pileIdentityCardIDs: getKnownPileIdentityIDs(finalPileCards)
-			}
-		});
-	}
-	function returnCardsToTargetHand(event, room, informationMode) {
-		const move = event.protocol;
-		const batch = getBatch(room);
-		const selection = batch?.selection;
-		if (!batch || !selection || batch.informationMode !== informationMode || !batch.returnedToPile || move.FromID !== batch.actorSeat || move.ToID !== batch.targetSeat) return failTargetInference(event, room, informationMode);
-		const cardIDs = getPositiveIDs(event.cardIDs);
-		const pileSlotByResultID = new Map(selection.pileToHandCardIDs.map((cardID, index) => [cardID, selection.pileToHandSlots[index]]));
-		const handResultSlots = cardIDs.map((cardID) => pileSlotByResultID.get(cardID)).filter((card) => Boolean(card));
-		clearJieLiState(room);
-		if (cardIDs.length !== getCount(event) || handResultSlots.length !== selection.pileToHandSlots.length || handResultSlots.length !== cardIDs.length || handResultSlots.some((card) => card.location !== "exchange")) return informationMode === "full" ? event : noOp(event);
-		return patchEvent(event, {
-			from: event.from.type === "public" ? {
-				...event.from,
-				position: POSITION_TOP
-			} : event.from,
-			options: { sourceCards: handResultSlots }
-		});
-	}
-	function decorateJieLi(event, room) {
-		const move = event.protocol;
-		if (move.SpellID !== 3483) return event;
-		const moveType = event.moveType;
-		const fromZone = move.FromZone;
-		const toZone = move.ToZone;
-		const viewMode = resolveViewMode(room, fromZone === 1 || fromZone === 5 ? move.ToID : move.FromID);
-		if (moveType === MOVE_TYPE.SHOW) return viewMode === "target-limited" || viewMode === "observer-limited" || viewMode === "skip" ? noOp(event) : event;
-		if (moveType !== MOVE_TYPE.EXCHANGE) return event;
-		const isFinalReturn = fromZone === 10 && toZone === 5;
-		if (viewMode === "default") {
-			if (isFinalReturn) clearJieLiState(room);
-			return event;
+		setMySeatID(seatID, options = {}) {
+			if (!this.trackerRoom) return;
+			const mySeatID = this.trackerRoom.mySeatID;
+			if (mySeatID !== void 0 && !options.overwrite) return;
+			const normalizedSeatID = Number(seatID);
+			if (!this.trackerRoom.players.has(normalizedSeatID)) return;
+			if (mySeatID === normalizedSeatID) return;
+			this.trackerRoom.setMySeatID(normalizedSeatID);
+			this.trackerRoom.updateFixedViewIds();
+			this.trackerRoom.mainHand.refresh();
+			this.getSeatUIs();
+			this.view.scheduleRender();
 		}
-		if (viewMode === "skip") {
-			if (isFinalReturn) clearJieLiState(room);
-			return noOp(event);
+		setPlayerShowStatuses(statuses) {
+			if (!this.trackerRoom?.setPlayerShowStatuses(statuses)) return;
+			this.getSeatUIs();
+			this.view.scheduleRender();
 		}
-		if (viewMode === "observer-limited") {
-			if (fromZone === 1 && toZone === 10) return stageObserverPile(event, room);
-			if (fromZone === 5 && toZone === 10) return stageObserverTargetHand(event, room);
-			if (fromZone === 10 && toZone === 1) return returnObserverCardsToPile(event, room);
-			if (fromZone === 10 && toZone === 5) return returnObserverCardsToTargetHand(event, room);
-			return noOp(event);
-		}
-		const informationMode = viewMode === "target-full" ? "full" : "limited";
-		if (fromZone === 1 && toZone === 10) return stagePileToExchange(event, room, informationMode);
-		if (fromZone === 5 && toZone === 10) return stageTargetHandToExchange(event, room, informationMode);
-		if (fromZone === 10 && toZone === 1) return returnTargetViewCardsToPile(event, room, informationMode);
-		if (fromZone === 10 && toZone === 5) return returnCardsToTargetHand(event, room, informationMode);
-		return noOp(event);
-	}
-	var jieLiPlugin = {
-		id: "jieLi",
-		spellIDs: [JIE_LI_SPELL_ID],
-		decorateMove: decorateJieLi,
-		onProtocolEvent(event, room) {
-			const msg = event.message;
-			if (!("SpellID" in msg) || msg.SpellID !== 3483) return;
-			if (event.type === "targetNotice") {
-				const noticeMsg = event.message;
-				if (noticeMsg.targetSeatID !== void 0 && noticeMsg.Param == 1 && noticeMsg.Params && noticeMsg.Params.length > 0) {
-					const notice = parseJieLiNotice(noticeMsg);
-					if (!notice) {
-						clearJieLiState(room);
-						return;
-					}
-					recordJieLiContext(room, {
-						actorSeat: notice.actorSeat,
-						targetSeat: notice.targetSeat,
-						pileCount: notice.pileCount,
-						hasFullInformation: notice.hasFullInformation
+		setFirstHand(seatID) {
+			if (!this.trackerRoom) return;
+			try {
+				const firstID = this.trackerRoom.firstID;
+				if (firstID !== void 0) {
+					if (firstID !== seatID && this.logger.enabled !== false) this.logger.warn("先手座位重复设置且不一致，已忽略", {
+						currentSeatID: firstID,
+						receivedSeatID: seatID
 					});
+					return;
 				}
-				return;
+				this.trackerRoom.setFirstHand(seatID);
+				this.getSeatUIs();
+				this.view.scheduleRender();
+			} catch (error) {
+				if (this.logger.enabled !== false) this.logger.error("先手同步失败", error);
 			}
-			if (event.type === "choice") handleJieLiChoice(room, event.message);
+		}
+		scheduleRender() {
+			const readyRoom = this.getReadyRoom();
+			if (!readyRoom) return;
+			readyRoom.markViewDirty("tracker-controller-render");
+			this.view.scheduleRender();
+		}
+		destroyRoom() {
+			this.awaitingReconnectSeats = false;
+			try {
+				this.view.unmount();
+				if (this.trackerRoom) {
+					this.trackerRoom.destroy();
+					this.trackerRoom = null;
+				} else this.gameState.bindRoom(null);
+				this.unsubscribeMainHand?.();
+				this.unsubscribeMainHand = null;
+			} catch (error) {
+				if (this.logger.enabled !== false) this.logger.error("Room 销毁失败", error);
+			}
+		}
+		bindMainHandProjection(room) {
+			this.unsubscribeMainHand?.();
+			this.unsubscribeMainHand = room.mainHand.subscribe(() => {
+				this.mainHandListeners.forEach((listener) => listener());
+			});
 		}
 	};
-	var XING_ZUO_SPELL_ID = 3776;
-	var xingZuoState = defineSkillState(XING_ZUO_SPELL_ID, (room, batch) => {
-		clearExchangeBatches(room, [batch.pileBatchKey, batch.handBatchKey]);
-	});
-	function decorateXingZuo(event, room) {
-		const move = event.protocol;
-		if (move.SpellID !== XING_ZUO_SPELL_ID || move.MoveType !== MOVE_TYPE.EXCHANGE) return event;
-		if (move.FromZone === 1 && move.ToZone === 10) {
-			const pileCards = room.getPublicEndpointCards("pile", getCount(event), 0);
-			xingZuoState.clear(room);
-			const pileBatchKey = `${XING_ZUO_SPELL_ID}:pile:${move.ToID}`;
-			room.publicZones.getExchangeBatch(pileBatchKey).stage(pileCards);
-			xingZuoState.set(room, {
-				actorSeat: move.ToID,
-				pileBatchKey,
-				pileCount: pileCards.length,
-				handSeat: null,
-				handCount: 0,
-				handBatchKey: null,
-				returnedToHand: false
-			});
-			return patchEvent(patchBatchCards(event, room, pileCards), { from: event.from.type === "public" ? {
-				...event.from,
-				position: 0
-			} : event.from });
-		}
-		const batch = xingZuoState.read(room);
-		if (!batch) return event;
-		if (move.FromZone === 5 && move.ToZone === 10 && move.ToID === batch.actorSeat) {
-			batch.handSeat = move.FromID;
-			batch.handCount = getCount(event);
-			batch.handBatchKey = `${XING_ZUO_SPELL_ID}:seat:${move.FromID}`;
-			room.publicZones.getExchangeBatch(batch.handBatchKey).captureNextMove();
-			const player = room.getPlayer(move.FromID);
-			if (!hasPositiveID(event.cardIDs) && player) return patchEvent(event, { cardIDs: player.knownHandCards.map((card) => card.id) });
-			return event;
-		}
-		if (move.FromZone !== 10 || move.FromID !== batch.actorSeat) return event;
-		if (!batch.handBatchKey) return event;
-		const handCards = room.publicZones.getExchangeBatch(batch.handBatchKey).cards;
-		if (move.ToZone === 10 && move.ToID === batch.actorSeat) return patchEvent(event, { type: "noop" });
-		if (move.ToZone === 5 && move.ToID === batch.handSeat && getCount(event) === batch.pileCount && !batch.returnedToHand) {
-			batch.returnedToHand = true;
-			return patchBatchCards(event, room, room.publicZones.getExchangeBatch(batch.pileBatchKey).cards);
-		}
-		if (move.ToZone === 1 && getCount(event) === batch.handCount && batch.returnedToHand) {
-			xingZuoState.clear(room);
-			const candidate = createPublicCandidate("pile", 0, batch.handCount);
-			const hasCompleteOrder = getPositiveIDs(event.cardIDs).length === batch.handCount;
-			return patchEvent(patchBatchCards(event, room, handCards), { options: { postMovePublicCandidates: hasCompleteOrder ? [] : handCards.filter((card) => card.isKnown === true).map((card) => ({
-				card,
-				candidate
-			})) } });
-		}
-		return event;
-	}
-	function patchBatchCards(event, room, cards) {
-		const protocolIDs = getPositiveIDs(event.cardIDs);
-		const plan = planExchangeKnownCards(room, protocolIDs, cards);
-		if (plan.cards.length !== protocolIDs.length || !commitExchangeKnownCards(room, plan)) {
-			xingZuoState.clear(room);
-			return event;
-		}
-		const { knownIDs, unknownCards } = splitExchangeCards(cards);
-		const cardIDs = [...new Set([...protocolIDs, ...knownIDs])];
-		return patchEvent(event, {
-			cardIDs,
-			options: {
-				sourceCards: unknownCards,
-				...event.to.type === "player" && event.to.subZone === "hand" ? {
-					cardCount: cards.length,
-					handMoveCount: getCount(event)
-				} : {},
-				pileIdentityCardIDs: cardIDs
-			}
-		});
-	}
-	var SI_QI_SPELL_ID = 3543;
-	function decorateSiQi(event, room) {
-		const move = event.protocol;
-		if (move.FromZone !== 2 || move.ToZone !== 1 || move.MoveType !== 15 || move.FromPosition !== 65282 || hasPositiveID(event.cardIDs)) return event;
-		const cardCount = getCount(event);
-		const sourceCards = getSourceZoneCards(event, room);
-		const selectedCards = [];
-		for (let index = sourceCards.length - 1; index >= 0 && selectedCards.length < cardCount; index--) {
-			const card = sourceCards[index];
-			if (card.color === 1 || card.color === 2) selectedCards.push(card);
-		}
-		if (selectedCards.length === 0) return event;
-		return patchEvent(event, { options: {
-			sourceCards: selectedCards,
-			combinationID: nextGroupID(room, SI_QI_SPELL_ID, "siqi_candidate")
-		} });
-	}
-	var TIAN_HOU_SPELL_ID = 3903;
-	var TIAN_HOU_STATE_KEY = "tianHouExchange";
-	var TIAN_HOU_VIEW_COUNT = 3;
-	var tianHouState = defineSkillState(TIAN_HOU_STATE_KEY, (room, state) => {
-		if (state.batch) clearExchangeBatches(room, [state.batch.pileBatchKey, state.batch.handBatchKey]);
-	});
-	function clearBatch(room, cleanupTemporaryCandidates = false) {
-		const batch = tianHouState.read(room)?.batch;
-		tianHouState.clear(room);
-		if (cleanupTemporaryCandidates && batch && batch.phase !== "awaiting-reveal") batch.knownHandCards.forEach((card) => {
-			card.removePublicCandidates((candidate) => candidate?.zone === "exchange");
-		});
-	}
-	function isOtherView(room, actorSeat) {
-		return room.mySeatID === void 0 || room.mySeatID !== actorSeat;
-	}
-	function getActorHandCards(room, actorSeat) {
-		return room.refreshPlayerSnapshot().filter((card) => card.location === "player" && card.subZone === "hand" && card.seats.size === 1 && card.seats.has(actorSeat) && !card.hasLocationCandidates());
-	}
-	function createKnownOutConstraint(room, batch, cards, knownOut, label) {
-		if (cards.length === 0) return null;
-		const handCandidate = {
-			type: "player",
-			seatID: batch.actorSeat,
-			subZone: "hand",
-			spellID: null
-		};
-		const pileCandidate = {
-			type: "public",
-			...createPublicCandidate("pile", POSITION_TOP, batch.count)
-		};
-		const groupID = `tianhou_${label}_${++room.constraintGroupSeq}`;
-		room.createConstraintGroup({
-			id: groupID,
-			cards,
-			expectedSlotsByLocation: new Map([[createLocationCandidateKey(handCandidate), {
-				min: cards.length - knownOut.max,
-				max: cards.length - knownOut.min
-			}], [createLocationCandidateKey(pileCandidate), knownOut]]),
-			known: true,
-			sourceEvent: {
-				type: `tianHou:${label}`,
-				raw: {
-					actorSeat: batch.actorSeat,
-					count: batch.count,
-					knownOut
-				}
-			}
-		});
-		return groupID;
-	}
-	function decoratePileStage(event, room, actorSeat) {
-		const count = getCount(event);
-		if (!(count > 0) || count > TIAN_HOU_VIEW_COUNT || !isOtherView(room, actorSeat)) return event;
-		const selectedPileCards = room.getZone("pile").cards.slice(-count).reverse();
-		if (selectedPileCards.length !== count) return event;
-		clearBatch(room, true);
-		const pileBatchKey = `${TIAN_HOU_SPELL_ID}:pile:${actorSeat}`;
-		const handBatchKey = `${TIAN_HOU_SPELL_ID}:seat:${actorSeat}`;
-		room.publicZones.getExchangeBatch(pileBatchKey).stage(selectedPileCards);
-		tianHouState.ensure(room, () => ({ batch: null })).batch = {
-			actorSeat,
-			count,
-			pileBatchKey,
-			handBatchKey,
-			knownHandCards: [],
-			minKnownOut: 0,
-			maxKnownOut: 0,
-			phase: "pile-staged"
-		};
-		return patchEvent(event, { options: { sourceCards: selectedPileCards } });
-	}
-	function decorateHandStage(event, room, actorSeat) {
-		const batch = tianHouState.read(room)?.batch;
-		const count = getCount(event);
-		if (!batch || batch.phase !== "pile-staged" || batch.actorSeat !== actorSeat || batch.count !== count) {
-			clearBatch(room, true);
-			return event;
-		}
-		const player = room.getPlayer(actorSeat);
-		const handCards = getActorHandCards(room, actorSeat);
-		const knownHandCards = handCards.filter((card) => card.isKnown === true);
-		const hiddenHandCards = handCards.filter((card) => card.isKnown !== true);
-		const fallbackCards = room.createExternalCards([], Math.max(0, count - hiddenHandCards.length));
-		const outgoingCards = [...hiddenHandCards.slice(0, count), ...fallbackCards].slice(0, count);
-		const handCount = player?.hasObservedHandCount === true ? player.observedHandCount : handCards.length;
-		const hiddenCapacity = Math.max(0, handCount - knownHandCards.length);
-		const exchangeCandidate = createPublicCandidate("exchange", POSITION_RANDOM, count);
-		knownHandCards.forEach((card) => card.addPublicCandidate(exchangeCandidate));
-		room.publicZones.getExchangeBatch(batch.handBatchKey).stage(outgoingCards);
-		batch.knownHandCards = knownHandCards;
-		batch.maxKnownOut = Math.min(count, knownHandCards.length);
-		batch.minKnownOut = player?.hasObservedHandCount === true ? Math.min(Math.max(0, count - hiddenCapacity), batch.maxKnownOut) : 0;
-		batch.phase = "hand-staged";
-		return patchEvent(event, { options: { sourceCards: outgoingCards } });
-	}
-	function decorateExchangeReorder(event, room, actorSeat) {
-		const batch = tianHouState.read(room)?.batch;
-		if (!batch || batch.phase !== "hand-staged" || batch.actorSeat !== actorSeat || batch.count !== getCount(event)) return event;
-		return patchEvent(event, { type: "noop" });
-	}
-	function decorateReturnToHand(event, room, actorSeat) {
-		const batch = tianHouState.read(room)?.batch;
-		if (!batch || batch.phase !== "hand-staged" || batch.actorSeat !== actorSeat || batch.count !== getCount(event)) return event;
-		const selectedPileCards = room.publicZones.getExchangeBatch(batch.pileBatchKey).cards;
-		if (selectedPileCards.length !== batch.count) {
-			clearBatch(room, true);
-			return event;
-		}
-		const { knownIDs, unknownCards } = splitExchangeCards(selectedPileCards);
-		batch.phase = "hand-returned";
-		return patchEvent(event, {
-			cardIDs: knownIDs,
-			options: { sourceCards: unknownCards }
-		});
-	}
-	function decorateReturnToPile(event, room, actorSeat) {
-		const batch = tianHouState.read(room)?.batch;
-		if (!batch || batch.phase !== "hand-returned" || batch.actorSeat !== actorSeat || batch.count !== getCount(event)) return event;
-		const outgoingCards = room.publicZones.getExchangeBatch(batch.handBatchKey).cards;
-		if (outgoingCards.length !== batch.count) {
-			clearBatch(room, true);
-			return event;
-		}
-		const pileCandidate = createPublicCandidate("pile", POSITION_TOP, batch.count);
-		batch.knownHandCards.forEach((card) => {
-			card.removePublicCandidates((candidate) => candidate?.zone === "exchange");
-			card.addPublicCandidate(pileCandidate);
-		});
-		createKnownOutConstraint(room, batch, batch.knownHandCards, {
-			min: batch.minKnownOut,
-			max: batch.maxKnownOut
-		}, "exchange");
-		batch.phase = "awaiting-reveal";
-		return patchEvent(event, {
-			cardIDs: [],
-			options: { sourceCards: outgoingCards }
-		});
-	}
-	function isKnownExactPileTopThree(room, cardID) {
-		const card = room.cardIndex.get(cardID);
-		if (!card || card.isKnown !== true || card.hasLocationCandidates()) return false;
-		return room.getPublicEndpointCards("pile", TIAN_HOU_VIEW_COUNT, POSITION_TOP).includes(card);
-	}
-	function decorateFinalReveal(event, room) {
-		const cardID = event.cardIDs[0];
-		if (!(cardID > 0)) return event;
-		const state = tianHouState.read(room);
-		const batch = state?.batch?.phase === "awaiting-reveal" ? state.batch : null;
-		if (!batch && isKnownExactPileTopThree(room, cardID)) return event;
-		const candidateCount = (batch?.knownHandCards.find((card) => card.id === cardID) ?? null) && batch ? batch.count : TIAN_HOU_VIEW_COUNT;
-		clearBatch(room);
-		return patchEvent(event, {
-			type: "revealPublicCandidate",
-			options: { publicCandidateReveal: {
-				zone: "pile",
-				position: POSITION_TOP,
-				count: candidateCount
-			} }
-		});
-	}
-	function decorateTianHou(event, room) {
-		const move = event.protocol;
-		if (move.SpellID !== 3903) return event;
-		if (isPileSingleCardShow(move)) return decorateFinalReveal(event, room);
-		if (event.moveType !== MOVE_TYPE.EXCHANGE) return event;
-		if (hasPositiveID(event.cardIDs ?? [])) return event;
-		const fromZone = move.FromZone;
-		const toZone = move.ToZone;
-		if (fromZone === 1 && toZone === 10) return decoratePileStage(event, room, move.ToID);
-		if (fromZone === 5 && toZone === 10) return decorateHandStage(event, room, move.FromID);
-		if (fromZone === 10 && toZone === 10) return decorateExchangeReorder(event, room, move.FromID);
-		if (fromZone === 10 && toZone === 5) return decorateReturnToHand(event, room, move.ToID);
-		if (fromZone === 10 && toZone === 1) return decorateReturnToPile(event, room, move.FromID);
-		return event;
-	}
-	var ZUO_LIAN_SPELL_ID = 3488;
-	function prepareZuoLianMove(patched, room) {
-		if (patched.FromZone === 5 && patched.ToZone === 5 && patched.MoveType === 21) {
-			const positiveIDs = patched.CardIDs.filter((id) => id > 0);
-			if (positiveIDs.length === 1) {
-				const state = room.ensureSkillState(ZUO_LIAN_SPELL_ID, () => ({}));
-				state[patched.FromID] = positiveIDs[0];
-			}
-			return;
-		}
-		if (patched.FromZone === 5 && patched.ToZone === 10 && patched.MoveType === 11) {
-			const state = room.ensureSkillState(ZUO_LIAN_SPELL_ID, () => ({}));
-			const knownCardID = patched.CardIDs.find((id) => id > 0);
-			const cardID = knownCardID || state[patched.FromID];
-			delete state[patched.FromID];
-			if (!(cardID > 0)) {
-				delete state.stack;
-				return;
-			}
-			if (!knownCardID) patched.CardIDs[0] = cardID;
-			state.stack = cardID;
-			return;
-		}
-		if (patched.FromZone === 10 && [1, 2].includes(patched.ToZone) && patched.MoveType === 11) {
-			const state = room.readSkillState(ZUO_LIAN_SPELL_ID);
-			const cardID = state?.stack;
-			if (!patched.CardIDs.some((id) => id > 0) && cardID !== void 0 && cardID > 0) patched.CardIDs[0] = cardID;
-			if (state) delete state.stack;
-		}
-	}
-	function decorateZuoLian(event, room) {
-		const move = event.protocol;
-		if (hasPositiveID(event.cardIDs) || move.FromZone !== PROTOCOL_ZONE.DISCARD || move.ToZone !== PROTOCOL_ZONE.EXCHANGE || move.MoveType !== MOVE_TYPE.EXCHANGE || move.FromPosition !== 65282 || getCount(event) !== 1) return event;
-		const discardCards = room.getZone("discard").cards;
-		const selectedCard = findLastCardByName(discardCards, "火杀") ?? findLastCardByName(discardCards, "雷杀");
-		if (!selectedCard) return event;
-		return patchEvent(event, { options: {
-			sourceCards: [selectedCard],
-			combinationID: nextGroupID(room, ZUO_LIAN_SPELL_ID, "zuolian_discard_candidate")
-		} });
-	}
-	function findLastCardByName(cards, name) {
-		for (let index = cards.length - 1; index >= 0; index--) if (cards[index]?.name === name) return cards[index];
-	}
-	var YAN_XI_SPELL_ID = 7017;
-	function decorateYanXi(event, room) {
-		if (room.game.isGuoZhan) return event;
-		const move = event.protocol;
-		const batch = room.readSkillState(YAN_XI_SPELL_ID);
-		if (move.MoveType === 8 && move.ToZone === 5 && event.cardCount === 1 && move.FromZone === 5 && move.FromID !== move.ToID) {
-			room.setSkillState(YAN_XI_SPELL_ID, {
-				toSeatID: move.ToID,
-				remainingPileCards: 2
-			});
-			return event;
-		}
-		if (batch?.toSeatID === move.ToID) {
-			batch.remainingPileCards--;
-			if (batch.remainingPileCards === 0) room.deleteSkillState(YAN_XI_SPELL_ID);
-			return decorateTopGain(event, room);
-		}
-		if (batch) room.deleteSkillState(YAN_XI_SPELL_ID);
-		if (hasPositiveID(event.cardIDs) || move.FromPosition !== 65282) return event;
-		const anonymizeCards = room.getPublicEndpointCards("pile", 2, POSITION_TOP).filter((card) => card.id > 0 && card.isKnown);
-		if (anonymizeCards.length === 0) return event;
-		return patchEvent(event, { options: {
-			anonymizeCards,
-			requireAnonymizeSuccess: true
-		} });
-	}
-	function decorateTopGain(event, room) {
-		if (hasPositiveID(event.cardIDs)) return patchEvent(event, { from: event.from.type === "public" ? {
-			...event.from,
-			position: POSITION_TOP
-		} : event.from });
-		const sourceCards = room.getPublicEndpointCards("pile", 1, POSITION_TOP);
-		const cardIDs = sourceCards.filter((card) => card.id > 0 && card.isKnown).map((card) => card.id);
-		return patchEvent(event, {
-			cardIDs,
-			from: event.from.type === "public" ? {
-				...event.from,
-				position: POSITION_TOP
-			} : event.from,
-			options: {
-				sourceCards: cardIDs.length > 0 ? [] : sourceCards,
-				pileIdentityCardIDs: cardIDs
-			}
-		});
-	}
-	var WEN_GUA_SPELL_ID = 780;
-	function decorateWenGuaCandidateSource(event, room) {
-		const pending = room.readSkillState(WEN_GUA_SPELL_ID);
-		if (pending) room.deleteSkillState(WEN_GUA_SPELL_ID);
-		const move = event.protocol;
-		if (move.SpellID !== WEN_GUA_SPELL_ID || move.FromZone !== 5 || event.cardCount !== 1 || hasPositiveID(event.cardIDs)) return event;
-		if (move.MoveType === MOVE_TYPE.GIVE && move.ToZone === 5 && move.FromID !== move.ToID) {
-			room.setSkillState(WEN_GUA_SPELL_ID, {
-				fromSeat: move.FromID,
-				toSeat: move.ToID,
-				cardIDs: room.getPlayerHandCardIDs(move.FromID, { includeCandidates: true })
-			});
-			return event;
-		}
-		if (!pending || move.MoveType !== MOVE_TYPE.MOVE || move.ToZone !== 1 || move.FromID !== pending.toSeat || getMovePosition(event.to) !== 65280 && getMovePosition(event.to) !== 0) return event;
-		return patchEvent(event, { options: { publicCandidateSource: {
-			fromSeat: pending.fromSeat,
-			cards: room.findCardsByIDs(pending.cardIDs)
-		} } });
-	}
-	var DUO_QI_GAIN_ALL_SPELL_ID = 3730;
-	var DUO_QI_RANDOM_GAIN_SPELL_ID = 3731;
-	var duoQiState = defineSkillState("duoQi");
-	function getDuoQiState(room) {
-		const state = duoQiState.read(room);
-		return state?.active === true ? state : void 0;
-	}
-	function getHandCards(room, seatID) {
-		return room.cards.filter((card) => card.location === "player" && card.subZone === "hand" && card.seats.has(seatID));
-	}
-	function getKnownInitialCardsForSeat(state, seatID) {
-		let cardIDs = state.initialCardIDsBySeat.get(seatID);
-		if (!cardIDs) {
-			cardIDs = new Set();
-			state.initialCardIDsBySeat.set(seatID, cardIDs);
-		}
-		return cardIDs;
-	}
-	function bindInitialCardID(state, cardID, seatID) {
-		if (!state.allCardIDs.has(cardID)) return false;
-		if (state.initialSeatByCardID.get(cardID) !== void 0) return false;
-		state.initialSeatByCardID.set(cardID, seatID);
-		getKnownInitialCardsForSeat(state, seatID).add(cardID);
-		state.unresolvedCardIDs.delete(cardID);
-		return true;
-	}
-	function convergeInitialSeats(state) {
-		let changed = true;
-		while (changed && state.unresolvedCardIDs.size > 0) {
-			changed = false;
-			const seatsWithCapacity = Array.from(state.initialHandCountsBySeat, ([seatID, count]) => {
-				const knownCount = state.initialCardIDsBySeat.get(seatID)?.size ?? 0;
-				return {
-					seatID,
-					remaining: Math.max(0, count - knownCount)
-				};
-			}).filter(({ remaining }) => remaining > 0);
-			if (seatsWithCapacity.length !== 1) return;
-			const [{ seatID, remaining }] = seatsWithCapacity;
-			if (remaining !== state.unresolvedCardIDs.size) return;
-			Array.from(state.unresolvedCardIDs).forEach((cardID) => {
-				changed = bindInitialCardID(state, cardID, seatID) || changed;
-			});
-		}
-	}
-	function initializeDuoQiState(game, cardIDs) {
-		const room = game.room;
-		const normalizedCardIDs = getPositiveIDs(cardIDs);
-		if (!room || normalizedCardIDs.length === 0) return void 0;
-		const state = {
-			active: true,
-			initialized: true,
-			allCardIDs: new Set(normalizedCardIDs),
-			initialHandCountsBySeat: new Map(),
-			initialCardIDsBySeat: new Map(),
-			initialSeatByCardID: new Map(),
-			initialSeatByEntity: new Map(),
-			unresolvedCardIDs: new Set(normalizedCardIDs),
-			activations: new Map(),
-			pendingRandomHandGroups: [],
-			sequence: 0
-		};
-		room.seatIDs.forEach((seatID) => {
-			const handCards = getHandCards(room, seatID);
-			state.initialHandCountsBySeat.set(seatID, handCards.length);
-			state.initialCardIDsBySeat.set(seatID, new Set());
-			handCards.forEach((card) => {
-				state.initialSeatByEntity.set(card, seatID);
-				if (card.id > 0 && card.isKnown === true && state.allCardIDs.has(card.id)) bindInitialCardID(state, card.id, seatID);
-			});
-		});
-		convergeInitialSeats(state);
-		duoQiState.set(room, state);
-		return state;
-	}
-	function recordDuoQiActivation(game, msg) {
-		if (msg.SpellID !== 3731) return void 0;
-		const room = game.room;
-		if (!room) return void 0;
-		const state = getDuoQiState(room);
-		if (!state) return void 0;
-		const effectIndex = Number(msg.EffectIndex);
-		if (effectIndex !== 2) return void 0;
-		const ownerSeatID = msg.SkillOwerSeatID ?? msg.SeatID ?? msg.SrcSeatID;
-		const targetSeatID = msg.DestSeatIDs?.[0];
-		if (ownerSeatID === void 0 || targetSeatID === void 0 || ownerSeatID === targetSeatID) return;
-		const activation = {
-			ownerSeatID,
-			targetSeatID,
-			effectIndex,
-			sequence: ++state.sequence,
-			skipInference: ownerSeatID === room.mySeatID
-		};
-		state.activations.set(msg.SpellID, activation);
-		return activation;
-	}
-	function recordDuoQiRoleDataTarget(game, msg) {
-		const room = game.room;
-		if (!room) return void 0;
-		if (msg.Datas?.length < 2) return void 0;
-		const state = getDuoQiState(room);
-		if (!state) return void 0;
-		const targetSeatID = msg.SeatID;
-		const ownerSeatID = msg.Datas[1];
-		if (targetSeatID === ownerSeatID) return;
-		const activation = {
-			ownerSeatID,
-			targetSeatID,
-			effectIndex: 1,
-			sequence: ++state.sequence,
-			skipInference: ownerSeatID === room.mySeatID
-		};
-		state.activations.set(DUO_QI_GAIN_ALL_SPELL_ID, activation);
-		return activation;
-	}
-	function activationMatchesMove(activation, event) {
-		if (getMoveZone(event.to) !== "player" || getMoveSubZone(event.to) !== "hand" || getMoveSeat(event.to) !== activation.ownerSeatID) return false;
-		if (getMoveZone(event.from) === "discard") return true;
-		return event.from.type === "player" && getMoveSubZone(event.from) === "hand" && getMoveSeat(event.from) === activation.targetSeatID;
-	}
-	function getInitialCardIDsForSeat(state, seatID) {
-		return Array.from(state.initialCardIDsBySeat.get(seatID) ?? []);
-	}
-	function getInitialEntitiesForSeat(state, seatID) {
-		return Array.from(state.initialSeatByEntity).filter(([, initialSeatID]) => initialSeatID === seatID).map(([card]) => card);
-	}
-	function isCardInOwnerHand(card, ownerSeatID) {
-		return card.location === "player" && card.subZone === "hand" && card.seats.size === 1 && card.seats.has(ownerSeatID);
-	}
-	function decorateGainAll(event, room, state) {
-		const activation = state.activations.get(DUO_QI_GAIN_ALL_SPELL_ID);
-		if (!activation || activation.skipInference || !activationMatchesMove(activation, event)) return event;
-		if (event.cardIDs.some((cardID) => cardID > 0)) return event;
-		const sourceZone = getMoveZone(event.from) === "discard" ? 2 : 5;
-		resolveRandomHandCandidatesForGainAll(event, room, state, activation, sourceZone);
-		const sourceCards = collectGainAllSourceCards(room, state, activation.targetSeatID, activation.ownerSeatID, sourceZone);
-		const cardCount = getCount(event);
-		if (sourceCards.length !== cardCount) return event;
-		return patchEvent(event, { options: {
-			sourceCards,
-			pileIdentityCardIDs: sourceCards.filter((card) => card.id > 0).map((card) => card.id)
-		} });
-	}
-	function resolveRandomHandCandidatesForGainAll(event, room, state, activation, sourceZone) {
-		const cardCount = getCount(event);
-		if (cardCount <= 0) return;
-		const definiteSourceCards = collectGainAllSourceCards(room, state, activation.targetSeatID, activation.ownerSeatID, sourceZone);
-		const groups = state.pendingRandomHandGroups.filter((group) => group.ownerSeatID === activation.ownerSeatID && group.targetSeatID === activation.targetSeatID && group.gainedCount > 0);
-		if (groups.length !== 1) return;
-		const [group] = groups;
-		const candidateCards = Array.from(group.candidateCardIDs).map((cardID) => room.cardIndex.get(cardID)).filter((card) => Boolean(card)).filter((card) => isCardInGainAllSource(card, activation.targetSeatID, sourceZone));
-		const alreadyTargetCards = candidateCards.filter((card) => state.initialSeatByEntity.get(card) === activation.targetSeatID);
-		const unresolvedCandidateCards = candidateCards.filter((card) => !alreadyTargetCards.includes(card)).filter((card) => !definiteSourceCards.includes(card));
-		const missingCount = cardCount - definiteSourceCards.length;
-		if (missingCount < 0 || unresolvedCandidateCards.length !== missingCount) return;
-		const confirmedCards = [...alreadyTargetCards, ...unresolvedCandidateCards];
-		if (confirmedCards.length === 0 || confirmedCards.length > group.gainedCount) return;
-		const reassignments = planInitialEntitySeatReassignments(state, group, unresolvedCandidateCards, activation.targetSeatID);
-		if (!reassignments) return;
-		applyInitialEntitySeatReassignments(state, reassignments, activation.targetSeatID);
-		confirmedCards.forEach((card) => {
-			bindInitialCardID(state, card.id, activation.targetSeatID);
-			group.candidateCardIDs.delete(card.id);
-		});
-		group.gainedCount -= confirmedCards.length;
-		if (group.gainedCount <= 0) state.pendingRandomHandGroups = state.pendingRandomHandGroups.filter((candidate) => candidate !== group);
-	}
-	function planInitialEntitySeatReassignments(state, group, cards, targetSeatID) {
-		const replacements = Array.from(group.candidateEntities).filter((candidate) => candidate.id <= 0 && !cards.includes(candidate) && state.initialSeatByEntity.get(candidate) === targetSeatID);
-		const reassignments = [];
-		for (const card of cards) {
-			const previousSeatID = state.initialSeatByEntity.get(card);
-			if (previousSeatID === targetSeatID) continue;
-			const replacement = replacements.shift();
-			if (!replacement) return null;
-			reassignments.push({
-				card,
-				replacement,
-				previousSeatID
-			});
-		}
-		return reassignments;
-	}
-	function applyInitialEntitySeatReassignments(state, reassignments, targetSeatID) {
-		reassignments.forEach(({ card, replacement, previousSeatID }) => {
-			if (previousSeatID === void 0) state.initialSeatByEntity.delete(replacement);
-			else state.initialSeatByEntity.set(replacement, previousSeatID);
-			state.initialSeatByEntity.set(card, targetSeatID);
-		});
-	}
-	function collectGainAllSourceCards(room, state, targetSeatID, ownerSeatID, sourceZone) {
-		const targetCards = new Set(getInitialEntitiesForSeat(state, targetSeatID));
-		getInitialCardIDsForSeat(state, targetSeatID).map((cardID) => room.cardIndex.get(cardID)).filter((card) => Boolean(card)).forEach((card) => targetCards.add(card));
-		return Array.from(targetCards).filter((card) => !isCardInOwnerHand(card, ownerSeatID)).filter((card) => isCardInGainAllSource(card, targetSeatID, sourceZone));
-	}
-	function isCardInGainAllSource(card, targetSeatID, sourceZone) {
-		if (sourceZone === 2) return card.location === "discard";
-		return card.location === "player" && card.subZone === "hand" && card.seats.has(targetSeatID);
-	}
-	function collectRecentDiscardSourceCards(event, room, state, activation) {
-		const targetInitialCardIDs = getInitialCardIDsForSeat(state, activation.targetSeatID);
-		const targetInitialCardIDsInDiscard = new Set(targetInitialCardIDs.filter((cardID) => room.cardIndex.get(cardID)?.location === "discard"));
-		const sourceCandidates = room.getZone("discard").cards.filter((card) => targetInitialCardIDsInDiscard.has(card.id));
-		const gainedCount = getCount(event);
-		if (gainedCount <= 0 || sourceCandidates.length < gainedCount) return [];
-		return sourceCandidates.slice(-gainedCount).reverse();
-	}
-	function decorateRandomDiscardGain(event, room, state) {
-		const activation = state.activations.get(DUO_QI_RANDOM_GAIN_SPELL_ID);
-		if (!activation || activation.skipInference || !activationMatchesMove(activation, event)) return event;
-		if (getMoveZone(event.from) !== "discard" || event.cardIDs.some((cardID) => cardID > 0)) return event;
-		const gainedCount = getCount(event);
-		const sourceCards = collectRecentDiscardSourceCards(event, room, state, activation);
-		if (gainedCount <= 0 || sourceCards.length !== gainedCount) return event;
-		return patchEvent(event, { options: {
-			sourceCards,
-			pileIdentityCardIDs: sourceCards.filter((card) => card.id > 0).map((card) => card.id)
-		} });
-	}
-	function decorateDuoQiMove(event, room) {
-		const state = getDuoQiState(room);
-		if (!state) return event;
-		const spellID = event.protocol.SpellID;
-		if (spellID === 3730) return decorateGainAll(event, room, state);
-		if (spellID === 3731) return decorateRandomHandGain(decorateRandomDiscardGain(event, room, state), state);
-		return event;
-	}
-	function decorateRandomHandGain(event, state) {
-		const activation = state.activations.get(DUO_QI_RANDOM_GAIN_SPELL_ID);
-		if (!activation || activation.skipInference || !activationMatchesMove(activation, event)) return event;
-		if (event.from.type !== "player" || getMoveSubZone(event.from) !== "hand" || event.cardIDs.some((cardID) => cardID > 0) || event.options.sourceCards?.length) return event;
-		const count = getCount(event);
-		const candidateEntities = new Set(getInitialEntitiesForSeat(state, activation.targetSeatID).filter((card) => card.location === "player" && card.subZone === "hand" && card.seats.has(activation.targetSeatID)));
-		if (count <= 0 || candidateEntities.size < count) return event;
-		const group = {
-			ownerSeatID: activation.ownerSeatID,
-			targetSeatID: activation.targetSeatID,
-			candidateEntities,
-			candidateCardIDs: new Set(),
-			gainedCount: count,
-			sequence: activation.sequence
-		};
-		state.pendingRandomHandGroups.push(group);
-		return patchEvent(event, { options: {
-			forceRandomHandTransferCandidates: true,
-			duoQiRandomHandGroupSequence: group.sequence
-		} });
-	}
-	function decorateDuoQiKnownMove(event, room) {
-		const state = getDuoQiState(room);
-		if (!state || state.pendingRandomHandGroups.length === 0) return event;
-		const fromSeatID = getMoveSeat(event.from);
-		if (getMoveSubZone(event.from) !== "hand" || !Number.isFinite(fromSeatID) || !event.cardIDs.some((cardID) => cardID > 0)) return event;
-		const group = state.pendingRandomHandGroups.slice().reverse().find((candidate) => candidate.ownerSeatID === fromSeatID && candidate.gainedCount > 0);
-		if (!group) return event;
-		const candidateIDs = event.cardIDs.filter((cardID) => cardID > 0).filter((cardID) => state.allCardIDs.has(cardID) && !state.initialSeatByCardID.has(cardID));
-		if (candidateIDs.length === 0) return event;
-		return patchEvent(event, { options: {
-			duoQiRandomHandCandidateIDs: candidateIDs,
-			duoQiRandomHandGroupSequence: group.sequence
-		} });
-	}
-	function decorateDuoQiEntitySafety(event, room) {
-		const state = getDuoQiState(room);
-		if (!state) return event;
-		const move = event.protocol;
-		const spellID = move.SpellID;
-		const fromSeatID = move.FromID;
-		if (!(move.FromZone === 5 && !event.cardIDs.some((cardID) => cardID > 0)) || spellID === 3730) return event;
-		if (spellID === 3731) return event;
-		const selectionCount = getCount(event);
-		const sourcePlayer = room.getPlayer(fromSeatID);
-		const physicalHandCards = getHandCards(room, fromSeatID);
-		const sourceHandCount = sourcePlayer?.hasObservedHandCount ? sourcePlayer.observedHandCount : physicalHandCards.length;
-		if (sourceHandCount <= 0 || selectionCount >= sourceHandCount) return event;
-		physicalHandCards.forEach((card) => {
-			if (card.id > 0 && state.initialSeatByCardID.has(card.id)) return;
-			state.initialSeatByEntity.delete(card);
-		});
-		return event;
-	}
-	function findInitialSeatByCard(state, room, cardID) {
-		const existingSeatID = state.initialSeatByCardID.get(cardID);
-		if (existingSeatID !== void 0) return existingSeatID;
-		const card = room.cardIndex.get(cardID);
-		if (!card) return void 0;
-		if (state.pendingRandomHandGroups.some((group) => group.candidateCardIDs.has(cardID))) return;
-		const entitySeatID = state.initialSeatByEntity.get(card);
-		if (entitySeatID !== void 0) return entitySeatID;
-	}
-	function observeDuoQiKnownCardIDs(room, cardIDs) {
-		const state = getDuoQiState(room);
-		if (!state) return;
-		getPositiveIDs(cardIDs).forEach((cardID) => {
-			if (!state.allCardIDs.has(cardID)) return;
-			const initialSeatID = findInitialSeatByCard(state, room, cardID);
-			if (initialSeatID !== void 0) bindInitialCardID(state, cardID, initialSeatID);
-		});
-		convergeInitialSeats(state);
-	}
-	function commitDuoQiMove(room, event) {
-		const state = getDuoQiState(room);
-		commitRandomHandCandidates(state, event);
-		finishRandomHandGroupsAfterGainAll(state, event);
-	}
-	function finishRandomHandGroupsAfterGainAll(state, event) {
-		if (!state || state.pendingRandomHandGroups.length === 0) return;
-		if (event.protocol.SpellID !== 3730 || getMoveSubZone(event.from) !== "hand" || !Number.isFinite(getMoveSeat(event.from))) return;
-		const activation = state.activations.get(DUO_QI_GAIN_ALL_SPELL_ID);
-		if (!activation || !activationMatchesMove(activation, event)) return;
-		state.pendingRandomHandGroups = state.pendingRandomHandGroups.filter((group) => group.ownerSeatID !== activation.ownerSeatID || group.targetSeatID !== activation.targetSeatID);
-	}
-	function commitRandomHandCandidates(state, event) {
-		if (!state || state.pendingRandomHandGroups.length === 0) return;
-		const sequence = event.options.duoQiRandomHandGroupSequence;
-		const group = state.pendingRandomHandGroups.find((candidate) => candidate.sequence === sequence);
-		if (!group) return;
-		const candidateIDs = event.options?.duoQiRandomHandCandidateIDs;
-		if (!Array.isArray(candidateIDs)) return;
-		getPositiveIDs(candidateIDs).forEach((cardID) => {
-			if (state.allCardIDs.has(cardID) && !state.initialSeatByCardID.has(cardID)) group.candidateCardIDs.add(cardID);
-		});
-	}
-	function deferGuiFuMove(room, raw, move) {
-		const previous = room.readSkillState(GUI_FU_ROLE_DATA_ID);
-		if (previous) {
-			room.deleteSkillState(GUI_FU_ROLE_DATA_ID);
-			if (trackerLogger.enabled !== false) trackerLogger.warn("诡伏移动未收到相邻角色数据，已丢弃待补全移动", {
-				previous,
-				next: move
-			});
-		}
-		const fromZone = move.FromZone;
-		const cardIDs = move.CardIDs;
-		if (move.SpellID !== 3709 || move.MoveType !== MOVE_TYPE.GAIN || fromZone !== 1 && fromZone !== 2 || move.ToZone !== 5 || move.ToID == null || move.ToID === 255 || move.CardCount <= 0 || cardIDs.some((cardID) => cardID > 0)) return false;
-		room.setSkillState(GUI_FU_ROLE_DATA_ID, {
-			raw,
-			patched: move
-		});
-		return true;
-	}
-	function completeGuiFuMove(room, seatID, cardIDs) {
-		const pending = room.readSkillState(GUI_FU_ROLE_DATA_ID);
-		if (!pending) return null;
-		room.deleteSkillState(GUI_FU_ROLE_DATA_ID);
-		const { raw, patched } = pending;
-		const count = patched.CardCount;
-		const gainedIDs = cardIDs.filter((cardID) => !isHeldGuiFuCard(room, seatID, cardID));
-		if (patched.ToID !== seatID || gainedIDs.length !== count || new Set(gainedIDs).size !== count || patched.FromZone === 2 && !hasDiscardSourceCards(room, gainedIDs)) {
-			if (trackerLogger.enabled !== false) trackerLogger.warn("诡伏相邻角色数据与待补全移动不匹配，已取消移动", {
-				pending,
-				seatID,
-				cardIDs
-			});
-			return null;
-		}
-		return {
-			raw,
-			patched: {
-				...patched,
-				CardIDs: gainedIDs
-			}
-		};
-	}
-	function isHeldGuiFuCard(room, seatID, cardID) {
-		const locations = room.cardIndex.get(cardID)?.getPossibleLocations() ?? [];
-		const location = locations[0];
-		return locations.length === 1 && location.type === "player" && location.seatID === seatID && location.subZone === "hand";
-	}
-	function hasDiscardSourceCards(room, cardIDs) {
-		const discard = room.getZone("discard");
-		return cardIDs.every((cardID) => {
-			const card = room.cardIndex.get(cardID);
-			return card?.location === "discard" && card.isKnown && discard.cards.includes(card);
-		});
-	}
-	function parseGuiFuCardIDs(datas) {
-		if (!Array.isArray(datas)) return [];
-		const count = datas[0];
-		const cardIDs = datas.slice(1, count + 1);
-		return cardIDs.length === count && cardIDs.every((cardID) => cardID > 0) ? cardIDs : [];
-	}
-	var guiFuPlugin = {
-		id: "guiFu",
-		beforeNormalizeMove(patched, raw, room) {
-			if (deferGuiFuMove(room, raw, patched)) return "defer";
-		},
-		onProtocolEvent(event, room) {
-			if (event.type !== "roleData" || event.message.DataID !== 3709) return;
-			const { SeatID, Datas } = event.message;
-			if (SeatID == null || SeatID === 255 || room.mySeatID == null || SeatID === room.mySeatID) return;
-			return completeGuiFuMove(room, SeatID, parseGuiFuCardIDs(Datas)) ?? void 0;
-		},
-		onDeckInitialized: (room) => room.deleteSkillState(GUI_FU_ROLE_DATA_ID)
-	};
-	var XIA_SHU_SPELL_ID = 361;
-	function handleXiaShuTargetNotice(room, msg) {
-		const shownCardIDs = msg.Params.filter((id) => id > 0);
-		const targetSeatID = msg.targetSeatID;
-		if (!shownCardIDs.length || targetSeatID == null || targetSeatID === 255) return false;
-		room.setSkillState(XIA_SHU_SPELL_ID, {
-			shownCardIDs,
-			targetSeatID
-		});
-		return true;
-	}
-	function handleXiaShuChoice(room, msg) {
-		const choice = msg.Datas[0];
-		if (choice !== 1 && choice !== 2) return false;
-		const state = room.readSkillState(XIA_SHU_SPELL_ID);
-		if (!state) return false;
-		state.choice = choice;
-		if (msg.SeatID != null && msg.SeatID !== 255) state.actorSeatID = msg.SeatID;
-		return true;
-	}
-	function settleXiaShuAfterMove(event, room) {
-		const state = room.readSkillState(XIA_SHU_SPELL_ID);
-		if (!state || state.choice !== 1 && state.choice !== 2) return;
-		const { from, to } = event;
-		if (event.type === "showCards" || event.type === "noop" || from.type !== "player" || to.type !== "player" || from.subZone !== "hand" || to.subZone !== "hand" || event.cardCount <= 0 || from.seatID !== state.targetSeatID || to.seatID === 255 || state.actorSeatID != null && state.actorSeatID !== to.seatID) return;
-		if (state.choice === 2) {
-			if (!room.moveCards(state.shownCardIDs, {
-				from: {
-					type: "player",
-					seatID: state.targetSeatID,
-					subZone: "hand"
-				},
-				to: {
-					type: "player",
-					seatID: state.targetSeatID,
-					subZone: "hand"
-				},
-				cardCount: state.shownCardIDs.length,
-				handMoveCount: 0,
-				sourceEvent: {
-					type: "xiaShu:hidden-choice",
-					label: "下书选择暗牌，展示牌留在原目标手牌"
-				}
-			})) return;
-			room.applyPileIdentityReveal(state.shownCardIDs);
-			room.notifyCardsRevealed(state.shownCardIDs);
-		}
-		room.deleteSkillState(XIA_SHU_SPELL_ID);
-	}
-	var xiaShuPlugin = {
-		id: "xiaShu",
-		spellIDs: [XIA_SHU_SPELL_ID],
-		afterMoveCommitted: settleXiaShuAfterMove,
-		onProtocolEvent(event, room) {
-			const msg = event.message;
-			if (!("SpellID" in msg) || msg.SpellID !== XIA_SHU_SPELL_ID) return;
-			if (event.type === "targetNotice") {
-				const notice = event.message;
-				if (notice.Param === 0 && notice.Type === 29 && notice.Params?.length) handleXiaShuTargetNotice(room, notice);
-			}
-			if (event.type === "choice" && event.message.Type === 22 && event.message.data_count === 2 && event.message.Datas) handleXiaShuChoice(room, event.message);
-		},
-		onDeckInitialized: (room) => room.deleteSkillState(XIA_SHU_SPELL_ID)
-	};
-	function defineStoredCardsPlugin({ id, spellIDs, prepare, record }) {
-		return {
-			id,
-			spellIDs,
-			beforeNormalizeMove: (patched, raw, room) => prepare(patched, room),
-			onProtocolEvent(event, room) {
-				if (event.type === "useSpell" && spellIDs.includes(event.message.SpellID)) record(room, event.message);
-			},
-			onDeckInitialized: (room) => spellIDs.forEach((spellID) => room.deleteSkillState(spellID))
-		};
-	}
-	function recordSharedCardIDs(room, msg) {
-		if (room.mySeatID === void 0 || msg.SeatID === room.mySeatID) return;
-		if (msg.dest_Count === 1 && msg.DestSeatIDs?.[0] === room.mySeatID) return;
-		if (msg.CardIDs && msg.CardIDs.length === msg.card_count) room.setSkillState(msg.SpellID, [...msg.CardIDs]);
-	}
-	var qingYiLianJuPlugin = defineStoredCardsPlugin({
-		id: "qingYiLianJu",
-		spellIDs: [3157, 3511],
-		prepare: handleQingYiLianJu,
-		record: recordSharedCardIDs
-	});
-	function handleQingYiLianJu(patched, room) {
-		const spellCards = room.readSkillState(patched.SpellID);
-		if (patched.FromZone == 2 && patched.ToZone == 5 && patched.CardCount == spellCards?.length && patched.CardIDs.filter((id) => id > 0).length == 0) {
-			spellCards.forEach((id, i) => {
-				patched.CardIDs[i] = id;
-			});
-			room.deleteSkillState(patched.SpellID);
-		}
-	}
-	var qianFuPlugin = defineStoredCardsPlugin({
-		id: "qianFu",
-		spellIDs: [3750],
-		prepare: handleQianFu,
-		record: recordQianFu
-	});
-	function recordQianFu(room, msg) {
-		if (msg.EffectIndex === 2 && !msg.DestSeatIDs?.length) room.setSkillState(msg.SpellID, [...msg.CardIDs ?? []]);
-	}
-	function handleQianFu(patched, room) {
-		const spellCards = room.readSkillState(patched.SpellID);
-		if (patched.FromZone == 2 && patched.ToZone == 1 && patched.MoveType == 15 && patched.CardCount == spellCards?.length && patched.CardIDs.filter((id) => id > 0).length == 0) {
-			patched.CardIDs = [...spellCards];
-			room.deleteSkillState(patched.SpellID);
-		}
-	}
-	var shengMoPlugin = defineStoredCardsPlugin({
-		id: "shengMo",
-		spellIDs: [3434],
-		prepare: handleShengMo,
-		record: recordShengMo
-	});
-	function recordShengMo(room, msg) {
-		if (room.mySeatID === void 0 || msg.SeatID === room.mySeatID) return;
-		room.setSkillState(msg.SpellID, [...msg.CardIDs ?? []]);
-	}
-	function handleShengMo(patched, room) {
-		const spellCards = room.readSkillState(patched.SpellID);
-		if (patched.FromZone == 2 && patched.ToZone == 5 && patched.MoveType == 15 && patched.CardCount == spellCards?.length && patched.CardIDs.filter((id) => id > 0).length == 0) {
-			patched.CardIDs = [...spellCards];
-			room.deleteSkillState(patched.SpellID);
-		}
-	}
-	var zeXingPlugin = defineStoredCardsPlugin({
-		id: "zeXing",
-		spellIDs: [3854],
-		prepare: handleZeXing,
-		record: recordSharedCardIDs
-	});
-	function handleZeXing(patched, room) {
-		const spellCards = room.readSkillState(patched.SpellID);
-		if (patched.FromZone == 5 && patched.ToZone == 5 && patched.CardCount == spellCards?.length && patched.CardIDs.filter((id) => id > 0).length == 0) {
-			patched.CardIDs = [...spellCards];
-			room.deleteSkillState(patched.SpellID);
-		}
-	}
-	var SUIT_ORDERS = [
-		[
-			1,
-			2,
-			3,
-			4
-		],
-		[
-			1,
-			2,
-			4,
-			3
-		],
-		[
-			1,
-			3,
-			2,
-			4
-		],
-		[
-			1,
-			3,
-			4,
-			2
-		],
-		[
-			1,
-			4,
-			2,
-			3
-		],
-		[
-			1,
-			4,
-			3,
-			2
-		],
-		[
-			2,
-			1,
-			3,
-			4
-		],
-		[
-			2,
-			1,
-			4,
-			3
-		],
-		[
-			2,
-			3,
-			1,
-			4
-		],
-		[
-			2,
-			3,
-			4,
-			1
-		],
-		[
-			2,
-			4,
-			1,
-			3
-		],
-		[
-			2,
-			4,
-			3,
-			1
-		],
-		[
-			3,
-			1,
-			2,
-			4
-		],
-		[
-			3,
-			1,
-			4,
-			2
-		],
-		[
-			3,
-			2,
-			1,
-			4
-		],
-		[
-			3,
-			2,
-			4,
-			1
-		],
-		[
-			3,
-			4,
-			1,
-			2
-		],
-		[
-			3,
-			4,
-			2,
-			1
-		],
-		[
-			4,
-			1,
-			2,
-			3
-		],
-		[
-			4,
-			1,
-			3,
-			2
-		],
-		[
-			4,
-			2,
-			1,
-			3
-		],
-		[
-			4,
-			2,
-			3,
-			1
-		],
-		[
-			4,
-			3,
-			1,
-			2
-		],
-		[
-			4,
-			3,
-			2,
-			1
-		]
-	];
-	var TYPE_ORDERS = [
-		[
-			1,
-			2,
-			3
-		],
-		[
-			1,
-			3,
-			2
-		],
-		[
-			2,
-			1,
-			3
-		],
-		[
-			2,
-			3,
-			1
-		],
-		[
-			3,
-			1,
-			2
-		],
-		[
-			3,
-			2,
-			1
-		]
-	];
-	var zhenHuanPlugin = defineStoredCardsPlugin({
-		id: "zhenHuan",
-		spellIDs: [7180],
-		prepare: prepareZhenHuanMove,
-		record: recordZhenHuan
-	});
-	function recordZhenHuan(room, msg) {
-		if (!msg.Params?.length) return;
-		const rank = msg.Params[0];
-		const field = rank <= SUIT_ORDERS.length ? "color" : "type";
-		const groups = field === "color" ? SUIT_ORDERS[rank - 1] : TYPE_ORDERS[rank - SUIT_ORDERS.length - 1];
-		room.setSkillState(msg.SpellID, {
-			field,
-			groups
-		});
-	}
-	function prepareZhenHuanMove(patched, room) {
-		if (patched.FromZone !== 2 || patched.ToZone !== 1 || patched.MoveType !== 7 || patched.ToPosition !== 65280) return;
-		const order = room.readSkillState(patched.SpellID);
-		room.deleteSkillState(patched.SpellID);
-		if (!order || patched.CardIDs.some((id) => id > 0)) return;
-		const discardCards = room.getPublicZone("discard").cards;
-		if (discardCards.length !== patched.CardCount) return;
-		const groupedIDs = order.groups.map((group) => discardCards.filter((card) => card.id > 0 && card[order.field] === group).map((card) => card.id));
-		if (groupedIDs.reduce((count, ids) => count + ids.length, 0) !== patched.CardCount) return;
-		const cardIDs = [];
-		const rounds = Math.max(...groupedIDs.map((ids) => ids.length));
-		for (let round = 0; round < rounds; round++) for (const ids of groupedIDs) if (round < ids.length) cardIDs.push(ids[round]);
-		patched.CardIDs = cardIDs.reverse();
-	}
-	var HAND_EXCHANGE_EXCLUDED_SPELL_IDS = new Set([
-		3208,
-		3483,
-		3903,
-		3776,
-		987,
-		988
-	]);
-	function decorateGenericMove(event, room) {
-		const spellID = event.protocol.SpellID;
-		if (HAND_EXCHANGE_EXCLUDED_SPELL_IDS.has(spellID)) return event;
-		return decorateHandExchange(event, room);
-	}
-	function registerDefaultMoveEventHandlers(room) {
-		room.registerSkillPlugin(guiFuPlugin);
-		room.registerSkillPlugin({
-			id: "genericMove",
-			decorateMove: decorateGenericMove
-		});
-		room.registerSkillPlugin({
-			id: "duoQiEntitySafety",
-			decorateMove: decorateDuoQiEntitySafety
-		});
-		room.registerSkillPlugin({
-			id: "duoQi",
-			decorateMove: decorateDuoQiKnownMove,
-			afterMoveCommitted(event, currentRoom) {
-				if (![
-					"showCards",
-					"revealPublicCandidate",
-					"shuffleDiscardIntoPile",
-					"noop"
-				].includes(event.type)) commitDuoQiMove(currentRoom, event);
-			},
-			onCardsRevealed: (ids, currentRoom) => observeDuoQiKnownCardIDs(currentRoom, ids),
-			onProtocolEvent(event, currentRoom) {
-				if (event.type === "useSpell") recordDuoQiActivation(currentRoom.game, event.message);
-				if (event.type === "roleData" && event.message.DataID === 8 && event.message.Datas?.[0] === 3730) recordDuoQiRoleDataTarget(currentRoom.game, event.message);
-				if (event.type === "choice" && event.message.Type === 72 && event.message.Datas?.length) {
-					const game = currentRoom.game;
-					if (game.isGameStart && !game.round && !game.phase) initializeDuoQiState(game, event.message.Datas);
-				}
-			},
-			onDeckInitialized: (currentRoom) => currentRoom.deleteSkillState("duoQi")
-		});
-		room.registerSkillPlugin({
-			id: "guanXu",
-			spellIDs: [987, 988],
-			decorateMove: decorateGuanXu
-		});
-		room.registerSkillPlugin({
-			id: "tianHou",
-			spellIDs: [3903],
-			decorateMove: decorateTianHou
-		});
-		room.registerSkillPlugin({
-			id: "xingZuo",
-			spellIDs: [3776],
-			decorateMove: decorateXingZuo
-		});
-		room.registerSkillPlugin({
-			id: "siQi",
-			spellIDs: [3543],
-			decorateMove: decorateSiQi
-		});
-		room.registerSkillPlugin({
-			id: "fenChao",
-			spellIDs: [3752],
-			decorateMove: decorateFenChao
-		});
-		room.registerSkillPlugin({
-			id: "duoQiMove",
-			spellIDs: [3730, 3731],
-			decorateMove: decorateDuoQiMove
-		});
-		room.registerSkillPlugin({
-			id: "chengLie",
-			spellIDs: [3208],
-			decorateMove: decorateChengLieMove
-		});
-		room.registerSkillPlugin(jieLiPlugin);
-		room.registerSkillPlugin({
-			id: "wenGua",
-			spellIDs: [780],
-			decorateMove: decorateWenGuaCandidateSource
-		});
-		room.registerSkillPlugin({
-			id: "zuoLian",
-			spellIDs: [3488],
-			beforeNormalizeMove: (patched, raw, currentRoom) => prepareZuoLianMove(patched, currentRoom),
-			decorateMove: decorateZuoLian,
-			onDeckInitialized: (currentRoom) => currentRoom.deleteSkillState(3488)
-		});
-		room.registerSkillPlugin({
-			id: "yanXi",
-			spellIDs: [7017],
-			decorateMove: decorateYanXi
-		});
-		room.registerSkillPlugin(qingYiLianJuPlugin);
-		room.registerSkillPlugin(qianFuPlugin);
-		room.registerSkillPlugin(zhenHuanPlugin);
-		room.registerSkillPlugin(shengMoPlugin);
-		room.registerSkillPlugin(zeXingPlugin);
-		room.registerSkillPlugin(xiaShuPlugin);
-	}
 	var MOVE_EVENT_SUMMARY_OPTIONS = {
 		normalizeCardIDs: true,
 		includeEventCardCount: true,
@@ -10804,11 +12159,9 @@
 		controllerView;
 		controllerLogger;
 		gameState;
-		getSeatUIs;
-		registerMoveEventHandlers;
-		trackerRoom = null;
-		awaitingReconnectSeats = false;
-		constructor({ view = noopView, gameState = Game, getSeatUIs = () => {}, logger = noopLogger, registerMoveEventHandlers = registerDefaultMoveEventHandlers } = {}) {
+		lifecycle;
+		revealService;
+		constructor({ view = noopView, gameState = Game, getSeatUIs = () => {}, logger = {}, registerMoveEventHandlers = registerDefaultMoveEventHandlers } = {}) {
 			this.controllerView = {
 				...noopView,
 				...view
@@ -10816,124 +12169,71 @@
 			this.controllerLogger = {
 				...noopLogger,
 				...logger,
+				error: logger.error?.bind(logger) ?? ((...args) => trackerLogger.error(...args)),
 				get enabled() {
 					return logger.enabled ?? true;
 				}
 			};
 			this.gameState = gameState;
-			this.getSeatUIs = getSeatUIs;
-			this.registerMoveEventHandlers = registerMoveEventHandlers;
+			this.lifecycle = new RoomLifecycleManager({
+				view: this.controllerView,
+				logger: this.controllerLogger,
+				gameState: this.gameState,
+				getSeatUIs,
+				registerMoveEventHandlers
+			});
+			this.revealService = new RevealService(this.controllerLogger);
 		}
 		getTrackerRoom() {
-			return this.trackerRoom;
+			return this.lifecycle.getRoom();
 		}
 		isTrackerReady() {
-			return Boolean(this.trackerRoom?.isDeckReady);
+			return this.lifecycle.isReady();
 		}
 		getReadyTrackerRoom() {
-			return this.isTrackerReady() ? this.trackerRoom : null;
+			return this.lifecycle.getReadyRoom();
 		}
 		beginTrackerReconnect() {
-			if (!this.trackerRoom) return;
-			this.awaitingReconnectSeats = false;
-			this.initTrackerRoom();
-			if (!this.trackerRoom) return;
-			this.degradeTrackerRoom();
-			this.awaitingReconnectSeats = true;
-			this.controllerView.mount(this.trackerRoom);
+			this.lifecycle.beginReconnect();
 		}
 		degradeTrackerRoom(snapshot) {
-			if (!this.trackerRoom) return;
-			this.trackerRoom.degradeTracking(snapshot);
-			this.controllerView.scheduleRender();
+			this.lifecycle.degradeRoom(snapshot);
 		}
 		restoreTrackerReconnectHand(snapshot) {
-			if (!this.trackerRoom) return;
-			this.setTrackerMySeatID(snapshot.SeatIndex, { overwrite: true });
-			this.trackerRoom.degradeTracking();
-			this.trackerRoom.restoreReconnectHand(snapshot);
-			this.controllerView.scheduleRender();
+			this.lifecycle.restoreReconnectHand(snapshot);
 		}
 		getTrackedPlayerHandCardIDs(seatID) {
 			return this.getReadyTrackerRoom()?.getPlayerHandCardIDs(seatID) ?? [];
 		}
+		updateTrackerSeatLabel(seatID) {
+			this.lifecycle.updateSeatLabel(seatID);
+		}
+		getMainHandCardIDs() {
+			return this.lifecycle.getMainHandCardIDs();
+		}
+		subscribeMainHandCardIDs(listener) {
+			return this.lifecycle.subscribeMainHandCardIDs(listener);
+		}
 		initTrackerRoom() {
-			if (this.awaitingReconnectSeats) {
-				this.awaitingReconnectSeats = false;
-				return;
-			}
-			try {
-				this.trackerRoom?.destroy();
-				this.gameState.beginPlayback();
-				const room = new Room({ gameState: this.gameState });
-				this.trackerRoom = room;
-				this.registerMoveEventHandlers(room);
-			} catch (e) {
-				if (trackerLogger.enabled !== false) trackerLogger.error("Room 初始化失败", e);
-				this.controllerView.unmount();
-				if (this.trackerRoom) {
-					this.trackerRoom.destroy();
-					this.trackerRoom = null;
-				} else this.gameState.bindRoom(null);
-			}
+			this.lifecycle.initRoom();
 		}
 		initTrackerDeck(cardIDs) {
-			if (!this.trackerRoom) return;
-			this.trackerRoom.initDeck(cardIDs);
-			this.controllerView.mount(this.trackerRoom);
+			this.lifecycle.initDeck(cardIDs);
 		}
 		registerTrackerPlayers(infos, currentUserID) {
-			if (!this.trackerRoom) return;
-			this.trackerRoom.registerPlayers(infos, currentUserID);
-			if (this.trackerRoom.firstID !== void 0) {
-				this.trackerRoom.updateFixedViewIds();
-				this.getSeatUIs();
-			}
-			this.controllerView.mount(this.trackerRoom);
-			this.controllerView.scheduleRender();
+			this.lifecycle.registerPlayers(infos, currentUserID);
 		}
 		setTrackerMySeatID(seatID, options = {}) {
-			if (!this.trackerRoom) return;
-			const mySeatID = this.trackerRoom.mySeatID;
-			if (mySeatID !== void 0 && !options.overwrite) return;
-			const normalizedSeatID = Number(seatID);
-			if (!this.trackerRoom.players.has(normalizedSeatID)) return;
-			if (mySeatID === normalizedSeatID) return;
-			this.trackerRoom.setMySeatID(normalizedSeatID);
-			this.trackerRoom.updateFixedViewIds();
-			this.getSeatUIs();
-			this.controllerView.scheduleRender();
+			this.lifecycle.setMySeatID(seatID, options);
 		}
 		setTrackerPlayerShowStatuses(statuses) {
-			if (!this.trackerRoom?.setPlayerShowStatuses(statuses)) return;
-			this.getSeatUIs();
-			this.controllerView.scheduleRender();
+			this.lifecycle.setPlayerShowStatuses(statuses);
 		}
 		setTrackerFirstHand(seatID) {
-			if (!this.trackerRoom) return;
-			try {
-				const firstID = this.trackerRoom.firstID;
-				if (firstID !== void 0) {
-					if (firstID !== seatID) {
-						if (this.controllerLogger.enabled !== false) this.controllerLogger.warn("先手座位重复设置且不一致，已忽略", {
-							currentSeatID: firstID,
-							receivedSeatID: seatID
-						});
-					}
-					return;
-				}
-				this.trackerRoom.setFirstHand(seatID);
-				this.getSeatUIs();
-				this.controllerView.scheduleRender();
-			} catch (e) {
-				if (trackerLogger.enabled !== false) trackerLogger.error("先手同步失败", e);
-			}
+			this.lifecycle.setFirstHand(seatID);
 		}
 		scheduleTrackerRender() {
-			const readyRoom = this.getReadyTrackerRoom();
-			if (!readyRoom) return;
-			readyRoom.markViewDirty("tracker-controller-render");
-			this.controllerView.scheduleRender();
+			this.lifecycle.scheduleRender();
 		}
 		syncTrackerMove(input, source = input) {
 			const readyRoom = this.getReadyTrackerRoom();
@@ -10947,7 +12247,10 @@
 				CardIDs: [...input.CardIDs]
 			};
 			try {
-				Object.assign(patched, normalizeTrackerMovePosition(patched));
+				const openingFlow = applyOpeningMoveFlow(patched, this.gameState);
+				if (openingFlow.inferredRecordSeatID !== void 0) this.setTrackerMySeatID(openingFlow.inferredRecordSeatID);
+				const skillRules = readyRoom.getSkillMoveRules(patched.SpellID);
+				Object.assign(patched, normalizeTrackerMovePosition(patched, skillRules.positionRule));
 				if (this.controllerLogger.enabled !== false) this.controllerLogger.info(getProtocolMoveSpecialLabel(patched) ?? "移动协议输入", {
 					raw: this.summarizeProtocolMove(raw),
 					patched: this.summarizeProtocolMove(patched)
@@ -10960,300 +12263,85 @@
 					});
 					patched.CardIDs = [];
 				}
-				const normalizedEvent = normalizeMoveEvent(patched, raw);
-				if (this.controllerLogger.enabled && getMoveSubZone(normalizedEvent.from) === "hand") normalizedEvent.cardIDs.forEach((cardID) => {
-					const card = readyRoom.cardIndex.get(cardID);
-					if (!card || card.suspended || card.hasLocationCandidates() || card.resolvedSeat !== getMoveSeat(normalizedEvent.from) || card.subZone !== "equip" && card.subZone !== "judge" && card.subZone !== "mark") return;
-					if (this.controllerLogger.enabled !== false) this.controllerLogger.warn("协议手牌来源与本地确定子区冲突，仍按协议处理", {
-						cardID,
-						fromSeatID: getMoveSeat(normalizedEvent.from),
-						fromSubZone: getMoveSubZone(normalizedEvent.from),
-						localSubZone: card.subZone,
-						localSpellID: card.spellID,
-						raw: this.summarizeProtocolMove(raw),
-						patched: this.summarizeProtocolMove(patched)
-					});
-				});
+				const normalizedEvent = normalizeMoveEvent(patched, raw, skillRules.sameZoneShowMode);
 				if (this.controllerLogger.enabled !== false) this.controllerLogger.debug("移动事件归一化", summarizeMoveEvent(normalizedEvent, MOVE_EVENT_SUMMARY_OPTIONS));
 				const event = readyRoom.decorateMoveEvent(normalizedEvent);
-				if (this.controllerLogger.enabled !== false) this.controllerLogger.debug("移动事件装饰完成", {
-					before: summarizeMoveEvent(normalizedEvent, MOVE_EVENT_SUMMARY_OPTIONS),
-					after: summarizeMoveEvent(event, MOVE_EVENT_SUMMARY_OPTIONS)
+				if (normalizedEvent.from !== event.from && this.controllerLogger.enabled !== false) this.controllerLogger.info("移动事件来源修正", {
+					cardIDs: event.cardIDs,
+					from: normalizedEvent.from,
+					correctedFrom: event.from
 				});
-				if (normalizedEvent.from !== event.from) {
-					if (this.controllerLogger.enabled !== false) this.controllerLogger.info("移动事件来源修正", {
-						cardIDs: event.cardIDs,
-						from: normalizedEvent.from,
-						correctedFrom: event.from
-					});
-				}
-				if (event.type === "revealPublicCandidate") {
-					if (this.controllerLogger.enabled !== false) this.controllerLogger.info("移动事件分支: revealPublicCandidate", summarizeMoveEvent(event, MOVE_EVENT_SUMMARY_OPTIONS));
-					if (!this.revealPublicCandidateCards(readyRoom, event)) return;
-				} else if (event.type === "noop") {
+				if (event.type === "noop") {
 					if (this.controllerLogger.enabled !== false) this.controllerLogger.info("移动事件跳过", summarizeMoveEvent(event, MOVE_EVENT_SUMMARY_OPTIONS));
 					return;
-				} else if (event.type === "showCards") {
-					if (this.controllerLogger.enabled !== false) this.controllerLogger.info("移动事件分支: showCards", summarizeMoveEvent(event, MOVE_EVENT_SUMMARY_OPTIONS));
-					if (!this.showTrackerCards(readyRoom, event)) return;
-				} else if (event.type === "shuffleDiscardIntoPile") {
-					if (this.controllerLogger.enabled !== false) this.controllerLogger.info("移动事件分支: shuffleDiscardIntoPile", summarizeMoveEvent(event, MOVE_EVENT_SUMMARY_OPTIONS));
-					readyRoom.shufflePile({ cardCount: event.cardCount });
-				} else {
-					if (this.controllerLogger.enabled !== false) this.controllerLogger.info("移动事件分支: moveCards", summarizeMoveEvent(event, MOVE_EVENT_SUMMARY_OPTIONS));
-					if (!readyRoom.moveCards(event.cardIDs, {
-						from: event.from,
-						to: event.to,
-						triggerSpellID: event.protocol.SpellID,
-						...event.options,
-						pileIdentityEvent: event
-					})) {
-						if (this.controllerLogger.enabled !== false) this.controllerLogger.warn("移动来源解析失败，已取消本次 tracker 移动", { cardIDs: event.cardIDs });
-						return;
-					}
 				}
-				readyRoom.afterMoveCommitted(event);
-				readyRoom.notifyCardsRevealed(event.cardIDs);
-				this.controllerView.scheduleRender();
-			} catch (e) {
-				if (trackerLogger.enabled !== false) trackerLogger.error("移动同步异常，已跳过本次 tracker 更新", e, this.summarizeProtocolMove(raw));
-			}
-		}
-		revealPublicCandidateCards(room, event) {
-			const reveal = event.options.publicCandidateReveal;
-			if (!reveal || !(Number(reveal.count) > 0)) return false;
-			const ids = event.cardIDs.filter((id) => id > 0);
-			const locationCandidate = fromPublicCandidate(createPublicCandidate(reveal.zone, reveal.position, Number(reveal.count)));
-			if (ids.length === 0 || !locationCandidate) return false;
-			const cards = room.revealPublicCandidates(ids, locationCandidate);
-			if (this.controllerLogger.enabled !== false) this.controllerLogger.info("公共区范围揭示完成", {
-				ids,
-				zone: reveal.zone,
-				position: locationCandidate.position,
-				count: reveal.count,
-				resolvedCount: cards.length
-			});
-			return cards.length > 0;
-		}
-		showTrackerCards(room, event) {
-			const ids = event.cardIDs.filter((id) => id > 0);
-			if (ids.length === 0) return false;
-			const raw = event.raw ?? event.options.sourceEvent?.raw ?? {};
-			const to = event.to;
-			if (to.type === "popup") return room.moveCards(ids, {
-				from: to,
-				to,
-				handMoveCount: 0,
-				triggerSpellID: event.protocol.SpellID,
-				sourceEvent: event.options.sourceEvent
-			});
-			if (to.type === "player" && to.seatID !== 255) return room.moveCards(ids, {
-				from: to,
-				to,
-				triggerSpellID: event.protocol.SpellID,
-				cardCount: ids.length,
-				sourceEvent: event.options.sourceEvent ?? {
-					type: "showCards",
-					raw
+				const branch = event.type === "resolveConstraints" || event.type === "revealPublicCandidate" || event.type === "showCards" || event.type === "shuffleDiscardIntoPile" ? event.type : "moveCards";
+				if (this.controllerLogger.enabled !== false) this.controllerLogger.info(`移动事件分支: ${branch}`, summarizeMoveEvent(event, MOVE_EVENT_SUMMARY_OPTIONS));
+				if (branch === "resolveConstraints") {
+					readyRoom.resolveConstraints();
+					this.controllerView.scheduleRender();
+					return;
 				}
-			});
-			const zoneName = getMoveZone(to);
-			const position = getMovePosition(to);
-			const sourceZoneName = event.from.type === "public" || event.from.type === "outside" ? getMoveZone(event.from) : null;
-			const materializationZone = sourceZoneName && sourceZoneName !== zoneName ? sourceZoneName : zoneName;
-			const knownCards = room.resolvePublicKnownCards(ids, {
-				zoneName: materializationZone,
-				position: event.from.type === "public" || event.from.type === "unresolved" ? event.from.position : event.protocol.FromPosition ?? position
-			}, this.controllerLogger);
-			if (this.controllerLogger.enabled !== false) this.controllerLogger.info("展示明牌进入公共区", {
-				ids,
-				zoneName,
-				position,
-				resolvedCount: knownCards.length
-			});
-			if (sourceZoneName && sourceZoneName !== zoneName) {
-				knownCards.forEach((card) => card.confirmKnown());
-				return room.moveCards(ids, {
-					...event.options,
+				if (branch === "revealPublicCandidate") {
+					if (!this.revealService.revealPublicCandidateCards(readyRoom, event)) return;
+				} else if (branch === "showCards") {
+					if (!this.revealService.showTrackerCards(readyRoom, event)) return;
+				} else if (branch === "shuffleDiscardIntoPile") readyRoom.shufflePile({ cardCount: event.cardCount });
+				else if (!readyRoom.moveCards(event.cardIDs, {
 					from: event.from,
 					to: event.to,
 					triggerSpellID: event.protocol.SpellID,
-					cardCount: ids.length
-				});
+					...event.options,
+					pileIdentityEvent: event
+				})) {
+					if (this.controllerLogger.enabled !== false) this.controllerLogger.warn("移动来源解析失败，已取消本次 tracker 移动", { cardIDs: event.cardIDs });
+					return;
+				}
+				const postIntents = readyRoom.afterMoveCommitted(event);
+				readyRoom.notifyCardsRevealed(event.cardIDs);
+				if (postIntents.length > 0) this.executeSkillIntents(readyRoom, postIntents);
+				this.controllerView.scheduleRender();
+			} catch (e) {
+				if (this.controllerLogger.enabled !== false) this.controllerLogger.error("移动同步异常，已跳过本次 tracker 更新", e, this.summarizeProtocolMove(raw));
 			}
-			const shouldRepositionPile = zoneName === "pile" && (position === 65280 || position === 0);
-			room.placePublicRevealCards(knownCards, zoneName, {
-				position,
-				reposition: shouldRepositionPile,
-				cardIDsTopFirst: shouldRepositionPile && position === 65280
-			}, this.controllerLogger);
-			room.applyPileIdentityReveal(ids);
-			return true;
-		}
-		playerRevealEndpoint(seatID, subZone, markSpellID) {
-			return subZone === "mark" ? {
-				type: "player",
-				seatID,
-				subZone,
-				markSpellID
-			} : {
-				type: "player",
-				seatID,
-				subZone
-			};
-		}
-		publicRevealEndpoint(zone, position) {
-			if (zone === "outside") return { type: "outside" };
-			return {
-				type: "public",
-				zone,
-				position
-			};
 		}
 		revealTrackerCards(target = {}, cardIDs = []) {
 			const readyRoom = this.getReadyTrackerRoom();
 			if (!readyRoom) return;
-			const ids = this.normalizeIDs(cardIDs).filter((id) => id > 0);
-			if (ids.length === 0) return;
-			try {
-				if (this.controllerLogger.enabled !== false) this.controllerLogger.info("明牌同步输入", {
-					target,
-					cardIDs: ids
-				});
-				if (target.type === "player") {
-					const seatID = Number(target.seatID);
-					if (Number.isNaN(seatID) || seatID === 255) return;
-					const subZone = target.subZone ?? "hand";
-					if ((target.fullHand === true || target.inferFullHand === true && subZone === "hand" && readyRoom.shouldRevealPlayerHandAsFullHand(seatID, ids.length)) && subZone === "hand") {
-						const handCount = Number(target.handCount ?? ids.length);
-						readyRoom.syncObservedPlayerHandCount(seatID, handCount, { resolve: false });
-					}
-					const to = this.playerRevealEndpoint(seatID, subZone, target.spellID ?? null);
-					const sourceSeat = target.fromSeatID ?? (target.fromZone == null ? seatID : void 0);
-					const from = sourceSeat !== void 0 ? this.playerRevealEndpoint(sourceSeat, target.fromSubZone ?? subZone, target.spellID ?? null) : this.publicRevealEndpoint(target.fromZone, POSITION_TOP);
-					if (!readyRoom.moveCards(ids, {
-						from,
-						to,
-						triggerSpellID: target.spellID,
-						cardCount: ids.length,
-						handMoveCount: target.handMoveCount,
-						sourceEvent: target.sourceEvent ?? {
-							type: "revealCards",
-							raw: {
-								target,
-								cardIDs: ids
-							}
-						}
-					})) return;
-				} else if (target.type === "popup") {
-					if (!readyRoom.moveCards(ids, {
-						from: {
-							type: "popup",
-							spaceID: target.popupSpaceID
-						},
-						to: {
-							type: "popup",
-							spaceID: target.popupSpaceID
-						},
-						handMoveCount: 0,
-						sourceEvent: target.sourceEvent
-					})) return;
-				} else if (target.type === "public") {
-					const zoneName = target.zoneName ?? "pile";
-					const position = target.position ?? 65280;
-					const knownCards = readyRoom.resolvePublicKnownCards(ids, {
-						zoneName,
-						position
-					}, this.controllerLogger);
-					readyRoom.placePublicRevealCards(knownCards, zoneName, {
-						position,
-						reposition: target.reposition === true,
-						cardIDsTopFirst: target.cardIDsTopFirst === true
-					}, this.controllerLogger);
-				} else return;
-				readyRoom.applyPileIdentityReveal(ids);
-				readyRoom.notifyCardsRevealed(ids);
-				this.controllerView.scheduleRender();
-			} catch (e) {
-				if (trackerLogger.enabled !== false) trackerLogger.error("明牌同步失败", e, {
-					target,
-					cardIDs: ids
-				});
-			}
+			if (this.revealService.revealTrackerCards(readyRoom, target, cardIDs)) this.controllerView.scheduleRender();
+		}
+		revealTrackerCardsInZone(protocolZone, cardIDs = []) {
+			const readyRoom = this.getReadyTrackerRoom();
+			if (!readyRoom) return;
+			if (this.revealService.revealTrackerCardsInZone(readyRoom, protocolZone, cardIDs)) this.controllerView.scheduleRender();
 		}
 		dispatchSkillProtocolEvent(event) {
 			const readyRoom = this.getReadyTrackerRoom();
 			if (!readyRoom) return;
 			try {
 				const previousCardSeq = readyRoom.dirtyCardSeq;
-				const moves = readyRoom.dispatchSkillProtocolEvent(event);
-				for (const move of moves) this.syncTrackerMove(move.patched, move.raw);
-				if (moves.length === 0 && readyRoom.dirtyCardSeq !== previousCardSeq) this.controllerView.scheduleRender();
+				const intents = readyRoom.dispatchSkillProtocolEvent(event);
+				if (intents.length > 0) this.executeSkillIntents(readyRoom, intents);
+				else if (readyRoom.dirtyCardSeq !== previousCardSeq) this.controllerView.scheduleRender();
 			} catch (error) {
-				if (trackerLogger.enabled !== false) trackerLogger.error("技能协议处理失败", error, event);
+				if (this.controllerLogger.enabled !== false) this.controllerLogger.error("技能协议处理失败", error, event);
 			}
 		}
-		revealTrackerCardsInZone(protocolZone, cardIDs = []) {
-			const ids = this.normalizeIDs(cardIDs).filter((id) => id > 0);
-			const { zone, id, spellID = null, pos } = protocolZone;
-			if (zone === 8) {
-				this.revealTrackerCards({
-					type: "popup",
-					popupSpaceID: spellID ?? id,
-					sourceEvent: {
-						type: "revealCards",
-						label: "protocolZone.reveal",
-						raw: {
-							protocolZone,
-							cardIDs: ids
-						}
-					}
-				}, ids);
-				return;
-			}
-			if (isProtocolPlayerZone(zone) && id !== 255) {
-				const subZone = getProtocolPlayerSubZone(zone);
-				this.revealTrackerCards({
-					type: "player",
-					seatID: id,
-					fromSeatID: id,
-					fromZone: null,
-					fromSubZone: subZone,
-					subZone,
-					spellID,
-					sourceEvent: {
-						type: "revealCards",
-						label: "protocolZone.reveal",
-						raw: {
-							protocolZone,
-							cardIDs: ids
-						}
-					}
-				}, ids);
-				return;
-			}
-			this.revealTrackerCards({
-				type: "public",
-				zoneName: getProtocolPublicZone(zone, "process"),
-				position: pos ?? 65280,
-				reposition: zone === 1,
-				cardIDsTopFirst: zone === 1 && pos == null,
-				sourceEvent: {
-					type: "revealCards",
-					label: "protocolZone.reveal",
-					raw: {
-						protocolZone,
-						cardIDs: ids
-					}
-				}
-			}, ids);
+		destroyTrackerRoom() {
+			this.lifecycle.destroyRoom();
 		}
-		normalizeIDs(cardIDs = []) {
-			return typeof cardIDs === "number" ? [cardIDs] : [...cardIDs];
+		executeSkillIntents(room, intents) {
+			for (const intent of intents) if (intent.type === "move") this.syncTrackerMove(intent.move.patched, intent.move.raw);
+			else if (intent.type === "reveal") this.revealTrackerCards(intent.target, intent.cardIDs);
+			else if (intent.type === "revealInZone") this.revealTrackerCardsInZone(intent.protocolZone, intent.cardIDs);
+			else if (intent.type === "resolveConstraints") {
+				room.resolveConstraints();
+				this.controllerView.scheduleRender();
+			}
 		}
 		summarizeProtocolMove(msg) {
 			return {
-				CardIDs: this.normalizeIDs(msg.CardIDs),
+				CardIDs: [...msg.CardIDs],
 				CardCount: msg.CardCount,
 				FromZone: msg.FromZone,
 				FromID: msg.FromID,
@@ -11266,18 +12354,6 @@
 				MoveType: msg.MoveType,
 				SpellID: msg.SpellID
 			};
-		}
-		destroyTrackerRoom() {
-			this.awaitingReconnectSeats = false;
-			try {
-				this.controllerView.unmount();
-				if (this.trackerRoom) {
-					this.trackerRoom.destroy();
-					this.trackerRoom = null;
-				} else this.gameState.bindRoom(null);
-			} catch (e) {
-				if (trackerLogger.enabled !== false) trackerLogger.error("Room 销毁失败", e);
-			}
 		}
 	};
 	var notificationQueue = [];
@@ -11678,6 +12754,26 @@
 		for (const id of set) if (target.has(id)) n++;
 		return n;
 	}
+	var publicLabels = {
+		outside: "游戏外",
+		pile: "牌堆",
+		discard: "弃牌堆",
+		exile: "销毁",
+		exchange: "交换临时区",
+		process: "处理区"
+	};
+	function getCardLocationDescription(card, context) {
+		if (card.suspended) return "位置发散，暂停追踪";
+		const ambiguousDescription = context.ambiguousKnownIndex.describe(card.id);
+		if (ambiguousDescription) return ambiguousDescription;
+		if (card.location === "popup") return `弹窗区 ${card.popupSpaceID}`;
+		if (card.location !== "player") return publicLabels[card.location] ?? "未知";
+		const playerCandidates = getPlayerLocationCandidates(card.locationCandidates);
+		if (playerCandidates.length > 0) return playerCandidates.map((candidate) => `${context.formatSeatPrefix(candidate.seatID)}${getSubZoneName(candidate.subZone)}`).join("/");
+		if (card.subZone === null) return "未知";
+		const zoneName = getSubZoneName(card.subZone);
+		return Array.from(card.seats, (seatID) => `${context.formatSeatPrefix(seatID)}${zoneName}`).join("/");
+	}
 	var STATUS_COLORS = [
 		"",
 		"cyan",
@@ -11693,13 +12789,35 @@
 	var CARD_BUTTON_CLASS = "shoupai";
 	var RED_CARD_CLASS = "red-card";
 	var UNKNOWN_CARD_CLASS = "unknown-card";
-	function createCardButton(doc, card, options = {}) {
+	function getCardRenderKey(card, room, ambiguous = false) {
+		return JSON.stringify([
+			card.id,
+			card.isKnown,
+			card.subZone,
+			card.spellID,
+			card.color,
+			getCardFaceHtml(card),
+			getCardLocationDescription(card, room),
+			ambiguous
+		]);
+	}
+	function getQueryRenderKey(inst, status, room) {
+		const card = room.cardIndex.get(inst.id);
+		return JSON.stringify([
+			inst.id,
+			status,
+			inst.color,
+			getCardFaceHtml(inst),
+			status === 1 && card ? getCardLocationDescription(card, room) : STATUS_LABELS[status]
+		]);
+	}
+	function createCardButton(doc, card, room, options = {}) {
 		const button = doc.createElement("button");
 		button.classList.add(CARD_BUTTON_CLASS);
 		button.id = "card" + card.id;
 		button.classList.toggle(RED_CARD_CLASS, card.color > 0 && card.color <= 2);
 		button.innerHTML = getCardFaceHtml(card);
-		button.title = card.getLocationDescription();
+		button.title = getCardLocationDescription(card, room);
 		if (options.ambiguous) {
 			button.classList.add("candidate-card");
 			button.setAttribute("aria-disabled", "true");
@@ -11721,20 +12839,60 @@
 		button.id = "Qcard" + inst.id;
 		button.innerHTML = getCardFaceHtml(inst);
 		button.style.backgroundColor = STATUS_COLORS[key] ?? "";
-		if (key === 1) button.title = (room?.cardIndex.get(inst.id))?.getLocationDescription() ?? "";
-		else button.title = STATUS_LABELS[key] ?? "";
+		if (key === 1) {
+			const card = room?.cardIndex.get(inst.id);
+			button.title = card && room ? getCardLocationDescription(card, room) : "";
+		} else button.title = STATUS_LABELS[key] ?? "";
 		return button;
+	}
+	var KEY_ATTRIBUTE = "data-tracker-render-key";
+	var SIGNATURE_ATTRIBUTE = "data-tracker-render-signature";
+	var NODE_SELECTOR = ":scope > .shoupai, :scope > .markedCard";
+	function reconcileRenderedItems(container, items) {
+		const currentNodes = Array.from(container.querySelectorAll(NODE_SELECTOR));
+		const currentByKey = new Map(currentNodes.map((node) => [node.getAttribute(KEY_ATTRIBUTE), node]));
+		const retained = new Set();
+		const nextNodes = items.map((item) => {
+			const current = currentByKey.get(item.key);
+			if (current?.getAttribute(SIGNATURE_ATTRIBUTE) === item.signature) {
+				retained.add(current);
+				return current;
+			}
+			const node = item.create();
+			node.setAttribute(KEY_ATTRIBUTE, item.key);
+			node.setAttribute(SIGNATURE_ATTRIBUTE, item.signature);
+			return node;
+		});
+		currentNodes.forEach((node) => {
+			if (!retained.has(node)) node.remove();
+		});
+		let cursor = container.querySelector(NODE_SELECTOR);
+		const fragment = container.ownerDocument.createDocumentFragment();
+		for (const node of nextNodes) {
+			if (node === cursor) {
+				if (fragment.childNodes.length > 0) container.insertBefore(fragment, cursor);
+				cursor = nextRenderedSibling(node);
+				continue;
+			}
+			fragment.appendChild(node);
+		}
+		if (fragment.childNodes.length > 0) container.insertBefore(fragment, cursor);
+	}
+	function nextRenderedSibling(node) {
+		let sibling = node.nextElementSibling;
+		while (sibling && !sibling.matches(".shoupai, .markedCard")) sibling = sibling.nextElementSibling;
+		return sibling;
 	}
 	function renderQueryPanel(room, doc) {
 		const div = doc.getElementById("cardTypeDetail");
 		if (!div) return;
-		div.replaceChildren();
 		const counter = room.counter;
 		const query = counter.currentQuery;
 		const showingDiscard = query?.status === CARD_INSTANCE_STATUS.DISCARD || query?.dimension === "statusIndex" && query.key === CARD_INSTANCE_STATUS.DISCARD;
 		div.dataset.queryStatus = showingDiscard ? "discard" : "";
 		const querySet = counter.querySet;
 		if (querySet.size === 0) {
+			div.replaceChildren();
 			if (showingDiscard) div.textContent = "暂无符合条件的弃牌";
 			return;
 		}
@@ -11746,12 +12904,19 @@
 			if (!inst) return;
 			grouped[inst.status]?.push(inst);
 		});
+		const items = [];
 		grouped.forEach((insts, index) => {
 			const status = CARD_INSTANCE_STATUSES[index];
 			insts.forEach((inst) => {
-				div.appendChild(createQueryButton(doc, inst, status, room));
+				items.push({
+					key: "query:" + inst.id,
+					signature: getQueryRenderKey(inst, status, room),
+					create: () => createQueryButton(doc, inst, status, room)
+				});
 			});
 		});
+		if (div.childElementCount === 0) div.textContent = "";
+		reconcileRenderedItems(div, items);
 	}
 	var OVERFLOW_TOLERANCE_PX = 4;
 	var tokens = new WeakMap();
@@ -11781,76 +12946,6 @@
 		nextToken(el);
 		el.classList.remove("show-ellipsis");
 	}
-	function getPileDisplayCards(cards) {
-		return [...cards].reverse();
-	}
-	var dirtyCardCursors$1 = new WeakMap();
-	var supplementalCandidateCards = new WeakMap();
-	function getPublicFieldCandidateCards(room) {
-		const cardsByID = new Map();
-		const indexedItems = room.ambiguousKnownIndex.items;
-		const indexedCards = Array.from(indexedItems.values(), ({ card }) => card).filter((card) => isAmbiguousKnownCard(card));
-		const scannedCards = collectSupplementalCandidateCards(room, indexedItems);
-		[...indexedCards, ...scannedCards].forEach((card) => {
-			if (card.id > 0) cardsByID.set(card.id, card);
-		});
-		room.suspendedKnownCards.forEach((card) => {
-			if (card.id > 0 && card.isKnown) cardsByID.set(card.id, card);
-		});
-		return Array.from(cardsByID.values());
-	}
-	function collectSupplementalCandidateCards(room, indexedItems) {
-		const supplementalCards = getSupplementalCandidateSet(room);
-		const { cards, overflowed } = consumeDirtyCardsSinceLastRender(room);
-		if (overflowed) supplementalCards.clear();
-		Array.from(new Set(cards)).forEach((card) => {
-			if (isMissingPublicFieldCandidate(card, indexedItems)) supplementalCards.add(card);
-			else supplementalCards.delete(card);
-		});
-		return Array.from(supplementalCards).filter((card) => {
-			const active = isMissingPublicFieldCandidate(card, indexedItems);
-			if (!active) supplementalCards.delete(card);
-			return active;
-		});
-	}
-	function getSupplementalCandidateSet(room) {
-		let cards = supplementalCandidateCards.get(room);
-		if (!cards) {
-			cards = new Set();
-			supplementalCandidateCards.set(room, cards);
-		}
-		return cards;
-	}
-	function consumeDirtyCardsSinceLastRender(room) {
-		const cursor = dirtyCardCursors$1.get(room);
-		const lastSeq = cursor?.seq ?? 0;
-		const bufferChanged = cursor !== void 0 && cursor.events !== room.dirtyCardEvents;
-		const latestSeq = room.dirtyCardSeq;
-		if (!bufferChanged && latestSeq <= lastSeq) return {
-			cards: [],
-			overflowed: false
-		};
-		dirtyCardCursors$1.set(room, {
-			events: room.dirtyCardEvents,
-			seq: latestSeq
-		});
-		const events = room.dirtyCardEvents;
-		const firstEventSeq = events[0]?.seq;
-		if (bufferChanged || events.length === 0 || firstEventSeq > lastSeq + 1) return {
-			cards: Array.from(room.dirtyCards),
-			overflowed: true
-		};
-		return {
-			cards: events.filter((event) => event.seq > lastSeq).map((event) => event.card),
-			overflowed: false
-		};
-	}
-	function isMissingPublicFieldCandidate(card, indexedItems) {
-		return isPublicFieldCandidateCard(card) && indexedItems.get(card.id)?.card !== card;
-	}
-	function isPublicFieldCandidateCard(card) {
-		return card.location === "player" && card.subZone === "hand" && card.isKnown && card.seats.size > 1;
-	}
 	var MARK_SPELL_IDS = new Set([
 		700,
 		821,
@@ -11860,26 +12955,9 @@
 		259,
 		3818
 	]);
-	var renderedMainHandCardIDs = null;
-	var renderedMainHandListeners = new Set();
-	function getRenderedMainHandCardIDs() {
-		return renderedMainHandCardIDs?.slice() ?? null;
+	function getPileDisplayCards(cards) {
+		return [...cards].reverse();
 	}
-	function subscribeRenderedMainHandCardIDs(listener) {
-		renderedMainHandListeners.add(listener);
-		return () => renderedMainHandListeners.delete(listener);
-	}
-	function clearRenderedMainHandCardIDs() {
-		renderedMainHandCardIDs = null;
-	}
-	function updateRenderedMainHandCardIDs(cardIDs) {
-		if (renderedMainHandCardIDs !== null && renderedMainHandCardIDs.length === cardIDs.length && renderedMainHandCardIDs.every((id, index) => id === cardIDs[index])) return;
-		renderedMainHandCardIDs = cardIDs;
-		renderedMainHandListeners.forEach((listener) => listener());
-	}
-	var RENDER_NODE_CLASS_NAMES = ["shoupai", "markedCard"];
-	var RENDER_NODE_SELECTOR = RENDER_NODE_CLASS_NAMES.map((className) => `:scope > .${className}`).join(", ");
-	var RENDER_KEY_ATTRIBUTE = "data-tracker-render-key";
 	function initPlayerHandContainers(doc, room) {
 		const panel = getPlayerHandPanel(doc);
 		if (!panel) return;
@@ -11908,7 +12986,7 @@
 			const player = playersByDisplayID.get(displayID);
 			const seatID = player ? String(player.seatID) : "";
 			const display = player ? "" : "none";
-			if (player) updateSeatLabel(doc, {
+			if (player) updatePlayerSeatLabel(doc, {
 				fixedViewId: displayID,
 				generals: player.generals
 			}, room.game.orderLabels);
@@ -11920,7 +12998,7 @@
 		}
 		return changed;
 	}
-	function updateSeatLabel(doc, player, orderLabels) {
+	function updatePlayerSeatLabel(doc, player, orderLabels) {
 		const fixedViewId = player.fixedViewId;
 		if (fixedViewId === void 0) return;
 		const container = doc.getElementById(String(fixedViewId));
@@ -11928,28 +13006,36 @@
 		const label = `"${formatPlayerSeatLabel(player, { orderLabels })}"`;
 		if (container.style.getPropertyValue("--No-content") !== label) container.style.setProperty("--No-content", label);
 	}
-	function renderPlayerHand(doc, player) {
+	function renderPlayerHand(doc, player, room) {
 		const displayID = Number(player.fixedViewId);
 		if (!Number.isFinite(displayID)) return;
 		const body = getPlayerHandPanel(doc)?.querySelector(":scope > .order-body.No" + displayID);
 		if (!body) return;
-		const renderedNodes = [];
-		for (const card of player.knownHandCards) renderedNodes.push(createHandCardNode(doc, card, "known"));
-		for (const card of player.candidateHandCards) renderedNodes.push(createHandCardNode(doc, card, "candidate", true));
+		const items = [];
+		for (const card of player.knownHandCards) items.push(createHandCardItem(doc, card, room, "known"));
+		for (const card of player.candidateHandCards) items.push(createHandCardItem(doc, card, room, "candidate", true));
 		const markSpell = SkillsConfig.GetInstance().markSpell;
 		player.markCards.forEach((cards, spellID) => {
 			if (!MARK_SPELL_IDS.has(spellID)) return;
 			if (!cards || !cards.length) return;
-			renderedNodes.push(createMarkedCardNode(doc, spellID, cards, markSpell[spellID]));
+			const label = markSpell[spellID];
+			items.push({
+				key: "mark:" + spellID,
+				signature: JSON.stringify([label, cards.map((card) => getCardRenderKey(card, room, card.locationCandidates.some((candidate) => candidate.type === "player")))]),
+				create: () => createMarkedCardNode(doc, spellID, cards, label, room)
+			});
 		});
-		reconcileRenderedNodes(body, renderedNodes);
+		reconcileRenderedItems(body, items);
 		syncSeatOverlayHand(doc, displayID, body);
-		if (Number(player.seatID) === Number(player.room.mySeatID)) updateRenderedMainHandCardIDs(player.knownHandCards.map((card) => Number(card.id)).filter((id) => id > 0));
 	}
-	function createHandCardNode(doc, card, kind, ambiguous = false) {
-		return setRenderedNodeKey(createCardButton(doc, card, { ambiguous }), `hand:${kind}:${card.id}`);
+	function createHandCardItem(doc, card, room, kind, ambiguous = false) {
+		return {
+			key: "hand:" + kind + ":" + card.id,
+			signature: getCardRenderKey(card, room, ambiguous),
+			create: () => createCardButton(doc, card, room, { ambiguous })
+		};
 	}
-	function createMarkedCardNode(doc, spellID, cards, configuredLabel) {
+	function createMarkedCardNode(doc, spellID, cards, configuredLabel, room) {
 		const markedCard = doc.createElement("div");
 		markedCard.className = "markedCard";
 		const label = configuredLabel ?? String(spellID);
@@ -11958,105 +13044,67 @@
 		mark.textContent = label;
 		markedCard.appendChild(mark);
 		cards.forEach((card) => {
-			const button = createCardButton(doc, card, { ambiguous: card.locationCandidates.some((candidate) => candidate.type === "player") });
+			const button = createCardButton(doc, card, room, { ambiguous: card.locationCandidates.some((candidate) => candidate.type === "player") });
 			markedCard.appendChild(button);
 		});
-		return setRenderedNodeKey(markedCard, `mark:${spellID}`);
-	}
-	function setRenderedNodeKey(node, key) {
-		node.setAttribute(RENDER_KEY_ATTRIBUTE, key);
-		return node;
-	}
-	function reconcileRenderedNodes(container, desiredNodes) {
-		const currentNodes = getDirectRenderedNodes(container);
-		const currentByKey = new Map();
-		currentNodes.forEach((node) => {
-			const key = node.getAttribute(RENDER_KEY_ATTRIBUTE);
-			if (key && !currentByKey.has(key)) currentByKey.set(key, node);
-		});
-		const retainedNodes = new Set();
-		const nextNodes = desiredNodes.map((desiredNode) => {
-			const key = desiredNode.getAttribute(RENDER_KEY_ATTRIBUTE);
-			const currentNode = key ? currentByKey.get(key) : void 0;
-			if (key) currentByKey.delete(key);
-			if (currentNode && hasSameRenderedContent(currentNode, desiredNode)) {
-				retainedNodes.add(currentNode);
-				return currentNode;
-			}
-			return desiredNode;
-		});
-		currentNodes.forEach((node) => {
-			if (!retainedNodes.has(node)) node.remove();
-		});
-		let cursor = getDirectRenderedNodes(container)[0] ?? null;
-		nextNodes.forEach((node) => {
-			if (node === cursor) {
-				cursor = getNextRenderedSibling(cursor);
-				return;
-			}
-			container.insertBefore(node, cursor);
-		});
-	}
-	function hasSameRenderedContent(current, desired) {
-		if (current.tagName !== desired.tagName) return false;
-		if (current.className !== desired.className) return false;
-		if (current.getAttribute("id") !== desired.getAttribute("id")) return false;
-		if (current.getAttribute("title") !== desired.getAttribute("title")) return false;
-		if (current.getAttribute("aria-disabled") !== desired.getAttribute("aria-disabled")) return false;
-		const currentChildren = Array.from(current.children);
-		const desiredChildren = Array.from(desired.children);
-		if (currentChildren.length !== desiredChildren.length) return false;
-		if (currentChildren.length === 0) return current.innerHTML === desired.innerHTML && current.textContent === desired.textContent;
-		return currentChildren.every((child, index) => hasSameRenderedContent(child, desiredChildren[index]));
-	}
-	function getDirectRenderedNodes(container) {
-		return Array.from(container.querySelectorAll(RENDER_NODE_SELECTOR));
-	}
-	function getNextRenderedSibling(node) {
-		let sibling = node.nextElementSibling;
-		while (sibling && !isRenderedNode(sibling)) sibling = sibling.nextElementSibling;
-		return sibling;
-	}
-	function isRenderedNode(node) {
-		return RENDER_NODE_CLASS_NAMES.some((className) => node.classList.contains(className));
+		return markedCard;
 	}
 	function getPlayerHandPanel(doc) {
 		return getPanelContentInner(doc.getElementById("button"));
 	}
 	function renderPublicZones(room, doc) {
 		const publicByZone = room.locationIndex.publicByZone;
-		renderCardList(doc, "paiduiCards", getPileDisplayCards(publicByZone.get("pile") ?? room.getZone("pile").cards), { unknownCountKnown: room.isPileCountKnown });
-		renderCardList(doc, "qipaiCards", (publicByZone.get("discard") ?? room.getZone("discard").cards).filter((card) => card.turn === Game.turn && card.round === Game.round));
-		renderCardList(doc, "knownCards", getPublicFieldCandidateCards(room), { ambiguous: true });
+		renderCardList(doc, room, "paiduiCards", getPileDisplayCards(publicByZone.get("pile") ?? room.getZone("pile").cards), { unknownCountKnown: room.isPileCountKnown });
+		const timestamp = room.getCurrentTimestamp();
+		renderCardList(doc, room, "qipaiCards", (publicByZone.get("discard") ?? room.getZone("discard").cards).filter((card) => card.turn === timestamp.turn && card.round === timestamp.round));
+		renderCardList(doc, room, "knownCards", room.ambiguousKnownIndex.getPublicFieldCandidateCards(), { ambiguous: true });
 	}
-	function renderCardList(doc, containerId, cards, options = { ambiguous: false }) {
+	function renderCardList(doc, room, containerId, cards, options = { ambiguous: false }) {
 		const container = doc.getElementById(containerId);
 		if (!container) return;
-		container.querySelectorAll(RENDER_NODE_SELECTOR).forEach((e) => e.remove());
+		const items = [];
 		let i = 0;
 		while (i < cards.length) {
 			const card = cards[i];
 			if (card.isKnown) {
-				container.appendChild(createCardButton(doc, card, { ambiguous: options.ambiguous }));
+				items.push({
+					key: "card:" + card.id,
+					signature: getCardRenderKey(card, room, options.ambiguous),
+					create: () => createCardButton(doc, card, room, { ambiguous: options.ambiguous })
+				});
 				i++;
 			} else {
 				let run = 1;
 				while (i + run < cards.length && !cards[i + run].isKnown) run++;
-				container.appendChild(createUnknownButton(doc, options.unknownCountKnown === false ? null : run));
+				const count = options.unknownCountKnown === false ? null : run;
+				items.push({
+					key: "unknown:" + card.entityID,
+					signature: String(count),
+					create: () => createUnknownButton(doc, count)
+				});
 				i += run;
 			}
 		}
-		if (options.unknownCountKnown === false && cards.every((card) => card.isKnown)) container.appendChild(createUnknownButton(doc, null));
+		if (options.unknownCountKnown === false && cards.every((card) => card.isKnown)) items.push({
+			key: "unknown:unobserved",
+			signature: "null",
+			create: () => createUnknownButton(doc, null)
+		});
+		reconcileRenderedItems(container, items);
 	}
 	function syncSeatOverlayHand(doc, displayID, body) {
 		const target = doc.querySelector("#seatUI #s" + displayID);
 		if (!target) return;
-		reconcileRenderedNodes(target, getDirectRenderedNodes(body).map((node) => cloneRenderedNode(node)));
+		reconcileRenderedItems(target, Array.from(body.querySelectorAll(":scope > [data-tracker-render-key]"), (node) => ({
+			key: node.getAttribute("data-tracker-render-key"),
+			signature: node.getAttribute("data-tracker-render-signature"),
+			create: () => cloneRenderedNode(node)
+		})));
 		checkSeatOverlayOverflow(target);
 	}
 	function clearSeatOverlayCards(orderBody) {
 		invalidateEllipsisOverflow(orderBody);
-		orderBody.querySelectorAll(RENDER_NODE_SELECTOR).forEach((e) => e.remove());
+		orderBody.querySelectorAll(":scope > .shoupai, :scope > .markedCard").forEach((e) => e.remove());
 	}
 	function cloneRenderedNode(node) {
 		const clone = node.cloneNode(true);
@@ -12074,39 +13122,53 @@
 	}
 	function collectDirtyRenderState(room) {
 		const cursor = dirtyCardCursors.get(room);
-		const lastSeq = cursor?.seq ?? 0;
-		const bufferChanged = cursor !== void 0 && cursor.events !== room.dirtyCardEvents;
-		const latestSeq = room.dirtyCardSeq;
+		const changes = room.dirtyCardLog.consume(cursor ?? {
+			...room.dirtyCardLog.cursor,
+			seq: 0
+		});
+		const events = changes.events.filter((event) => !event.statusOnly);
+		const overflowed = changes.overflowed;
+		const latestSeq = changes.cursor.seq;
 		const forcedFullRender = forceFullPlayerRenderRooms.has(room);
-		let events = [];
-		let overflowed = bufferChanged;
-		if (!bufferChanged && latestSeq > lastSeq) {
-			const firstEventSeq = room.dirtyCardEvents[0]?.seq;
-			if (room.dirtyCardEvents.length === 0 || firstEventSeq > lastSeq + 1) overflowed = true;
-			else events = room.dirtyCardEvents.filter((event) => event.seq > lastSeq);
-		}
+		room.counter?.update();
+		const queryRevision = room.counter?.revision ?? 0;
 		const affectedSeatIDs = new Set();
 		events.forEach((event) => {
 			collectAffectedSeatsFromDetail(event.detail, affectedSeatIDs);
 			collectAffectedSeatsFromCard(event.card, affectedSeatIDs);
 		});
-		const hasCardChanges = bufferChanged || latestSeq > lastSeq;
+		const hasCardChanges = overflowed || changes.statusCards.size > 0;
+		const shouldRenderStatistics = room.viewDirty || hasCardChanges;
+		const shouldRenderPublicZones = room.viewDirty || overflowed || room.publicViewRevision !== (cursor?.publicRevision ?? 0);
+		const querySet = room.counter?.currentQuery && changes.cards.size > 0 ? room.counter.querySet : null;
+		const queryCardsChanged = querySet !== null && [...changes.cards].some((card) => querySet.has(card.id));
+		const shouldRenderQueryPanel = shouldRenderPublicZones || queryCardsChanged || (cursor ? queryRevision !== cursor.queryRevision : hasCardChanges);
+		const shouldRenderAllPlayers = forcedFullRender || overflowed;
 		return {
-			shouldRenderPanels: room.viewDirty || hasCardChanges,
-			shouldRenderAllPlayers: forcedFullRender || overflowed,
+			shouldRenderStatistics,
+			shouldRenderPublicZones,
+			shouldRenderQueryPanel,
+			cursor: {
+				...changes.cursor,
+				publicRevision: room.publicViewRevision,
+				queryRevision
+			},
+			shouldRenderAllPlayers,
 			affectedSeatIDs,
 			consumedEventCount: events.length,
 			overflowed,
 			latestSeq
 		};
 	}
-	function finishDirtyRender(room, renderState) {
-		dirtyCardCursors.set(room, {
-			events: room.dirtyCardEvents,
-			seq: renderState?.latestSeq ?? room.dirtyCardSeq
+	function finishDirtyRender(room, renderState, options = {}) {
+		dirtyCardCursors.set(room, renderState?.cursor ?? {
+			...room.dirtyCardLog.cursor,
+			publicRevision: room.publicViewRevision,
+			queryRevision: room.counter?.revision ?? 0
 		});
 		forceFullPlayerRenderRooms.delete(room);
-		room.viewDirty = false;
+		if (options.deferPlayerRender) markFullPlayerRender(room);
+		room.clearViewDirty();
 	}
 	var keys = [
 		"previousResolvedSeat",
@@ -12125,7 +13187,6 @@
 		addSeat(card.owner, affectedSeatIDs);
 		addSeat(card.resolvedSeat, affectedSeatIDs);
 		card.seats.forEach((seatID) => addSeat(seatID, affectedSeatIDs));
-		card.subZoneCandidates.forEach((candidate) => addSeat(candidate.seatID, affectedSeatIDs));
 		card.locationCandidates.forEach((candidate) => {
 			if (candidate.type === "player") addSeat(candidate.seatID, affectedSeatIDs);
 		});
@@ -12134,13 +13195,6 @@
 		if (typeof value !== "number" || !Number.isFinite(value) || value === 255) return;
 		affectedSeatIDs.add(value);
 	}
-	var view_exports = __exportAll({
-		mount: () => mount,
-		reset: () => reset,
-		scheduleRender: () => scheduleRender,
-		setQuery: () => setQuery,
-		unmount: () => unmount
-	});
 	var currentRoom = null;
 	var doc = null;
 	var rafScheduled$1 = false;
@@ -12173,7 +13227,10 @@
 	}
 	function doUnmount() {
 		if (doc) clearRenderedContent(doc);
-		clearRenderedMainHandCardIDs();
+		if (seatOverlayLayoutBound) {
+			window.removeEventListener("dxc-seat-overlay-layout", handleSeatOverlayLayout);
+			seatOverlayLayoutBound = false;
+		}
 		doc = null;
 		currentRoom = null;
 		rafScheduled$1 = false;
@@ -12192,36 +13249,22 @@
 		if (syncPlayerHandContainers(doc, currentRoom)) markFullPlayerRender(currentRoom);
 		if (!currentRoom.isDeckReady) return;
 		const renderState = collectDirtyRenderState(currentRoom);
-		if (!renderState.shouldRenderPanels && !renderState.shouldRenderAllPlayers && renderState.affectedSeatIDs.size === 0) return;
-		if (renderState.shouldRenderPanels) {
-			renderStatistics(currentRoom, doc);
-			renderPublicZones(currentRoom, doc);
-		}
+		if (!renderState.shouldRenderStatistics && !renderState.shouldRenderPublicZones && !renderState.shouldRenderQueryPanel && !renderState.shouldRenderAllPlayers && renderState.affectedSeatIDs.size === 0) return;
+		if (renderState.shouldRenderStatistics) renderStatistics(currentRoom, doc);
+		if (renderState.shouldRenderPublicZones) renderPublicZones(currentRoom, doc);
 		const shouldRenderPlayerHands = renderState.shouldRenderAllPlayers || renderState.affectedSeatIDs.size > 0;
 		const playerOrderResolved = hasResolvedPlayerOrder(currentRoom);
 		const players = getPlayersForRender(currentRoom, renderState);
-		for (const player of players) renderPlayerHand(doc, player);
-		if (renderState.shouldRenderPanels) renderQueryPanel(currentRoom, doc);
+		for (const player of players) renderPlayerHand(doc, player, currentRoom);
+		if (renderState.shouldRenderQueryPanel) renderQueryPanel(currentRoom, doc);
 		syncTrackerVisibility(doc);
-		if (shouldRenderPlayerHands && !playerOrderResolved) return;
-		finishDirtyRender(currentRoom, renderState);
+		finishDirtyRender(currentRoom, renderState, { deferPlayerRender: shouldRenderPlayerHands && !playerOrderResolved });
 	}
 	function setQuery(dimension, key, status) {
 		if (!currentRoom?.isDeckReady || !doc) return;
 		currentRoom.counter.query(dimension, key, status);
 		renderStatistics(currentRoom, doc);
 		renderQueryPanel(currentRoom, doc);
-	}
-	function reset() {
-		if (!doc || !currentRoom) return;
-		clearRenderedContent(doc);
-		initPlayerHandContainers(doc, currentRoom);
-		syncPlayerHandContainers(doc, currentRoom);
-		if (!currentRoom.isDeckReady) return;
-		buildCardTypeButtons(currentRoom, doc, setQuery);
-		currentRoom.markViewDirty("tracker-view-reset");
-		markFullPlayerRender(currentRoom);
-		scheduleRender();
 	}
 	function clearRenderedContent(targetDoc) {
 		for (const id of [
@@ -12245,13 +13288,16 @@
 	function bindSeatOverlayLayout() {
 		if (seatOverlayLayoutBound) return;
 		seatOverlayLayoutBound = true;
-		window.addEventListener("dxc-seat-overlay-layout", () => {
-			if (currentRoom) {
-				currentRoom.markViewDirty("seat-overlay-layout");
-				markFullPlayerRender(currentRoom);
-			}
-			scheduleRender();
-		});
+		window.addEventListener("dxc-seat-overlay-layout", handleSeatOverlayLayout);
+	}
+	function handleSeatOverlayLayout() {
+		if (currentRoom) markFullPlayerRender(currentRoom);
+		scheduleRender();
+	}
+	function updateSeatLabel(room, seatID) {
+		if (!doc || currentRoom !== room) return;
+		const player = room.players.get(seatID);
+		if (player) updatePlayerSeatLabel(doc, player, room.game.orderLabels);
 	}
 	function getPlayersForRender(room, renderState) {
 		if (!hasResolvedPlayerOrder(room)) return [];
@@ -12273,16 +13319,25 @@
 		getPanelContentInner(content);
 		content?.style.removeProperty("max-height");
 	}
+	var trackerView = {
+		mount,
+		scheduleRender,
+		unmount,
+		updateSeatLabel
+	};
 	var readSeatUIs = () => {};
 	function setTrackerSeatUIReader(reader) {
 		readSeatUIs = reader;
 	}
-	Game.setGeneralChangeListener((player, orderLabels) => {
-		if (typeof document === "undefined") return;
-		updateSeatLabel(document, player, orderLabels);
+	Game.setLifecycleListener((event) => {
+		if (event.type === "beginPlayback") resetGameUIState();
+		applyGameStateEffects(Game, event);
+	});
+	Game.setGeneralChangeListener((player) => {
+		tracker.updateTrackerSeatLabel(player.seatID);
 	});
 	var tracker = new TrackerController({
-		view: view_exports,
+		view: trackerView,
 		gameState: Game,
 		getSeatUIs: () => readSeatUIs(),
 		logger: trackerLogger
@@ -12494,6 +13549,19 @@
 		resizeEvents.dispatchEvent(new Event("resize"));
 	}
 	var windowStates = new Map();
+	function bindDraggableDialog(dialog, handle) {
+		const state = {};
+		bindDrag(dialog, handle, state);
+		bindPositionCorrection(dialog, state);
+		dialog.addEventListener("close", () => {
+			state.cleanupDrag();
+			state.cleanupPosition();
+			dialog.style.removeProperty("left");
+			dialog.style.removeProperty("top");
+			dialog.style.removeProperty("right");
+			dialog.style.removeProperty("bottom");
+		}, { once: true });
+	}
 	function createDraggableWindow({ id, styleId, styleText, markup, handleSelector }) {
 		ensureStyle$1(styleId, `${getShellStyle(id)}${styleText}`);
 		const element = document.createElement("section");
@@ -12578,6 +13646,7 @@
 			element.classList.remove("is-dragging");
 		};
 		const start = (event) => {
+			if (event.target.closest("button")) return false;
 			const rect = element.getBoundingClientRect();
 			offsetX = event.clientX - rect.left;
 			offsetY = event.clientY - rect.top;
@@ -12623,6 +13692,7 @@
 		element.style.left = `${position.left}px`;
 		element.style.top = `${position.top}px`;
 		element.style.right = "auto";
+		element.style.bottom = "auto";
 		return position;
 	}
 	function clampPosition(element, left, top) {
@@ -12689,25 +13759,8 @@
 	function destroyPingJianWindow() {
 		destroyDraggableWindow(WINDOW_ID$1);
 	}
-	var PROTOCOL_PILE_ZONE = 1;
-	var PROTOCOL_HAND_ZONE = 5;
-	function revealCardsInProtocolZone(id, cardIDs, zone = PROTOCOL_HAND_ZONE, pos = void 0) {
-		tracker.revealTrackerCardsInZone({
-			id,
-			zone,
-			pos
-		}, cardIDs);
-	}
-	function handleResultType({ Type }) {
-		switch (Type) {
-			case 44: break;
-			case 45: break;
-			default: break;
-		}
-	}
 	function handleRoleSpellOptRep(msg = {}) {
 		const { Datas, SeatID, SpellID, Type } = msg;
-		handleResultType(msg);
 		tracker.dispatchSkillProtocolEvent({
 			type: "choice",
 			message: msg
@@ -12715,21 +13768,6 @@
 		switch (SpellID) {
 			case 2022:
 				Game.setGeneral(SeatID, Datas[0], Datas[1], true);
-				break;
-			case 3659:
-				revealCardsInProtocolZone(SeatID, Datas);
-				break;
-			case 3744:
-				if (Type !== 73) revealCardsInProtocolZone(255, Datas, PROTOCOL_PILE_ZONE);
-				break;
-			case 3868:
-				if (Type === 50) revealCardsInProtocolZone(255, Datas, PROTOCOL_PILE_ZONE);
-				break;
-			case 7009:
-				if (Type === 30 && Array.isArray(Datas) && Datas.length > 0) revealCardsInProtocolZone(255, Datas, PROTOCOL_PILE_ZONE);
-				break;
-			case 3336:
-				if (Type === 50 && Array.isArray(Datas)) revealCardsInProtocolZone(255, [...Datas].reverse(), PROTOCOL_PILE_ZONE, 0);
 				break;
 			case 3571: break;
 			case 3911:
@@ -12804,7 +13842,7 @@
 	function firstField(raw, ...keys) {
 		for (const key of keys) if (raw && raw[key] !== void 0 && raw[key] !== null) return raw[key];
 	}
-	function field(raw, lower, upper, fallback = 0) {
+	function field$1(raw, lower, upper, fallback = 0) {
 		return firstField(raw, lower, upper) ?? fallback;
 	}
 	function normalizeCell(cell) {
@@ -12834,10 +13872,10 @@
 	function parseSpecialCells(value) {
 		return (Array.isArray(value) ? value : String(value || "").split("|").filter(Boolean)).map((item) => {
 			if (!Array.isArray(item) && typeof item == "object") return {
-				cell: field(item, "cell", "CellID"),
-				effect: field(item, "effect", "EffectID"),
-				param1: field(item, "param1", "Param1"),
-				param2: field(item, "param2", "Param2")
+				cell: field$1(item, "cell", "CellID"),
+				effect: field$1(item, "effect", "EffectID"),
+				param1: field$1(item, "param1", "Param1"),
+				param2: field$1(item, "param2", "Param2")
 			};
 			const [cell, effect, param1 = 0, param2 = 0] = nums(item);
 			return {
@@ -12851,11 +13889,11 @@
 	function parseRewards(value) {
 		return (Array.isArray(value) ? value : String(value || "").split("|").filter(Boolean)).map((item) => {
 			if (!Array.isArray(item) && typeof item == "object") {
-				const cell = field(item, "cell", "CellID");
+				const cell = field$1(item, "cell", "CellID");
 				return {
 					cell: normalizeCell(cell),
 					rawCell: Number(cell),
-					rewardId: field(item, "rewardId", "RewardID")
+					rewardId: field$1(item, "rewardId", "RewardID")
 				};
 			}
 			const [cell, rewardId] = nums(item);
@@ -13707,27 +14745,35 @@
 			checkEllipsisOverflow(orderBody, 40);
 		});
 	}
-	var ROUND_ZHAN_FA_IDS = new Set([
-		2100,
-		2101,
-		2108,
-		2109,
-		2110,
-		2312,
-		2313,
-		2317,
-		2319,
-		2320,
-		2321,
-		2322
+	var DEFAULT_USER_DATA = {
+		userID: 0,
+		nickname: ""
+	};
+	function createUserModel(initialData = {}) {
+		return {
+			...DEFAULT_USER_DATA,
+			...initialData
+		};
+	}
+	var user = createUserModel();
+	var ROUND_ZHAN_FA_SKILL_IDS = new Set([
+		13087,
+		13088,
+		13096,
+		13307,
+		13308,
+		13314,
+		13315,
+		13316,
+		13317
 	]);
-	var SELF_TURN_ZHAN_FA_IDS = new Set([
-		2079,
-		2080,
-		2081,
-		2082,
-		2083,
-		2084
+	var SELF_TURN_ZHAN_FA_SKILL_IDS = new Set([
+		13070,
+		13071,
+		13072,
+		13073,
+		13074,
+		13075
 	]);
 	function redefine(obj, prop, value) {
 		if (typeof obj?.[prop] != "function") return false;
@@ -13739,10 +14785,19 @@
 		});
 		return true;
 	}
-	function getCallerFromEvent(emitter, eventName, propKey = null) {
-		const handlers = emitter?._events?.[eventName];
-		if (!handlers) return void 0;
-		return (Array.isArray(handlers) ? handlers : [handlers]).map((e) => e?.caller).filter(Boolean).find((caller) => !propKey || Object.prototype.hasOwnProperty.call(caller, propKey) || caller.constructor && Object.prototype.hasOwnProperty.call(caller.constructor, propKey) || propKey in caller);
+	function ownValue(owner, key) {
+		return Object.getOwnPropertyDescriptor(owner, key)?.value;
+	}
+	function poolModeConfig(poolWindow) {
+		for (const key of [
+			"modeVO",
+			"modeVo",
+			"vo",
+			"_vo"
+		]) {
+			const modeVO = poolWindow?.[key];
+			if (modeVO != null) return modeVO;
+		}
 	}
 	function findInStage(stage, key) {
 		if (!stage) return [];
@@ -13780,7 +14835,7 @@
 		WindowManager(runtime) {
 			const ged = runtime.class("GameEventDispatcher");
 			if (!ged) return void 0;
-			return getCallerFromEvent(ged, "HIDE_WINDOW", "WindowInstanceDict");
+			return runtime.getCallerFromEvent(ged, "HIDE_WINDOW", "WindowInstanceDict");
 		},
 		ServerProxy(runtime) {
 			return runtime.class("WindowManager")?.proxy;
@@ -13788,12 +14843,12 @@
 		SceneManager(runtime) {
 			const ged = runtime.class("GameEventDispatcher");
 			if (!ged) return void 0;
-			return getCallerFromEvent(ged, "SWITCH_SCENE", "CurrentScene");
+			return runtime.getCallerFromEvent(ged, "SWITCH_SCENE", "CurrentScene");
 		},
 		RogueLikePveManager(runtime) {
 			const proxy = runtime.class("ServerProxy");
 			if (!proxy) return void 0;
-			return getCallerFromEvent(proxy, "decodeRogueLikeDataSync");
+			return runtime.getCallerFromEvent(proxy, "decodeRogueLikeDataSync");
 		}
 	};
 	var GameRuntime = class {
@@ -13808,6 +14863,105 @@
 		trace = () => null;
 		yanJiao = () => null;
 		_powerSloganBlocked = false;
+		#poolManager(event, matches) {
+			const proxy = (this.classes.WindowManager ?? (this.classes.GameEventDispatcher && this.class("WindowManager")))?.proxy ?? this.classes.ServerProxy;
+			return this.eventCallers(proxy, event).find((caller) => typeof caller === "object" && !caller.destroyed && matches(caller));
+		}
+		shield() {
+			return this.#poolManager("decodeShieldGeneralAllData", (value) => typeof value.GetShieldGeneralGameModelNode === "function");
+		}
+		own() {
+			return this.#poolManager("decodeUpGeneralPoolData", (value) => "selfGeneralDict" in value && typeof value.getOwnGeneral === "function");
+		}
+		getPoolEnvironment() {
+			const stage = this.stage;
+			if (!stage) return void 0;
+			const ged = this.classes.GameEventDispatcher;
+			const sceneManager = ged ? this.sceneManager : this.classes.SceneManager;
+			const cached = (ged ? this.class("WindowManager") : this.classes.WindowManager) ? this.GetWindow("ModeGeneralPoolWindow") : null;
+			const registry = this.indexRegisteredClasses();
+			const windows = [];
+			for (const { node, visible, name } of this.nodes(stage, registry)) if (visible && (node === cached || name === "ModeGeneralPoolWindow")) windows.push(node);
+			const poolWindow = windows.length === 1 ? windows[0] : void 0;
+			return {
+				stage,
+				sceneManager,
+				poolWindow,
+				modeVO: poolModeConfig(poolWindow),
+				shield: this.shield(),
+				own: this.own(),
+				ambiguous: windows.length > 1
+			};
+		}
+		get stage() {
+			return window.Laya?.stage;
+		}
+		get classMap() {
+			return window.Laya?.ClassUtils?._classMap;
+		}
+		*registeredClasses() {
+			const registry = this.classMap;
+			if (!registry) return;
+			for (const fullName of Object.getOwnPropertyNames(registry)) {
+				const definition = ownValue(registry, fullName);
+				if (typeof definition !== "function" || !definition.prototype || typeof definition.prototype !== "object") continue;
+				yield {
+					fullName,
+					name: fullName.slice(fullName.lastIndexOf(".") + 1),
+					definition
+				};
+			}
+		}
+		indexRegisteredClasses() {
+			const registry = new Map();
+			for (const entry of this.registeredClasses()) {
+				const prototype = entry.definition.prototype;
+				if (!registry.has(prototype) || entry.fullName.includes(".")) registry.set(prototype, entry);
+			}
+			return registry;
+		}
+		*nodes(root = this.stage, registry = this.indexRegisteredClasses()) {
+			if (!root) return;
+			const stack = [{
+				node: root,
+				parentVisible: true
+			}];
+			const seen = new WeakSet();
+			for (let entry = stack.pop(); entry; entry = stack.pop()) {
+				const { node, parentVisible } = entry;
+				if (seen.has(node) || node.destroyed) continue;
+				seen.add(node);
+				const visible = parentVisible && node.visible !== false && node.alpha !== 0;
+				yield {
+					node,
+					visible,
+					name: registry.get(Object.getPrototypeOf(node))?.name
+				};
+				for (const child of node._children ?? []) if (child) stack.push({
+					node: child,
+					parentVisible: visible
+				});
+			}
+		}
+		eventCallers(emitter, eventName) {
+			const handlers = emitter?._events?.[eventName];
+			return (Array.isArray(handlers) ? handlers : [handlers]).map((handler) => handler?.caller ?? handler?._caller).filter(Boolean);
+		}
+		getCallerFromEvent(emitter, eventName, propKey = null) {
+			return this.eventCallers(emitter, eventName).find((caller) => !propKey || propKey in caller || caller.constructor && Object.prototype.hasOwnProperty.call(caller.constructor, propKey));
+		}
+		collectionValues(collection) {
+			const seen = new WeakSet();
+			while (collection && typeof collection === "object" && !seen.has(collection)) {
+				seen.add(collection);
+				if (Array.isArray(collection)) return collection;
+				if (collection instanceof Map) return [...collection.values()];
+				const inner = ownValue(collection, "_maps") ?? ownValue(collection, "_values");
+				if (inner == null) return Object.getOwnPropertyNames(collection).filter((key) => /^\d+$/.test(key)).map((key) => ownValue(collection, key));
+				collection = inner;
+			}
+			return [];
+		}
 		reset() {
 			this.flag = null;
 			this.order = [];
@@ -13825,6 +14979,7 @@
 			return true;
 		}
 		onSwitchScene() {
+			window.dispatchEvent(new Event("dxc-switch-scene"));
 			this.needsPlayerNameRefresh = this.isGameScene;
 			this.refreshPlayerNames();
 		}
@@ -13883,7 +15038,7 @@
 		}
 		find(...keys) {
 			const isPlainObject = (obj) => Object.prototype.toString.call(obj) === "[object Object]";
-			const start = isPlainObject(keys[0]) ? keys.shift() : window.Laya?.stage;
+			const start = isPlainObject(keys[0]) ? keys.shift() : this.stage;
 			const result = keys.reduce((acc, key) => {
 				if (!(acc instanceof Object)) return [];
 				if (Array.isArray(acc)) {
@@ -13900,18 +15055,21 @@
 			return this.class("GameEventDispatcher");
 		}
 		get scene() {
-			return this.class("SceneManager")?.CurrentScene || this.find("SceneLayer", null);
+			return this.sceneManager?.CurrentScene || this.find("SceneLayer", null);
+		}
+		get sceneManager() {
+			return this.class("SceneManager");
 		}
 		get gamescene() {
 			return this.isGameScene ? this.scene : null;
 		}
 		get isGameScene() {
-			return Boolean(this.class("SceneManager")?.IsGameScene);
+			return Boolean(this.sceneManager?.IsGameScene);
 		}
 		ShowWindow(name) {
 			const GameEventDispatcher = this.ged;
 			if (!GameEventDispatcher) return;
-			GameEventDispatcher.A?.(name);
+			GameEventDispatcher.N?.(name);
 		}
 		GetWindow(name) {
 			const manager = this.class("WindowManager");
@@ -13980,7 +15138,11 @@
 			13074,
 			13075,
 			13091,
-			13098
+			13098,
+			13314,
+			13315,
+			13316,
+			13317
 		]);
 		shaCounter() {
 			if (!Game.isShanHeTu && !Game.isRoguelike1v1) return;
@@ -14023,8 +15185,8 @@
 				if (zhanfa) zhanfa.Value = times;
 			}
 		}
-		zhanfaCounter(SkillId) {
-			const zhanfa = this.zhanfaMap.get(SkillId);
+		zhanfaCounter(skillId) {
+			const zhanfa = this.zhanfaMap.get(skillId);
 			if (!zhanfa) return;
 			if (zhanfa.n === void 0) zhanfa.n = 0;
 			zhanfa.Value = ++zhanfa.n;
@@ -14038,28 +15200,13 @@
 			for (const [_, ui] of this.zhanfaMap) if (ui?.n !== void 0) ui.Value = ui.n = 0;
 		}
 		resetRoundZhanFa(previousSeatID) {
-			for (const [_, ui] of this.zhanfaMap) {
-				if (ui?.n !== void 0 && ROUND_ZHAN_FA_IDS.has(ui.PlotID)) ui.Value = ui.n = 0;
-				if (previousSeatID === Game.myID && SELF_TURN_ZHAN_FA_IDS.has(ui.PlotID)) ui.Value = 0;
+			for (const [skillId, ui] of this.zhanfaMap) {
+				if (ui?.n !== void 0 && ROUND_ZHAN_FA_SKILL_IDS.has(skillId)) ui.Value = ui.n = 0;
+				if (previousSeatID === Game.myID && SELF_TURN_ZHAN_FA_SKILL_IDS.has(skillId)) ui.Value = 0;
 			}
 		}
 	};
 	var laya = new GameRuntime();
-	function revealPlayerHandCards(seatID, cardIDs, options = {}) {
-		tracker.revealTrackerCards({
-			type: "player",
-			seatID,
-			...options
-		}, cardIDs);
-	}
-	function revealPileCards(cardIDs) {
-		tracker.revealTrackerCards({
-			type: "public",
-			zoneName: "pile",
-			reposition: true,
-			cardIDsTopFirst: true
-		}, cardIDs);
-	}
 	function getCardNumbers(ids) {
 		const config = CardConfig.GetInstance();
 		return ids.map((id) => config.getCardNumber(id));
@@ -14070,16 +15217,6 @@
 			type: "targetNotice",
 			message: msg
 		});
-		if (FULL_HAND_ROLE_OPT_SPELL_IDS.has(SpellID)) {
-			if (targetSeatID === void 0 || targetSeatID === 255) return;
-			if (Params?.length > 0) revealPlayerHandCards(targetSeatID, Params, { fullHand: true });
-			return;
-		}
-		if (PARTIAL_HAND_ROLE_OPT_SPELL_IDS.has(SpellID)) {
-			if (targetSeatID === void 0 || targetSeatID === 255) return;
-			if (Param == 0 && Params?.length > 0) revealPlayerHandCards(targetSeatID, Params);
-			return;
-		}
 		switch (SpellID) {
 			case 945:
 				if (Param == 0 && Params?.length > 0) drawYanJiao(getCardNumbers(Params));
@@ -14090,43 +15227,7 @@
 				}
 				break;
 			case 11003: break;
-			case 943:
-				if (Param == 0 && Params?.length == 1) revealPileCards(Params);
-				break;
-			case 898:
-				if (SrcSeatID === void 0) break;
-				if (Param == 0 && Params?.length > 2 && SrcSeatID !== 255) revealPlayerHandCards(SrcSeatID, Params.slice(1, Params[0] + 1));
-				break;
-			case 987:
-			case 988:
-				if (targetSeatID === void 0) break;
-				if (Param == 1 && Params?.length > 2) {
-					const pileCount = Number(Params[0]) || 0;
-					const handCount = Number(Params[1]) || 0;
-					if (pileCount > 0) revealPileCards(Params.slice(2, 2 + pileCount));
-					if (handCount > 0 && targetSeatID !== 255) revealPlayerHandCards(targetSeatID, Params.slice(2 + pileCount, 2 + pileCount + handCount));
-				}
-				break;
-			case 3903:
-				if (targetSeatID != 255 || Param != 0) break;
-				if (Type == 28 && Params?.length > 2) {
-					const pileCount = Number(Params[0]) || 0;
-					const pileCardIDs = Params.slice(2, 2 + pileCount);
-					if (pileCount > 0 && pileCardIDs.length == pileCount) revealPileCards(pileCardIDs);
-					break;
-				}
-				if (Type == 29 && Params?.length == 4) revealPileCards(Params.slice(1));
-				break;
 			case 3266: break;
-			case 3483:
-				if (targetSeatID === void 0) break;
-				if (Param == 1 && Params?.length > 0) {
-					const notice = parseJieLiNotice(msg);
-					if (!notice?.pileCardIDs) break;
-					revealPileCards(notice.pileCardIDs);
-					if (notice.handCardIDs.length > 0 && notice.targetSeat !== 255) revealPlayerHandCards(notice.targetSeat, notice.handCardIDs, { inferFullHand: true });
-				}
-				break;
 			case 3571: break;
 			case 7010:
 			case 7011: break;
@@ -14190,10 +15291,6 @@
 				Game.setSpellState(3911, [count, ...validParams]);
 				break;
 			}
-			case 3854:
-				if (Type !== 29 || SeatID === void 0 || SeatID !== Game.myID) break;
-				if (Params?.length > 0) revealPlayerHandCards(targetSeatID, Params);
-				break;
 			default: break;
 		}
 	}
@@ -14229,36 +15326,18 @@
 	}
 	function handleGameFlowState(context) {
 		const { game, patched } = context;
-		if (patched.FromZone == 1 && patched.MoveType == 19 && patched.SpellID == 0 && !game.isGameStart && !game.isPassed) {
-			if (game.isPassed === false) game.isPassed = null;
-			if (game.isGameStart !== null && patched.FromZone == 1) patched.FromPosition = POSITION_RANDOM;
-		}
 		if (patched.FromZone == 1 && patched.ToZone == 5 && patched.MoveType == 1) {
-			const isFaceUpDraw = patched.CardIDs.filter((id) => id > 0).length == patched.CardCount;
+			const isFaceUpDraw = patched.CardCount > 0 && patched.CardIDs.filter((id) => id > 0).length == patched.CardCount;
 			if (game.isRecord && game.myID === void 0 && isFaceUpDraw) tracker.setTrackerMySeatID(patched.ToID);
-			if (!game.isGameStart && !game.isPassed) {
-				if (game.isGameStart === null) game.isGameStart = false;
-				if (isFaceUpDraw) patched.FromPosition = POSITION_RANDOM;
-			}
 			if (game.myID !== void 0 && patched.ToID === game.myID && game.turn > 0) {
-				game.drawCounter(patched.CardCount);
+				drawCounter(game, patched.CardCount);
 				laya.drawCounter();
 			}
 		}
 		updateQuanDaoDisplay(context);
 	}
 	function handleSpecialZones(context) {
-		const { game, patched } = context;
-		if (patched.ToZone == 12 || patched.FromZone == 12) return { handled: true };
-		if (patched.FromZone == 0 && patched.ToZone == 1 && patched.ToPosition == 65280 && patched.MoveType == 19) {
-			if (!game.isGameStart) game.isGameStart = null;
-			return { handled: true };
-		}
-		if (patched.FromZone == 2 && patched.ToZone == 9 && patched.MoveType == 255) {
-			game.isPassed = false;
-			return { handled: true };
-		}
-		return { handled: false };
+		return { handled: isSpecialZoneMove(context.patched) };
 	}
 	function handleChengXiang(context) {
 		const { patched } = context;
@@ -15047,6 +16126,7 @@
 		tracker.scheduleTrackerRender();
 	}
 	function clearRoundResult() {
+		if (typeof document === "undefined") return;
 		const suitEl = document.getElementById("suit");
 		if (suitEl) suitEl.innerText = "";
 		const resultEl = document.getElementById("result");
@@ -15057,6 +16137,7 @@
 	function updateRoundStateLabel(round) {
 		const roundStateName = SeatRoundState.GetRoundStateName(round) || ROUND_STATE_FALLBACK_NAMES[round];
 		if (!roundStateName) return;
+		if (typeof document === "undefined") return;
 		const nav = document.getElementById("phrase");
 		if (!nav) return;
 		const last = getLastDisplayedPhase(nav.innerText);
@@ -15152,6 +16233,12 @@
 			case 13185:
 			case 13293:
 			case 13294:
+			case 13314:
+			case 13315:
+			case 13316:
+			case 13317:
+			case 13307:
+			case 13308:
 				if (SeatID === Game.myID) laya.zhanfaCounter(SpellID);
 				break;
 			default: break;
@@ -15159,7 +16246,7 @@
 	}
 	var unsubscribeRenderedMainHandCardIDs = null;
 	function getRenderedPeiXiuHandSuitColors() {
-		const cardIDs = getRenderedMainHandCardIDs();
+		const cardIDs = tracker.getMainHandCardIDs();
 		if (cardIDs === null) return null;
 		const cardConfig = CardConfig.GetInstance();
 		return cardIDs.map((id) => Number(cardConfig.getCardColor(id))).filter((color) => color >= 1 && color <= 4);
@@ -15179,7 +16266,7 @@
 	}
 	function bindPeiXiuHandSuitColorRefresh() {
 		if (unsubscribeRenderedMainHandCardIDs) return;
-		unsubscribeRenderedMainHandCardIDs = subscribeRenderedMainHandCardIDs(refreshPeiXiuHandSuitColors);
+		unsubscribeRenderedMainHandCardIDs = tracker.subscribeMainHandCardIDs(refreshPeiXiuHandSuitColors);
 	}
 	function handleUpdateRoleDataExNtf(msg) {
 		const { Datas, SeatID, DataID } = msg;
@@ -15188,11 +16275,6 @@
 			message: msg
 		});
 		switch (DataID) {
-			case 8:
-				if (Array.isArray(Datas)) {
-					if (msg.Datas[0] === 7017) Game.deleteState("tracker", 7017);
-				}
-				break;
 			case 1:
 				if (Game.currentID == SeatID && Array.isArray(Datas)) {
 					const shaElement = document.getElementById("sha");
@@ -15274,10 +16356,10 @@
 		});
 		if (useType == 1 && spell) {
 			if (spell === 1) {
-				Game.shaCounter();
+				shaCounter(Game);
 				laya.shaCounter();
 			}
-			Game.useCounter();
+			useCounter(Game);
 			laya.useCounter();
 		}
 	}
@@ -15593,6 +16675,1003 @@
 			hideReusableTooltip();
 		});
 	}
+	function field(object, ...keys) {
+		for (const key of keys) try {
+			const value = object?.[key];
+			if (value != null) return value;
+		} catch {}
+	}
+	function positiveId(value) {
+		if (typeof value !== "number" && typeof value !== "string") return;
+		if (/^[1-9]\d{0,6}$/.test(String(value))) return Number(value);
+	}
+	function flag(value) {
+		if (value === true || value === 1) return true;
+		if (value === false || value === 0) return false;
+		return null;
+	}
+	var queries = new Set([
+		"GetShieldGeneralGameModelNode",
+		"GetShieldGeneralSChemeNode",
+		"GetHasGeneralNumByModeIdAndSection",
+		"GetNowOpenGeneralCntById",
+		"GetShieldGeneralState",
+		"getOwnGeneral",
+		"HasGeneral",
+		"IsForever",
+		"CanUse",
+		"CheckIsClosed"
+	]);
+	var checked = new WeakMap();
+	function query(owner, key, args) {
+		if (!queries.has(key)) return;
+		const fn = field(owner, key);
+		if (typeof fn !== "function" || fn.length > args.length) return;
+		try {
+			if (!checked.has(fn)) {
+				const source = Function.prototype.toString.call(fn);
+				checked.set(fn, !/(?:Send\w*|Req\w*|fetch|dispatch\w*|openWindow|load\w*)\s*\(|\.\w+\s*(?:=(?!=|>)|\+\+|--)/i.test(source));
+			}
+			if (!checked.get(fn)) return;
+			return Reflect.apply(fn, owner, args);
+		} catch {}
+	}
+	function shadow(owner, key, value) {
+		return Object.create(owner, { [key]: { value } });
+	}
+	async function readPoolFile(file) {
+		if (file.size > 256 * 1024) return { error: "文件超过 256 KiB，请选择将池 JSON" };
+		try {
+			return validatePoolData(JSON.parse(await file.text()));
+		} catch {
+			return { error: "无法读取将池文件，请检查 JSON 格式" };
+		}
+	}
+	function validatePoolData(data) {
+		if (data?.format !== "sgsol-pool/v1" || !Array.isArray(data.enabledIds)) return { error: "请选择 sgsol-pool/v1 将池名单" };
+		const { format, mode, section, sourceScheme, enabledIds } = data;
+		if (!Number.isSafeInteger(mode) || mode < 1 || !Number.isSafeInteger(section) || section < 0) return { error: "名单缺少有效场次" };
+		if (!Number.isSafeInteger(sourceScheme) || sourceScheme < 1) return { error: "名单缺少有效来源方案" };
+		if (!enabledIds.length || enabledIds.some((id) => !Number.isInteger(id) || !positiveId(id))) return { error: "名单为空或包含无效武将 ID" };
+		if (new Set(enabledIds).size !== enabledIds.length) return { error: "名单包含重复武将 ID" };
+		return {
+			format,
+			mode,
+			section,
+			sourceScheme,
+			enabledIds: [...enabledIds]
+		};
+	}
+	function previewPool(pool, input) {
+		if (!pool || pool.error || pool.issues.length) return { error: "请先核实当前将池" };
+		const data = validatePoolData(input);
+		if (data.error) return data;
+		if (data.mode !== pool.mode || data.section !== pool.section) return { error: `名单属于 ${data.mode}/${data.section}，当前为 ${pool.mode}/${pool.section}` };
+		const wanted = new Set(data.enabledIds);
+		const groups = {
+			open: [],
+			close: [],
+			kept: [],
+			fixed: [],
+			unowned: [],
+			unknown: []
+		};
+		let unavailable;
+		for (const row of pool.rows) {
+			const included = wanted.delete(row.id);
+			if (!row.permanent) {
+				if (included) groups.unowned.push(row.id);
+				continue;
+			}
+			if (row.fixed) {
+				groups.fixed.push(row.id);
+				continue;
+			}
+			if (typeof row.closed !== "boolean") return { error: `武将 #${row.id} 开关尚未核实` };
+			if (included && row.closed) groups.open.push(row.id);
+			else if (!included && !row.closed) groups.close.push(row.id);
+			else {
+				if (included) groups.kept.push(row.id);
+				continue;
+			}
+			if (!row.usable) unavailable ??= row.id;
+		}
+		groups.unknown = [...wanted];
+		const { open, close, kept } = groups;
+		const validCount = data.enabledIds.length - groups.unknown.length;
+		const expected = pool.enabled + open.length - close.length;
+		let blocked;
+		if (!open.length && !close.length) blocked = "当前将池与名单一致，无需修改";
+		else if (!open.length && !kept.length) blocked = "名单没有匹配可调整的永久武将，已停止";
+		else if (!pool.minimum) blocked = "未取得最低开启人数，无法应用";
+		else if (expected < pool.minimum && validCount < pool.minimum) blocked = `本场名单至少需要 ${pool.minimum} 名，还差 ${pool.minimum - validCount} 名`;
+		else if (unavailable) blocked = `无法确认武将 #${unavailable} 可操作，已停止`;
+		return {
+			data,
+			groups,
+			expected,
+			blocked
+		};
+	}
+	function batchMethod(shield) {
+		for (let object = shield; object; object = Object.getPrototypeOf(object)) {
+			const descriptor = Object.getOwnPropertyDescriptor(object, "SendClientShieldGeneralBatchReq");
+			if (!descriptor) continue;
+			const fn = descriptor.value;
+			if (typeof fn !== "function" || fn.length !== 3) return;
+			const source = Function.prototype.toString.call(fn).replace(/\s+/g, "");
+			const args = source.match(/^[^(]*\(([\w$]+),([\w$]+),([\w$]+)\)\{/);
+			if (args && source.includes("CLIENT_SHIELD_GENERAL_BATCH_OPERATE_REQ") && source.includes(`{scheme_id:${args[1]},general_close_list:${args[2]},general_open_list:${args[3]}}`)) return fn;
+			return;
+		}
+	}
+	function sameContext(before, after) {
+		return before.stage === after?.stage && before.shield === after?.shield && before.own === after?.own && [
+			"mode",
+			"section",
+			"modeId",
+			"bound",
+			"target",
+			"minimum",
+			"schemeArgument"
+		].every((key) => before.pool[key] === after.pool?.[key]);
+	}
+	async function applyPool(before, data, read) {
+		let sent = false;
+		try {
+			const fresh = read();
+			if (!sameContext(before, fresh) || JSON.stringify(before.pool.rows) !== JSON.stringify(fresh.pool.rows)) return { error: "场次或将池已变化，请重新预览" };
+			const { pool, shield } = fresh;
+			const plan = previewPool(pool, data);
+			if (plan.error || plan.blocked) return { error: plan.error ?? plan.blocked };
+			const send = batchMethod(shield);
+			if (!send || ![
+				1,
+				2,
+				3
+			].includes(pool.target)) return { error: "无法核实批量接口或目标将池，未提交" };
+			if (shield.ShieldGeneralBatchState) return { error: "游戏正在处理其他批量操作，请稍后再试" };
+			const { close, open, kept, fixed } = plan.groups;
+			const enabled = new Set([
+				...open,
+				...kept,
+				...fixed
+			]);
+			sent = true;
+			const result = send.call(shield, pool.target, close, open);
+			if (result === false) return { error: "游戏未接受批量操作，未重发" };
+			let rejected = false;
+			let pending = Boolean(result?.then);
+			if (pending) Promise.resolve(result).then((value) => {
+				pending = false;
+				rejected = value === false;
+			}, () => {
+				rejected = true;
+			});
+			let stable = false;
+			let difference = "";
+			for (const ms of [
+				250,
+				400,
+				650,
+				900,
+				1200,
+				1600,
+				2e3,
+				2500
+			]) {
+				await sleep(ms);
+				if (rejected) return { error: "游戏未接受批量操作，未重发" };
+				const after = read();
+				if (!sameContext(fresh, after)) return { error: "已提交，场次或目标已变化，请重新核对" };
+				const current = after.pool;
+				if (current.issues.length || pending) {
+					stable = false;
+					difference = current.issues.join("，");
+					continue;
+				}
+				if (current.rows.length !== pool.rows.length || current.rows.some((row, i) => {
+					const old = pool.rows[i];
+					return row.id !== old.id || row.permanent !== old.permanent || row.fixed !== old.fixed;
+				})) return { error: "已提交，武将名单已变化，请重新核对" };
+				const mismatches = current.rows.filter((row) => row.permanent && row.closed !== !enabled.has(row.id));
+				const matched = current.enabled === plan.expected && !mismatches.length;
+				difference = mismatches.length ? `${mismatches.length} 名开关不符（${mismatches.slice(0, 3).map((row) => "#" + row.id).join("、")}）` : "";
+				if (stable && matched) return { verified: after };
+				stable = matched;
+			}
+			return { error: [
+				"已提交，尚未确认结果",
+				difference,
+				"请刷新核对，未自动重发"
+			].filter(Boolean).join("。") };
+		} catch {
+			return { error: sent ? "提交结果未知，请刷新核对。未自动重发" : "重新读取失败，未提交" };
+		}
+	}
+	var storeName = "backups";
+	async function transact(mode, operation) {
+		let db;
+		try {
+			db = await new Promise((resolve, reject) => {
+				const request = indexedDB.open("dxc-general-pool", 1);
+				let blocked = false;
+				request.onupgradeneeded = () => {
+					request.result.createObjectStore(storeName, {
+						keyPath: "id",
+						autoIncrement: true
+					});
+				};
+				request.onblocked = () => {
+					blocked = true;
+					reject();
+				};
+				request.onerror = () => reject();
+				request.onsuccess = () => {
+					if (blocked) request.result.close();
+					else resolve(request.result);
+				};
+			});
+			return await new Promise((resolve, reject) => {
+				const tx = db.transaction(storeName, mode);
+				const request = operation(tx.objectStore(storeName));
+				tx.oncomplete = () => resolve({ value: request.result });
+				tx.onabort = () => reject();
+			});
+		} catch {
+			return { error: "本地备份操作失败，请检查浏览器存储权限和空间。仍可使用 JSON 文件" };
+		} finally {
+			db?.close();
+		}
+	}
+	function listPoolBackups() {
+		return transact("readonly", (store) => store.getAll());
+	}
+	async function savePoolBackup(input) {
+		const data = validatePoolData(input);
+		if (data.error) return data;
+		return transact("readwrite", (store) => store.add({
+			createdAt: Date.now(),
+			data
+		}));
+	}
+	async function renamePoolBackup(id, name) {
+		const result = await transact("readwrite", (store) => {
+			const request = store.get(id);
+			request.onsuccess = () => {
+				const record = request.result;
+				if (record) store.put({
+					...record,
+					name: name.trim()
+				});
+			};
+			return request;
+		});
+		if (result.error) return result;
+		if (!result.value) return { error: "备份已删除，请重新展开本地备份" };
+		return { value: id };
+	}
+	function deletePoolBackup(id) {
+		return transact("readwrite", (store) => store.delete(id));
+	}
+	var modeKeys = [
+		"ModeID",
+		"ModeId",
+		"modeId",
+		"modeID",
+		"gameMode",
+		"GameMode",
+		"_gameMode",
+		"resourceModeId",
+		"mode_id",
+		"game_mode",
+		"_modeId",
+		"mode"
+	];
+	var sectionKeys = [
+		"Section",
+		"section",
+		"SectionID",
+		"sectionId",
+		"_section",
+		"resourceSectionId",
+		"section_id",
+		"sectionID"
+	];
+	function pair(object) {
+		const mode = positiveId(field(object, ...modeKeys));
+		const raw = field(object, ...sectionKeys);
+		if (mode && /^\d{1,7}$/.test(String(raw))) return {
+			mode,
+			section: Number(raw)
+		};
+	}
+	function uniqueScope(sources) {
+		const pairs = new Map();
+		for (const value of sources) {
+			const scope = pair(value);
+			if (!scope) continue;
+			pairs.set(scope.mode + "/" + scope.section, scope);
+		}
+		if (pairs.size > 1) return { error: "检测到多个场次，请打开游戏原生将池核对" };
+		return pairs.values().next().value;
+	}
+	function scopeFromWindow(win) {
+		const vo = field(win, "vo", "_vo");
+		return uniqueScope([
+			win,
+			vo,
+			field(vo, "info"),
+			field(win, "info"),
+			field(win, "modeVO", "modeVo")
+		]);
+	}
+	function resolvePoolMode(env, manual) {
+		const win = env.poolWindow;
+		const selected = manual === "74/4" ? {
+			mode: 74,
+			section: 4
+		} : manual === "161/3" ? {
+			mode: 161,
+			section: 3
+		} : null;
+		const scope = win ? scopeFromWindow(win) : selected;
+		if (!scope) return { error: win ? "原生将池场次尚未确定，请刷新" : "自动识别需要打开游戏原生将池，也可手选场次" };
+		if (scope.error) return scope;
+		const { mode, section } = scope;
+		if (selected && (mode !== selected.mode || section !== selected.section)) return { error: "原生将池与所选场次不同，请切回自动识别" };
+		let captured;
+		query(shadow(env.shield, "GetHasGeneralNumByModeIdAndSectionByVO", (...args) => {
+			captured = args.find((arg) => arg?.InFactGeneralList != null);
+			return 0;
+		}), "GetHasGeneralNumByModeIdAndSection", [mode, section]);
+		const vo = captured ?? env.modeVO;
+		const id = positiveId(vo?.Id);
+		if (!id || !vo.InFactGeneralList || !captured && !pair(vo)) return { error: "本场武将配置尚未加载，请打开游戏原生将池" };
+		const actualMode = field(vo, ...modeKeys);
+		const actualSection = field(vo, ...sectionKeys);
+		const windowId = positiveId(field(win, "vo", "_vo")?.Id);
+		if (actualMode != null && Number(actualMode) !== mode || actualSection != null && Number(actualSection) !== section || windowId && windowId !== id) return { error: "场次与将池配置冲突，请重新读取" };
+		return {
+			mode,
+			section,
+			vo,
+			id
+		};
+	}
+	function readScheme(runtime, shield, mode, section, target) {
+		const bound = positiveId(field(query(shield, "GetShieldGeneralGameModelNode", [mode, section]), "scheme_id", "SchemeId", "schemeId"));
+		if (!bound) return { error: "未读取到当前场次绑定的将池" };
+		const schemes = runtime.collectionValues(shield.clientSchemeList);
+		const scheme = Array.isArray(shield.clientSchemeList) && !schemes.length ? void 0 : schemes.find((entry) => Number(entry?.scheme_id) === target) ?? query(shield, "GetShieldGeneralSChemeNode", [target]);
+		if (Number(scheme?.scheme_id) !== target) return { error: "方案尚未加载，请先打开游戏原生将池，再刷新" };
+		if ([
+			"locked",
+			"is_locked",
+			"isLocked"
+		].some((key) => flag(scheme[key]) === true)) return { error: `将池 ${target} 已锁定` };
+		return { bound };
+	}
+	function readIds(runtime, collection) {
+		const ids = runtime.collectionValues(collection).map((item) => positiveId(typeof item === "object" ? field(item, "Id", "GeneralID", "id") : item));
+		if (ids.includes(void 0) || ids.length !== new Set(ids).size) return null;
+		return new Set(ids);
+	}
+	function readSwitches(shield, modeId, ids, bound, target) {
+		const calls = [];
+		let openCount = query(shadow(shield, "GetShieldGeneralState", (...args) => {
+			calls.push(args);
+			return query(shield, "GetShieldGeneralState", args);
+		}), "GetNowOpenGeneralCntById", [modeId]);
+		const index = [0, 1].find((i) => calls.length > 1 && calls.every((args) => Number(args[i]) === bound) && calls.some((args) => Number(args[1 - i]) !== bound && ids.has(Number(args[1 - i]))));
+		const states = new Map();
+		if (index === void 0) return {
+			states,
+			openCount: target === bound ? openCount : void 0
+		};
+		if (target !== bound) {
+			let queriedTarget = false;
+			openCount = query(shadow(shield, "GetShieldGeneralState", (...args) => {
+				args[index] = target;
+				queriedTarget = true;
+				return query(shield, "GetShieldGeneralState", args);
+			}), "GetNowOpenGeneralCntById", [modeId]);
+			if (!queriedTarget) openCount = void 0;
+		}
+		for (const id of ids) {
+			const args = index === 0 ? [target, id] : [id, target];
+			states.set(id, flag(query(shield, "GetShieldGeneralState", args)));
+		}
+		return {
+			states,
+			openCount,
+			schemeArgument: index + 1
+		};
+	}
+	function itemId(item) {
+		const info = field(item, "GeneralInfo", "generalInfo", "_generalInfo", "GeneralConfig");
+		const keys = [
+			"GeneralID",
+			"GeneralId",
+			"generalID",
+			"generalId",
+			"_generalID",
+			"_generalId",
+			"uGeneralId"
+		];
+		return positiveId(field(item, ...keys)) ?? positiveId(field(info, ...keys, "Id", "ID", "id"));
+	}
+	function inventory(runtime, own, ids) {
+		const found = new Map();
+		const roots = [field(own, "SelfGeneralDict"), own.selfGeneralDict];
+		const seen = new Set();
+		for (const root of roots) {
+			const pending = [root];
+			while (pending.length) {
+				const entry = pending.pop();
+				if (!entry || typeof entry !== "object" || seen.has(entry)) continue;
+				seen.add(entry);
+				if (seen.size > 3e4) return null;
+				if ("IsForever" in entry || "CheckIsClosed" in entry) {
+					const id = itemId(entry);
+					if (ids.has(id)) found.set(id, entry);
+				} else for (const child of runtime.collectionValues(entry)) pending.push(child);
+			}
+		}
+		return found;
+	}
+	function itemFlag(item, key) {
+		const value = field(item, key);
+		return flag(typeof value === "function" ? query(item, key, []) : value);
+	}
+	function readPoolState(runtime, target, manual, previous) {
+		if (previous && previous.manual === manual && previous.pool.target !== target && !previous.pool.error && !previous.pool.issues.length && previous.stage === runtime.stage) {
+			const pool = readGeneralPool(runtime, previous.env, target, manual, previous.pool);
+			if (!pool.error && !pool.issues.length) return {
+				...previous,
+				pool
+			};
+		}
+		const env = runtime.getPoolEnvironment();
+		return {
+			pool: readGeneralPool(runtime, env, target, manual),
+			manual,
+			env,
+			stage: env?.stage,
+			shield: env?.shield,
+			own: env?.own
+		};
+	}
+	function matchesInventory(previous, counts, ids, fixed) {
+		return previous.mode === counts.mode && previous.section === counts.section && previous.modeId === counts.modeId && previous.bound === counts.bound && previous.owned === counts.ownedCount && previous.rows.length === ids.size && previous.rows.every((row) => ids.has(row.id) && row.fixed === fixed.has(row.id));
+	}
+	function readInventoryRows(runtime, own, ids, fixed, states, target) {
+		const items = inventory(runtime, own, ids);
+		if (!items) return null;
+		const rows = [];
+		for (const id of ids) {
+			const direct = query(own, "getOwnGeneral", [id]);
+			const item = itemId(direct) === id ? direct : items.get(id);
+			const permanent = itemFlag(item, "IsForever") ?? flag(query(own, "HasGeneral", [id]));
+			const usable = itemFlag(item, "CanUse");
+			const mandatory = fixed.has(id);
+			const state = states.get(id);
+			const closed = mandatory ? false : state ?? flag(query(item, "CheckIsClosed", [target]));
+			rows.push({
+				id,
+				permanent,
+				usable,
+				fixed: mandatory,
+				closed
+			});
+		}
+		rows.sort((a, b) => a.id - b.id);
+		return rows;
+	}
+	function readGeneralPool(runtime, env, target, manual = "", previous) {
+		if (!env) return { error: "Laya 舞台尚未就绪" };
+		const { shield, own } = env;
+		if (env.ambiguous) return { error: "检测到多个将池窗口，请等待切场完成后刷新" };
+		if (env.sceneManager?.IsGameScene) return { error: "请返回大厅读取将池" };
+		if (!shield || !own) return { error: "未找到管理器，请打开游戏原生将池后刷新" };
+		if (![
+			1,
+			2,
+			3
+		].includes(target)) return { error: "请选择将池一至三" };
+		const scope = resolvePoolMode(env, manual);
+		if (scope.error) return scope;
+		const { mode, section, vo, id: modeId } = scope;
+		const modeInfo = {
+			mode,
+			section,
+			modeId
+		};
+		const scheme = readScheme(runtime, shield, mode, section, target);
+		if (scheme.error) return scheme;
+		const { bound } = scheme;
+		const schemeInfo = {
+			...modeInfo,
+			bound
+		};
+		const ids = readIds(runtime, vo.InFactGeneralList);
+		const fixed = readIds(runtime, vo.CantCloseGeneralList);
+		if (!ids || !fixed) return { error: "模式武将名单包含无效或重复 ID" };
+		if (!ids.size) return { error: "模式武将名单为空" };
+		for (const id of fixed) ids.add(id);
+		const minimum = positiveId(vo.MinGOpen);
+		const { states, openCount, schemeArgument } = readSwitches(shield, modeId, ids, bound, target);
+		const ownedCount = query(shield, "GetHasGeneralNumByModeIdAndSection", [mode, section]);
+		const counts = {
+			...schemeInfo,
+			schemeArgument,
+			ownedCount,
+			openCount
+		};
+		if (previous && !matchesInventory(previous, counts, ids, fixed)) return { error: "将池信息已变化，请刷新" };
+		const rows = previous ? previous.rows.map((row) => ({
+			...row,
+			closed: row.fixed ? false : states.get(row.id)
+		})) : readInventoryRows(runtime, own, ids, fixed, states, target);
+		if (!rows) return { error: "库存过大，未能完整读取" };
+		const owned = rows.filter((row) => row.permanent);
+		const enabled = owned.filter((row) => row.closed === false);
+		const unknown = rows.filter((row) => row.permanent === null || row.permanent && !row.fixed && states.get(row.id) == null);
+		const issues = [];
+		if (mode === 161 && section === 3 && (!minimum || !fixed.size)) issues.push("缺少强制名单或最低人数");
+		else if (!fixed.size && runtime.collectionValues(env.poolWindow?.cantCloseList).length) issues.push("原生窗口显示有强制武将，模式名单尚未加载完整");
+		if (!schemeArgument) issues.push("未确认方案参数位置");
+		if (unknown.length) issues.push(`${unknown.length} 名武将的归属或方案开关未核实`);
+		if (ownedCount !== owned.length) issues.push(`永久拥有 ${owned.length}，游戏计数 ${ownedCount ?? "未知"}`);
+		if (openCount !== enabled.length) issues.push(`开启 ${enabled.length}，游戏计数 ${openCount ?? "未知"}`);
+		return {
+			...counts,
+			target,
+			minimum,
+			rows,
+			issues,
+			owned: owned.length,
+			enabled: enabled.length,
+			fixedOpen: enabled.filter((row) => row.fixed).length
+		};
+	}
+	function exportGeneralPool(pool) {
+		if (!pool || pool.error || pool.issues.length) return { error: "将池尚未核实，无法导出" };
+		const enabledIds = pool.rows.filter((row) => row.permanent && row.closed === false).map((row) => row.id);
+		if (!enabledIds.length) return { error: "没有可导出的武将" };
+		return {
+			format: "sgsol-pool/v1",
+			mode: pool.mode,
+			section: pool.section,
+			sourceScheme: pool.target,
+			enabledIds
+		};
+	}
+	var generalPool_default = "#tab-settings .pool-settings-actions{grid-template-columns:repeat(2,minmax(0,1fr));gap:6px;padding:4px 2px;display:grid}#tab-settings .pool-settings-actions .calRes{height:28px;color:var(--text-gold);background:var(--bg-secondary);border:1px solid #8b7043;padding:0 2px;font-size:13px;line-height:26px}#tab-settings .pool-settings-actions .calRes:hover{background:var(--bg-hover);border-color:var(--text-gold-light)}#dxc-pool{--pool-gold:#f2de9c;--pool-line:#574832;color:#d3c4a4;text-align:left;--lightningcss-light: ;--lightningcss-dark:initial;color-scheme:dark;background:#231f1b;border:1px solid #8b7043;border-radius:12px;width:min(580px,95vw);max-height:92dvh;margin:auto;padding:0;font:14px/1.6 Microsoft YaHei,sans-serif;position:fixed;inset:0;overflow:hidden;transform:none;box-shadow:0 16px 70px #0009}#dxc-pool[open]{flex-direction:column;display:flex}#dxc-pool::backdrop{background:#0c0807a8}#dxc-pool header,#dxc-pool .pool-actions,#pool-list>div{flex-wrap:wrap;align-items:center;gap:6px;display:flex}#dxc-pool header{cursor:grab;touch-action:none;-webkit-user-select:none;user-select:none;background:linear-gradient(110deg,#433525,#241f1a);padding:12px 16px}#dxc-pool.is-dragging header{cursor:grabbing}#pool-title{color:var(--pool-gold);letter-spacing:2px;margin:0 auto 0 0;font-size:18px}#pool-message{overflow-wrap:anywhere;background:#191613;padding:6px 16px;font-size:13px}#dxc-pool fieldset{overscroll-behavior:contain;border:0;grid-template-columns:minmax(0,1fr);gap:10px;min-width:0;min-height:0;margin:0;padding:14px 16px;display:grid;overflow:auto}#dxc-pool :is(button,input,select){color:#d3c4a4;font:inherit;border:1px solid var(--pool-line);background:#302920;border-radius:6px;min-width:0;padding:5px 10px}#dxc-pool button{appearance:none;box-shadow:none}#dxc-pool .pool-actions>button,#pool-backups .pool-actions>button{color:#d6bd8d;text-shadow:none;background:#30271f;border-color:#665237;font-weight:500}#dxc-pool .pool-actions>button:hover,#pool-backups .pool-actions>button:hover{color:#f2de9c;background:#45351f;border-color:#b69a61}#dxc-pool :is(select,.pool-actions span,#pool-apply,#pool-save,#pool-backup,#pool-import){flex:1}#dxc-pool :is(button,summary,select){cursor:pointer;white-space:nowrap}#dxc-pool button:disabled{cursor:default;opacity:.5}#dxc-pool button:enabled:hover:where(:not(.pool-tabs>button)){color:var(--pool-gold);background:#493924;border-color:#b69a61}#dxc-pool #pool-apply:enabled{color:#241b10;background:linear-gradient(#eed594,#cfab68);border-color:#edcf8b;font-weight:600}#dxc-pool .pool-tabs{box-shadow:inset 0 -1px var(--pool-line);display:flex}#dxc-pool .pool-tabs>button{color:#d3c4a4;background:0 0;border:0;border-bottom:2px solid #0000;border-radius:0;flex:1;padding:8px 0;font-weight:500}#dxc-pool .pool-tabs>button:enabled:hover{color:var(--pool-gold);background:#ffd7800f}#dxc-pool .pool-tabs>button[aria-pressed=true]{color:var(--pool-gold);border-bottom-color:currentColor;font-weight:700}#dxc-pool .pool-tabs>button:focus-visible{outline:2px solid var(--pool-gold);outline-offset:-3px}#dxc-pool .pool-question{box-sizing:border-box;color:#d3c4a4;width:min(360px,82vw);max-height:80vh;font:inherit;overflow-wrap:anywhere;background:#231f1b;border:1px solid #947647;border-radius:10px;margin:auto;padding:18px;overflow:auto;box-shadow:0 12px 36px #0009}#dxc-pool .pool-question::backdrop{background:#00000073}#dxc-pool .pool-question form{white-space:pre-line;grid-template-columns:minmax(0,1fr);gap:12px;margin:0;display:grid}#dxc-pool .pool-question strong{color:var(--pool-gold)}#dxc-pool .pool-question footer{justify-content:flex-end;gap:8px;display:flex}#dxc-pool .pool-question button[type=submit]{color:#241b10;background:var(--pool-gold)}#dxc-pool .pool-warning{color:#ffa993}#pool-summary,#pool-preview{white-space:pre-wrap;overflow-wrap:anywhere;background:#1b1815;border-radius:6px;margin:0;padding:10px 12px}#pool-preview{white-space:normal;border:1px solid var(--pool-line)}#pool-preview strong,#pool-summary,#pool-list .pool-open{color:var(--pool-gold)}#pool-summary:empty{display:none}#pool-current input{box-sizing:border-box;width:100%}#pool-list,#pool-backups,#pool-groups{max-height:30vh;margin-top:6px;font-size:13px;overflow:auto}#pool-groups{margin-bottom:10px}#pool-list>div,#pool-backups>div,#pool-groups details{border-bottom:1px solid var(--pool-line);padding:5px 4px}#pool-backups span{overflow-wrap:anywhere;min-width:145px}#pool-list>div>span{margin-left:auto}#dxc-pool summary{color:var(--pool-gold);padding:3px 0}#dxc-pool #generalPoolTooltip{overflow-wrap:anywhere;width:max-content;max-width:75%;white-space:normal!important}";
+	function downloadPool(data) {
+		const blob = new Blob([JSON.stringify(data, null, 2)], { type: "application/json" });
+		const link = document.createElement("a");
+		const url = URL.createObjectURL(blob);
+		link.href = url;
+		link.download = `sgsol-${data.mode}-${data.section}-${data.sourceScheme}-${data.enabledIds.length}.json`;
+		link.click();
+		setTimeout(() => URL.revokeObjectURL(url), 3e3);
+	}
+	function status(row) {
+		if (row.permanent === null) return "归属未知";
+		if (!row.permanent) return row.usable ? "临时可用" : "未永久拥有";
+		if (row.fixed) return "强制开启";
+		if (row.closed === null) return "开关未知";
+		return row.closed ? "关闭" : "开启";
+	}
+	function createPoolDialog() {
+		const panel = document.createElement("dialog");
+		panel.id = "dxc-pool";
+		panel.setAttribute("aria-labelledby", "pool-title");
+		panel.innerHTML = `
+    <style>${generalPool_default}</style>
+    <header>
+      <h2 id="pool-title">将池管理</h2>
+      <button type="button" id="pool-close" aria-label="关闭将池管理">关闭</button>
+    </header>
+    <div id="pool-message" role="status"></div>
+    <fieldset>
+      <div class="pool-actions">
+        <select aria-label="场次" id="pool-mode">
+          <option value="">自动识别场次（需打开原生将池）</option>
+          <option value="74/4">军八 74/4</option>
+          <option value="161/3">斗地主练习 161/3</option>
+        </select>
+        <button type="button" id="pool-refresh">刷新</button>
+      </div>
+      <div class="pool-tabs" role="group" aria-label="选择写入将池">
+        <button type="button" data-scheme="1" aria-pressed="true">将池一</button>
+        <button type="button" data-scheme="2" aria-pressed="false">将池二</button>
+        <button type="button" data-scheme="3" aria-pressed="false">将池三</button>
+      </div>
+      <div id="pool-summary"></div>
+      <div class="pool-actions">
+        <button type="button" id="pool-import">导入 JSON</button>
+        <input id="pool-json" type="file" accept=".json,application/json" hidden />
+        <button type="button" id="pool-backup">保存本地备份</button>
+        <button type="button" id="pool-save">导出 JSON</button>
+      </div>
+      <details id="pool-history">
+        <summary>本地备份</summary>
+        <small>仅保存在此浏览器的当前站点，同站点账号共享。清除站点数据会删除备份。</small>
+        <div id="pool-backups"></div>
+      </details>
+      <section id="pool-preview" hidden>
+        <strong id="pool-source"></strong>
+        <div id="pool-change"></div>
+        <div class="pool-warning">名单中未包含的可关闭武将将被关闭。强制武将保留开启。</div>
+        <div id="pool-groups"></div>
+        <div class="pool-actions">
+          <button type="button" id="pool-cancel">取消预览</button>
+          <button type="button" id="pool-apply"></button>
+        </div>
+      </section>
+      <div id="pool-current">
+        <input type="search" aria-label="搜索武将" placeholder="搜索当前将池 · 武将名或 ID" />
+        <div id="pool-list"></div>
+      </div>
+    </fieldset>`;
+		document.body.append(panel);
+		return panel;
+	}
+	function generalName(id) {
+		return `${CharacterConfig.GetInstance().getGeneralName(id) || "未知武将"} #${id}`;
+	}
+	function renderGroups(container, groups) {
+		container.replaceChildren();
+		for (const [key, title] of Object.entries({
+			close: "需要关闭",
+			open: "需要开启",
+			fixed: "强制保留",
+			kept: "已经开启",
+			unowned: "未永久拥有，跳过",
+			unknown: "不在本场名单，跳过"
+		})) {
+			const ids = groups[key];
+			if (!ids.length) continue;
+			const group = document.createElement("details");
+			group.open = key === "close" || key === "open";
+			const heading = document.createElement("summary");
+			heading.textContent = `${title} · ${ids.length}`;
+			const names = document.createElement("div");
+			names.textContent = ids.map((id) => key === "unknown" ? "#" + id : generalName(id)).join("、");
+			group.append(heading, names);
+			container.append(group);
+		}
+	}
+	function mountGeneralPool(root) {
+		const settings = root.querySelector("#tab-settings");
+		if (!settings || document.getElementById("dxc-pool")) return;
+		const launch = document.createElement("button");
+		launch.type = "button";
+		launch.className = "calRes";
+		launch.textContent = "将池管理";
+		launch.setAttribute("aria-haspopup", "dialog");
+		const welfare = settings.querySelector("#openWelfareBtn");
+		const actions = document.createElement("div");
+		actions.className = "pool-settings-actions";
+		actions.append(launch);
+		if (welfare) {
+			welfare.before(actions);
+			actions.append(welfare);
+		} else settings.append(actions);
+		const panel = createPoolDialog();
+		const find = (selector) => panel.querySelector(selector);
+		const mode = find("#pool-mode");
+		const save = find("#pool-save");
+		const backup = find("#pool-backup");
+		const message = find("#pool-message");
+		const summary = find("#pool-summary");
+		const list = find("#pool-list");
+		const search = find("input[type=\"search\"]");
+		const file = find("#pool-json");
+		const history = find("#pool-history");
+		const preview = find("#pool-preview");
+		const apply = find("#pool-apply");
+		const close = find("#pool-close");
+		let target = 1;
+		let snapshot;
+		let switchState;
+		let pending;
+		let generation = 0;
+		let submitting = false;
+		let cancelQuestion;
+		function askPool(action, description, initialName) {
+			cancelQuestion?.();
+			const dialog = document.createElement("dialog");
+			dialog.className = "pool-question";
+			dialog.setAttribute("aria-labelledby", "pool-question-title");
+			dialog.setAttribute("aria-describedby", "pool-question-description");
+			dialog.innerHTML = `
+      <form>
+        <strong id="pool-question-title"></strong>
+        <div id="pool-question-description"></div>
+        <input type="text" aria-label="备份名称" />
+        <footer>
+          <button type="button">取消</button>
+          <button type="submit"></button>
+        </footer>
+      </form>
+    `;
+			const form = dialog.querySelector("form");
+			const input = form.querySelector("input");
+			const cancel = form.querySelector("button[type=\"button\"]");
+			const editing = initialName !== void 0;
+			form.querySelector("strong").textContent = action;
+			form.querySelector("#pool-question-description").textContent = description;
+			form.querySelector("button[type=\"submit\"]").textContent = editing ? "保存" : action;
+			input.hidden = !editing;
+			input.value = initialName ?? "";
+			cancel.autofocus = !editing;
+			panel.append(dialog);
+			return new Promise((resolve) => {
+				function finish(value) {
+					cancelQuestion = void 0;
+					dialog.close();
+					dialog.remove();
+					resolve(value);
+				}
+				cancelQuestion = () => finish(null);
+				cancel.onclick = cancelQuestion;
+				dialog.oncancel = (event) => {
+					event.preventDefault();
+					finish(null);
+				};
+				form.onsubmit = (event) => {
+					event.preventDefault();
+					finish(editing ? input.value : true);
+				};
+				dialog.showModal();
+				if (editing) input.select();
+			});
+		}
+		function notice(text, error = false) {
+			message.textContent = text;
+			message.classList.toggle("pool-warning", error);
+			if (error) {
+				addTooltip(message.innerHTML, "generalPoolTooltip", 4e3, "", null, true);
+				const tooltip = document.getElementById("generalPoolTooltip");
+				if (tooltip) panel.append(tooltip);
+			}
+		}
+		function discardPreview() {
+			cancelQuestion?.();
+			pending = void 0;
+			preview.hidden = true;
+			find("#pool-current").hidden = false;
+			find("#pool-groups").replaceChildren();
+		}
+		function clear(reason) {
+			generation++;
+			discardPreview();
+			snapshot = void 0;
+			switchState = void 0;
+			save.disabled = backup.disabled = true;
+			summary.textContent = "";
+			notice(reason);
+			list.replaceChildren();
+		}
+		function renderRows() {
+			if (!snapshot) return;
+			const filter = search.value.trim();
+			const fragment = document.createDocumentFragment();
+			for (const row of snapshot.rows) {
+				const name = generalName(row.id);
+				if (!name.includes(filter)) continue;
+				const item = document.createElement("div");
+				item.textContent = name;
+				const label = document.createElement("span");
+				label.textContent = status(row);
+				if (row.permanent && row.closed === false) item.className = "pool-open";
+				item.append(label);
+				fragment.append(item);
+			}
+			list.replaceChildren(fragment.childElementCount ? fragment : "未找到匹配的武将");
+			list.scrollTop = 0;
+		}
+		function read(previous) {
+			return readPoolState(laya, target, mode.value, previous);
+		}
+		function display(state) {
+			const { pool } = state;
+			if (pool.error) return notice(pool.error, true);
+			summary.textContent = `${pool.mode}/${pool.section} · 绑定将池 ${pool.bound} · 当前目标 ${pool.target}\n已开启 ${pool.enabled}（含强制 ${pool.fixedOpen}） · 永久 ${pool.owned} · 最低 ${pool.minimum ?? "—"}`;
+			snapshot = pool;
+			renderRows();
+			if (pool.issues.length) return notice("未核实 · " + pool.issues.join("，"), true);
+			switchState = state;
+			notice("已核实 · 当前游戏名单");
+			save.disabled = backup.disabled = !pool.enabled;
+			return state;
+		}
+		function refresh(previous) {
+			clear("");
+			try {
+				return display(read(previous));
+			} catch {
+				clear("");
+				notice("将池读取失败，请刷新", true);
+			}
+		}
+		function showPreview(data, label) {
+			const state = refresh();
+			if (!state) return;
+			const plan = previewPool(state.pool, data);
+			if (plan.error) return notice(plan.error, true);
+			pending = {
+				state,
+				plan
+			};
+			const { pool } = state;
+			const { groups, expected, blocked } = plan;
+			find("#pool-source").textContent = `${label} · 来源将池 ${plan.data.sourceScheme}`;
+			find("#pool-change").textContent = `将池 ${target} · 开启人数 ${pool.enabled} → ${expected} · 开 ${groups.open.length} / 关 ${groups.close.length}`;
+			renderGroups(find("#pool-groups"), groups);
+			apply.textContent = `应用到 ${pool.mode}/${pool.section} 将池 ${target}`;
+			apply.disabled = Boolean(blocked);
+			history.open = false;
+			preview.hidden = false;
+			find("#pool-current").hidden = true;
+			notice(blocked || "待确认 · 尚未修改游戏", Boolean(blocked && (groups.open.length || groups.close.length)));
+		}
+		apply.onclick = async () => {
+			if (submitting || !pending || apply.disabled) return;
+			const { state, plan } = pending;
+			const { open, close, unowned, unknown } = plan.groups;
+			if (!await askPool("确认修改", `${apply.textContent}？\n开启 ${open.length} 名，关闭 ${close.length} 名，跳过 ${unowned.length + unknown.length} 名。\n预计开启 ${plan.expected} 名。确认后将修改游戏内将池。`)) return;
+			const token = ++generation;
+			submitting = true;
+			setControlsDisabled(true);
+			notice("正在核对并提交，请稍候…");
+			try {
+				const result = await applyPool(state, plan.data, () => token === generation ? read() : void 0);
+				clear("");
+				if (result.error) return notice(result.error, true);
+				display(result.verified);
+				notice(`已复核 · 将池 ${target} 已开启 ${plan.expected} 名`);
+			} finally {
+				submitting = false;
+				setControlsDisabled(false);
+			}
+		};
+		function setControlsDisabled(disabled) {
+			close.disabled = disabled;
+			find("fieldset").disabled = disabled;
+		}
+		function currentExport() {
+			const previous = exportGeneralPool(snapshot);
+			if (previous.error) return previous;
+			const state = refresh();
+			if (!state) return;
+			const current = exportGeneralPool(state.pool);
+			if (JSON.stringify(previous) !== JSON.stringify(current)) return { error: "将池已变化，请核对新名单再导出" };
+			return current;
+		}
+		function download(data) {
+			if (!data) return;
+			if (data.error) return notice(data.error, true);
+			try {
+				downloadPool(data);
+			} catch {
+				notice("将池导出失败，请检查浏览器的下载权限", true);
+			}
+		}
+		let historyRequest = 0;
+		async function showBackups() {
+			const request = ++historyRequest;
+			const container = find("#pool-backups");
+			container.textContent = "正在读取…";
+			const result = await listPoolBackups();
+			if (request !== historyRequest || !panel.open) return;
+			container.textContent = result.error ?? (result.value.length ? "" : "暂无备份");
+			for (const record of result.value?.reverse() ?? []) {
+				const row = document.createElement("div");
+				row.className = "pool-actions";
+				const data = validatePoolData(record.data);
+				const name = typeof record.name === "string" ? record.name : "";
+				const time = new Date(record.createdAt).toLocaleString();
+				const label = name ? `${name} · ${time}` : time;
+				const text = document.createElement("span");
+				text.textContent = data.error ? label + " · 无效备份" : `${label} · ${data.mode}/${data.section} · 将池 ${data.sourceScheme} · ${data.enabledIds.length} 名`;
+				row.append(text);
+				const action = (title, handler) => {
+					const button = document.createElement("button");
+					button.type = "button";
+					button.textContent = title;
+					button.onclick = handler;
+					row.append(button);
+				};
+				if (!data.error) {
+					action("预览导入", () => showPreview(data, label));
+					action("下载", () => download(data));
+				}
+				action("重命名", async () => {
+					const input = await askPool("重命名备份", "输入备份名称，留空恢复默认名称", name);
+					if (input === null || input.trim() === name) return;
+					const result = await renamePoolBackup(record.id, input);
+					if (request !== historyRequest || !panel.open) return;
+					if (result.error) return notice(result.error, true);
+					showBackups();
+					notice("已更新本地备份名称");
+				});
+				action("删除", async () => {
+					if (!await askPool("删除备份", "删除此浏览器中的备份？\n" + text.textContent)) return;
+					const result = await deletePoolBackup(record.id);
+					if (!panel.open) return;
+					if (result.error) return notice(result.error, true);
+					showBackups();
+				});
+				container.append(row);
+			}
+		}
+		save.onclick = () => download(currentExport());
+		backup.onclick = async () => {
+			const data = currentExport();
+			if (!data) return;
+			if (data.error) return notice(data.error, true);
+			const token = generation;
+			backup.disabled = true;
+			const result = await savePoolBackup(data);
+			if (!panel.open) return;
+			if (history.open) showBackups();
+			backup.disabled = !snapshot?.enabled || Boolean(snapshot.issues.length);
+			if (token !== generation) return;
+			if (result.error) return notice(result.error, true);
+			notice("已保存到本地备份");
+			history.open = true;
+		};
+		history.ontoggle = () => {
+			if (history.open) showBackups();
+		};
+		find("#pool-import").onclick = () => {
+			file.value = "";
+			file.click();
+		};
+		file.onchange = async () => {
+			const selected = file.files[0];
+			if (!selected) return;
+			discardPreview();
+			const token = ++generation;
+			const data = await readPoolFile(selected);
+			if (token !== generation) return;
+			if (data.error) return notice(data.error, true);
+			showPreview(data, selected.name);
+		};
+		find("#pool-cancel").onclick = () => {
+			discardPreview();
+			notice("已取消预览，未修改游戏");
+		};
+		launch.onclick = () => {
+			panel.showModal();
+			refresh();
+			bindDraggableDialog(panel, find("header"));
+		};
+		close.onclick = () => panel.close();
+		panel.oncancel = (event) => {
+			if (submitting) event.preventDefault();
+		};
+		panel.onclose = () => {
+			clear("");
+			history.open = false;
+			find("#pool-backups").replaceChildren();
+			search.value = "";
+		};
+		find("#pool-refresh").onclick = () => refresh();
+		mode.onchange = () => refresh();
+		search.oninput = renderRows;
+		const schemes = panel.querySelectorAll("[data-scheme]");
+		for (const button of schemes) button.onclick = () => {
+			target = Number(button.dataset.scheme);
+			for (const entry of schemes) entry.setAttribute("aria-pressed", String(entry === button));
+			refresh(switchState);
+		};
+		window.addEventListener("dxc-switch-scene", () => clear("场景已切换，请刷新"));
+	}
 	function configureViewport(globalConfig) {
 		window.WDVerSion = "1.0.0";
 		window.padding = globalConfig.padding || 0;
@@ -15718,14 +17797,13 @@
 			iframe
 		};
 	}
-	Promise.resolve();
 	var INTERFACE_HTML_URL = "https://www.desuwa.link/tracker/iframe.html";
 	async function loadInterfaceHtml(force = false) {
 		const response = await fetch(INTERFACE_HTML_URL, { cache: force ? "reload" : "default" });
 		if (!response.ok) throw new Error(`加载小抄界面失败：${response.status} ${response.statusText}`);
 		return response.text();
 	}
-	var version = "0.21.4";
+	var version = "0.22.0";
 	var GAME_SIZE_DEBOUNCE_MS = 150;
 	function getTrackedHandNumbers(seatID) {
 		const config = CardConfig.GetInstance();
@@ -15799,6 +17877,7 @@
 			localStorage.setItem("DXCVersion", version);
 		}
 		iframe.innerHTML = await loadInterfaceHtml();
+		mountGeneralPool(iframe);
 		initInjectedInterface({
 			container: iframe,
 			expandJiePanel,
@@ -15882,7 +17961,7 @@
 			} else {
 				container.classList.remove("collapsed");
 				toggle.innerText = "-";
-				document.getElementById("title").innerText = "三国杀小抄0.21.4";
+				document.getElementById("title").innerText = "三国杀小抄0.22.0";
 				expandJiePanel({ defer: true });
 			}
 		};
@@ -15928,10 +18007,6 @@
 				if (event.target === blockEffectDialog) blockEffectDialog.close();
 			};
 		}
-		const protocolRecordSwitch = document.getElementById("protocolRecordSwitch");
-		const protocolRecorderControls = document.getElementById("protocolRecorderControls");
-		protocolRecordSwitch?.closest(".switch-container")?.style.setProperty("display", "none");
-		protocolRecorderControls?.style.setProperty("display", "none");
 	}
 	function expandJiePanel(options = {}) {
 		const { defer = false } = options;
