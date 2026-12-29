@@ -1,7 +1,9 @@
-import type { Room } from '../Room'
+import type { SkillRoomContext } from '../room/contracts'
 import { MOVE_TYPE } from '../protocol/MoveEventNormalizer'
 import { GUI_FU_ROLE_DATA_ID } from '../protocol/protocolRules'
-import type { CardID, NormalizedMoveCardFields, RawMoveCardEvent, SeatID } from '../types'
+import type { CardID, SeatID } from '../types/primitives'
+import type { NormalizedMoveCardFields, RawMoveCardEvent } from '../types/protocol'
+import { GLOBAL_PLUGIN_PRIORITY } from '../protocol/skillPlugin'
 import type { RoomSkillPlugin } from '../room/moveEvents'
 import { trackerLogger } from '@/utils/logger'
 
@@ -12,7 +14,7 @@ interface GuiFuMove {
 }
 
 export function deferGuiFuMove(
-  room: Room,
+  room: SkillRoomContext,
   raw: Readonly<RawMoveCardEvent>,
   move: NormalizedMoveCardFields
 ): boolean {
@@ -49,7 +51,7 @@ export function deferGuiFuMove(
 
 /** 当前持有列表无新增优先顺序；排除已确定在手中的旧身份，再核对本次获得张数。 */
 export function completeGuiFuMove(
-  room: Room,
+  room: SkillRoomContext,
   seatID: SeatID,
   cardIDs: readonly CardID[]
 ): GuiFuMove | null {
@@ -80,7 +82,7 @@ export function completeGuiFuMove(
   return { raw, patched: { ...patched, CardIDs: gainedIDs } }
 }
 
-function isHeldGuiFuCard(room: Room, seatID: SeatID, cardID: CardID): boolean {
+function isHeldGuiFuCard(room: SkillRoomContext, seatID: SeatID, cardID: CardID): boolean {
   const locations = room.cardIndex.get(cardID)?.getPossibleLocations() ?? []
   const location = locations[0]
   // 座位唯一不代表手牌位置确定，例如同座位 hand / mark 候选不能据此排除。
@@ -93,7 +95,7 @@ function isHeldGuiFuCard(room: Room, seatID: SeatID, cardID: CardID): boolean {
 }
 
 // 弃牌已公开，必须精确命中来源实体；牌堆沿用普通已知牌移动，不在技能层推断身份位置。
-function hasDiscardSourceCards(room: Room, cardIDs: readonly CardID[]): boolean {
+function hasDiscardSourceCards(room: SkillRoomContext, cardIDs: readonly CardID[]): boolean {
   const discard = room.getZone('discard')
   return cardIDs.every((cardID) => {
     const card = room.cardIndex.get(cardID)
@@ -111,6 +113,7 @@ export function parseGuiFuCardIDs(datas: unknown): CardID[] {
 
 export const guiFuPlugin: RoomSkillPlugin = {
   id: 'guiFu',
+  priority: GLOBAL_PLUGIN_PRIORITY,
   // 后续任意移动都会使未配对记录失效，不能仅订阅 3709。
   beforeNormalizeMove(patched, raw, room) {
     if (deferGuiFuMove(room, raw, patched)) return 'defer'
@@ -120,7 +123,8 @@ export const guiFuPlugin: RoomSkillPlugin = {
     const { SeatID, Datas } = event.message
     if (SeatID == null || SeatID === 255 || room.mySeatID == null || SeatID === room.mySeatID)
       return
-    return completeGuiFuMove(room, SeatID, parseGuiFuCardIDs(Datas)) ?? undefined
+    const move = completeGuiFuMove(room, SeatID, parseGuiFuCardIDs(Datas))
+    if (move) return { type: 'move', move }
   },
   onDeckInitialized: (room) => room.deleteSkillState(GUI_FU_ROLE_DATA_ID)
 }

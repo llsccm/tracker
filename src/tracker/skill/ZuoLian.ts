@@ -11,11 +11,13 @@
  * - 协议已给出正 CardID，或没有符合的火杀/雷杀时，保留默认移动路径。
  */
 import { POSITION_RANDOM } from '../candidate/cardPositions'
-import type { Card } from '@/tracker/model'
+import type { Card } from '../model/Card'
 import { MOVE_TYPE } from '../protocol/MoveEventNormalizer'
 import { PROTOCOL_ZONE } from '../protocol/protocolZones'
-import type { Room } from '../Room'
-import type { CardID, PatchedMoveCardFields, SeatID } from '../types'
+import type { SkillRoomContext } from '../room/contracts'
+import type { RoomSkillPlugin } from '../room/moveEvents'
+import type { CardID, SeatID } from '../types/primitives'
+import type { PatchedMoveCardFields } from '../types/protocol'
 import {
   getCount,
   hasPositiveID,
@@ -31,7 +33,7 @@ interface ZuoLianState {
   stack?: CardID
 }
 
-export function prepareZuoLianMove(patched: PatchedMoveCardFields, room: Room): void {
+export function prepareZuoLianMove(patched: PatchedMoveCardFields, room: SkillRoomContext): void {
   if (patched.FromZone === 5 && patched.ToZone === 5 && patched.MoveType === 21) {
     const positiveIDs = patched.CardIDs.filter((id) => id > 0)
     if (positiveIDs.length === 1) {
@@ -64,7 +66,10 @@ export function prepareZuoLianMove(patched: PatchedMoveCardFields, room: Room): 
   }
 }
 
-export default function decorateZuoLian(event: MoveEventDraft, room: Room): MoveEventDraft {
+export default function decorateZuoLian(
+  event: MoveEventDraft,
+  room: SkillRoomContext
+): MoveEventDraft {
   const move = event.protocol
 
   if (
@@ -99,4 +104,12 @@ function findLastCardByName(cards: readonly Card[], name: string): Card | undefi
   }
 
   return undefined
+}
+
+export const zuoLianPlugin: RoomSkillPlugin = {
+  id: 'zuoLian',
+  spellIDs: [ZUO_LIAN_SPELL_ID],
+  beforeNormalizeMove: (patched, raw, room) => prepareZuoLianMove(patched, room),
+  decorateMove: decorateZuoLian,
+  onDeckInitialized: (room) => room.deleteSkillState(ZUO_LIAN_SPELL_ID)
 }

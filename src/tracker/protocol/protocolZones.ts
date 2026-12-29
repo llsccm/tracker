@@ -1,4 +1,4 @@
-import type { PublicZoneName, SpellID, ZoneID } from '../types'
+import type { PublicZoneName, SpellID, ZoneID } from '../types/primitives'
 
 export type ProtocolPlayerSubZone = 'hand' | 'equip' | 'judge' | 'mark'
 
@@ -36,7 +36,7 @@ interface ProtocolMarkSpellParams {
   spellID?: SpellID | null
 }
 
-const PROTOCOL_PUBLIC_ZONE_MAP = new Map<number, PublicZoneName>([
+const PROTOCOL_PUBLIC_ZONE_MAP = new Map<number, PublicZoneName | 'popup'>([
   [PROTOCOL_ZONE.OUTSIDE, 'outside'],
   [PROTOCOL_ZONE.PILE, 'pile'],
   [PROTOCOL_ZONE.DISCARD, 'discard'],
@@ -60,11 +60,11 @@ export function getProtocolPublicZone(zone: ZoneID, fallback: PublicZoneName): P
 export function getProtocolPublicZone(
   zone: ZoneID,
   fallback?: PublicZoneName | null
-): PublicZoneName | null
+): PublicZoneName | 'popup' | null
 export function getProtocolPublicZone(
   zone: ZoneID,
   fallback: PublicZoneName | null = null
-): PublicZoneName | null {
+): PublicZoneName | 'popup' | null {
   return PROTOCOL_PUBLIC_ZONE_MAP.get(zone) ?? fallback
 }
 

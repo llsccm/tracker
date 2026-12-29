@@ -1,4 +1,5 @@
 import { trackerLogger } from '@/utils/logger'
+import type { SameZoneShowRule } from './skillRules'
 import {
   getProtocolMarkSpellID,
   getProtocolPlayerSubZone,
@@ -6,46 +7,14 @@ import {
   isKnownProtocolZone,
   isProtocolPlayerZone
 } from './protocolZones'
+import type { CardID } from '../types/primitives'
+import type { MoveRoute, MoveEndpoint } from '../types/endpoints'
 import type {
-  CardID,
-  MoveRoute,
-  MoveEndpoint,
   NormalizedMoveCardFields,
-  NormalizedMoveEvent,
   RawMoveCardEvent,
   RawMoveEventType
-} from '../types'
-
-// moveType
-//   二元组表示：（已观测到的具体场景标签, MOVE_TYPE_LABELS 归一展示标签）。
-//   0: '预操作',
-//   1: '摸牌',
-//   2: '使用',
-//   3: '打出',
-//   4: '弃置',
-//   5: ('选择/洛神', '获得'),
-//   6: ('判定/弹窗', '获得'),
-//   7: '弹窗放回',
-//   8: ('标记/移动/交给', '获得'),
-//   9: '置入',
-//   10: '闪电转移',
-//   11: '交换',
-//   12: '重铸',
-//   13: '拼点',
-//   14: '判定后',
-//   15: ('移动到(延时锦囊/操控牌堆/场外)', '移动'),
-//   16: '使用后',
-//   17: '打出后',
-//   18: '获得',
-//   19: ('移动(拼点后/弹窗弃置/标记传递)', '移动'),
-//   20: '锻造',
-//   21: '展示',
-//   22: '替换装备',
-//   Mode_ZIRUO = 23;
-//   Mode_GAMEOVER_NOTIFY = 24;
-//   27: '主动交给'（跨技能通用，牌面可见性仍由 CardIDs 决定）,
-//   255: '系统'
-//
+} from '../types/protocol'
+import type { NormalizedMoveEvent } from '../types/contracts'
 
 export const MOVE_TYPE = {
   PRE_OPERATION: 0,
@@ -219,41 +188,26 @@ export function isPileSingleCardShow(
   )
 }
 
-// 天候
-function isTianhouAmbiguousPileShow(event: RawMoveCardEvent): boolean {
-  return event.SpellID === 3903 && isPileSingleCardShow(event)
-}
-
-/**
- * 过滤已知的同区域展示噪声。
- * 这些协议消息不会改变牌所在位置，若继续下发会导致 Room 重复处理同一张牌。
- */
-function shouldIgnoreSameZoneShow(event: RawMoveCardEvent): boolean {
-  // 知天
-  return (
-    (event.SpellID === 7011 && event.MoveType === MOVE_TYPE.GENERAL_MOVE) ||
-    (event.SpellID === 3744 && event.MoveType === MOVE_TYPE.SHOW)
-  )
-}
-
 /**
  * 根据协议 Zone、MoveType 与牌可见性推断 Room 可消费的标准移动类型。
  * 分支顺序体现优先级：特殊公共区移动优先，其次同区域展示，最后按目标区域归类。
  */
-function inferEventType(event: RawMoveCardEvent, cardIDs: readonly CardID[]): RawMoveEventType {
+function inferEventType(
+  event: RawMoveCardEvent,
+  cardIDs: readonly CardID[],
+  sameZoneShowRule?: SameZoneShowRule
+): RawMoveEventType {
   const { FromZone: fromZone, ToZone: toZone, MoveType: moveType } = event
   const known = cardIDs.some((id) => id > 0)
 
   // 弃牌堆洗回牌堆会重置公共牌堆状态，必须优先从普通回牌堆事件中识别出来。
   if (fromZone === 2 && toZone === 9) return 'shuffleDiscardIntoPile'
 
-  // 天候只公开牌顶三张中的一张，基础归一不按端点展示处理；
-  // SpellID 装饰器会结合本轮交换批次将其转换为公共区范围候选。
-  if (isTianhouAmbiguousPileShow(event)) return 'noop'
+  if (sameZoneShowRule?.(event) === 'plugin') return 'noop'
 
   // 同区域消息只有在携带可见牌且不属于噪声场景时，才作为展示事件下发。
   if (isSameZoneShowEvent(event)) {
-    if (shouldIgnoreSameZoneShow(event) || !known) return 'noop'
+    if (sameZoneShowRule?.(event) === 'ignore' || !known) return 'noop'
     return 'showCards'
   }
 
@@ -341,7 +295,8 @@ export function normalizeMoveEndpoints(move: RawMoveCardEvent): MoveRoute {
 /** 直接映射最终只读 patched，不再复制协议对象或身份数组。 */
 export function normalizeMoveEvent(
   patched: NormalizedMoveCardFields,
-  raw: Readonly<RawMoveCardEvent> = patched
+  raw: Readonly<RawMoveCardEvent> = patched,
+  sameZoneShowRule?: SameZoneShowRule
 ): NormalizedMoveEvent {
   const cardIDs = patched.CardIDs
   // 协议异常只记录并降级处理，避免记牌器阻断宿主消息链。
@@ -350,7 +305,7 @@ export function normalizeMoveEvent(
   }
   // 暗牌移动的 CardIDs 可以为空，移动张数以协议 CardCount 为准。
   const cardCount = patched.CardCount
-  const type = inferEventType(patched, cardIDs)
+  const type = inferEventType(patched, cardIDs, sameZoneShowRule)
 
   return {
     type,

@@ -339,6 +339,7 @@ describe('Room.moveCards 组合路线', () => {
       from: { type: 'public', zone: 'pile', position: POSITION_TOP },
       to: { type: 'player', seatID: 1, subZone: 'hand' },
       cardCount: 1,
+      moveType: 1,
       sourceEvent: { type: 'test:draw-public-candidate-route' }
     })
     //

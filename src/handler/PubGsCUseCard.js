@@ -1,3 +1,4 @@
+import { shaCounter, useCounter } from '@/runtime/gameStateEffects'
 import { drawLastUseCard } from '@/draw'
 import { laya } from '@/runtime/gameAdapter'
 import { Game } from '@/tracker'
@@ -31,11 +32,11 @@ export function handleUseCard(msg) {
   if (useType == 1 && spell) {
     // 同步计数 三板斧 手到擒来
     if (spell === 1) {
-      Game.shaCounter()
+      shaCounter(Game)
       laya.shaCounter()
     }
 
-    Game.useCounter()
+    useCounter(Game)
     laya.useCounter()
   }
 }

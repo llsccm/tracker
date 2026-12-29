@@ -9,9 +9,12 @@ import type { Card } from '@/tracker/model/Card'
 import { POSITION_TOP, POSITION_RANDOM } from '../candidate/cardPositions'
 import { createPublicCandidate } from '../candidate/publicCandidate'
 import { MOVE_TYPE } from '../protocol/MoveEventNormalizer'
-import type { Room } from '../Room'
+import type { SkillRoomContext } from '../room/contracts'
+import type { RoomSkillPlugin } from '../room/moveEvents'
+import type { SkillProtocolIntent } from '../protocol/protocolEvents'
 import { getPositiveIDs } from '../helper/cardIDs'
 import { getCount, type MoveEventDraft, patchEvent } from './moveEventUtils'
+import { PILE_TOP_REVEAL_TARGET } from './protocolReveals'
 import { defineSkillState, deleteSpellState } from './skillState'
 import {
   clearExchangeBatches,
@@ -48,11 +51,11 @@ type KnownMoveSelection = {
 
 const guanXuState = defineSkillState<GuanXuRoomState>(GUAN_XU_STATE_KEY)
 
-function getBatch(room: Room, spellID: number): GuanXuBatch | undefined {
+function getBatch(room: SkillRoomContext, spellID: number): GuanXuBatch | undefined {
   return guanXuState.read(room)?.bySpell[String(spellID)]
 }
 
-function clearBatch(room: Room, spellID: number): void {
+function clearBatch(room: SkillRoomContext, spellID: number): void {
   const state = guanXuState.read(room)
   if (!state) return
 
@@ -63,11 +66,11 @@ function clearBatch(room: Room, spellID: number): void {
   deleteSpellState(room, GUAN_XU_STATE_KEY, spellID)
 }
 
-function clearBatchIfEmpty(room: Room, spellID: number, batch: GuanXuBatch): void {
+function clearBatchIfEmpty(room: SkillRoomContext, spellID: number, batch: GuanXuBatch): void {
   if (Object.keys(batch.buckets).length === 0) clearBatch(room, spellID)
 }
 
-function getHandCards(room: Room, seatID: number): Card[] {
+function getHandCards(room: SkillRoomContext, seatID: number): Card[] {
   return room
     .refreshPlayerSnapshot()
     .filter((card) => card.subZone === 'hand' && card.seats.has(seatID))
@@ -75,7 +78,7 @@ function getHandCards(room: Room, seatID: number): Card[] {
 
 function selectCardsForKnownMove(
   event: MoveEventDraft,
-  room: Room,
+  room: SkillRoomContext,
   candidates: Card[]
 ): KnownMoveSelection {
   const count = getCount(event)
@@ -98,7 +101,11 @@ function selectCardsForKnownMove(
   }
 }
 
-function stagePileToExchange(event: MoveEventDraft, room: Room, spellID: number): MoveEventDraft {
+function stagePileToExchange(
+  event: MoveEventDraft,
+  room: SkillRoomContext,
+  spellID: number
+): MoveEventDraft {
   const move = event.protocol
   const count = getCount(event)
   const pileBucketID = move.ToID
@@ -141,7 +148,11 @@ function stagePileToExchange(event: MoveEventDraft, room: Room, spellID: number)
   })
 }
 
-function stageHandToExchange(event: MoveEventDraft, room: Room, spellID: number): MoveEventDraft {
+function stageHandToExchange(
+  event: MoveEventDraft,
+  room: SkillRoomContext,
+  spellID: number
+): MoveEventDraft {
   const move = event.protocol
   const batch = getBatch(room, spellID)
   const fromSeat = move.FromID
@@ -175,7 +186,7 @@ function stageHandToExchange(event: MoveEventDraft, room: Room, spellID: number)
 
 function transferExchangeBucket(
   event: MoveEventDraft,
-  room: Room,
+  room: SkillRoomContext,
   spellID: number
 ): MoveEventDraft {
   const move = event.protocol
@@ -228,7 +239,11 @@ function transferExchangeBucket(
   })
 }
 
-function returnBucketToPile(event: MoveEventDraft, room: Room, spellID: number): MoveEventDraft {
+function returnBucketToPile(
+  event: MoveEventDraft,
+  room: SkillRoomContext,
+  spellID: number
+): MoveEventDraft {
   const move = event.protocol
   const batch = getBatch(room, spellID)
   const bucketKey = String(move.FromID)
@@ -272,7 +287,11 @@ function returnBucketToPile(event: MoveEventDraft, room: Room, spellID: number):
   })
 }
 
-function returnBucketToHand(event: MoveEventDraft, room: Room, spellID: number): MoveEventDraft {
+function returnBucketToHand(
+  event: MoveEventDraft,
+  room: SkillRoomContext,
+  spellID: number
+): MoveEventDraft {
   const move = event.protocol
   const batch = getBatch(room, spellID)
   const bucketKey = String(move.FromID)
@@ -305,7 +324,10 @@ export function isGuanXuSpellID(spellID: number): boolean {
   return GUAN_XU_SPELL_IDS.has(spellID)
 }
 
-export default function decorateGuanXu(event: MoveEventDraft, room: Room): MoveEventDraft {
+export default function decorateGuanXu(
+  event: MoveEventDraft,
+  room: SkillRoomContext
+): MoveEventDraft {
   const move = event.protocol
   const spellID = move.SpellID
   if (!isGuanXuSpellID(spellID)) return event
@@ -323,4 +345,38 @@ export default function decorateGuanXu(event: MoveEventDraft, room: Room): MoveE
   if (fromZone === 10 && toZone === 5) return returnBucketToHand(event, room, spellID)
 
   return event
+}
+
+export const guanXuPlugin: RoomSkillPlugin = {
+  id: 'guanXu',
+  spellIDs: [987, 988],
+  excludesGenericHandExchange: true,
+  decorateMove: decorateGuanXu,
+  onProtocolEvent(event) {
+    if (event.type !== 'targetNotice' || !isGuanXuSpellID(event.message.SpellID)) return
+    const { Param, Params, targetSeatID } = event.message
+    // 观虚牌堆全局可知游卡已修复 无需再判断主视角
+    // 与观骨的差异：只展示牌堆，无目标角色手牌消息，所以需要在这里同步目标手牌
+    if (targetSeatID === undefined || Param !== 1 || !Params || Params.length <= 2) return
+
+    // Params: [牌堆张数, 手牌张数, ...牌堆顶, ...目标手牌]
+    const pileCount = Number(Params[0]) || 0
+    const handCount = Number(Params[1]) || 0
+    const intents: SkillProtocolIntent[] = []
+    if (pileCount > 0) {
+      intents.push({
+        type: 'reveal',
+        target: PILE_TOP_REVEAL_TARGET,
+        cardIDs: Params.slice(2, 2 + pileCount)
+      })
+    }
+    if (handCount > 0 && targetSeatID !== 255) {
+      intents.push({
+        type: 'reveal',
+        target: { type: 'player', seatID: targetSeatID },
+        cardIDs: Params.slice(2 + pileCount, 2 + pileCount + handCount)
+      })
+    }
+    return intents
+  }
 }

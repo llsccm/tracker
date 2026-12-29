@@ -9,7 +9,11 @@
 ![三国杀小抄 Lite](docs/assets/tracker.gif)
 
 ![GitHub Release](https://img.shields.io/github/v/release/llsccm/tracker)
+[![License: GPL-3.0-or-later](https://img.shields.io/github/license/llsccm/tracker)](LICENSE)
+<a href="https://deepwiki.com/llsccm/tracker"><img src="https://devin.ai/assets/askdeepwiki.png" alt="Ask DeepWiki" height="20"></a>
+<!-- DeepWiki 官方 SVG 徽章被 Vercel bot 挑战拦截、GitHub Camo 抓取失败，暂保留原标记待官方修复：
 [![Ask DeepWiki](https://deepwiki.com/badge.svg)](https://deepwiki.com/llsccm/tracker)
+-->
 
 </div>
 
@@ -18,6 +22,10 @@
 work in progress
 
 > 注意事项 ：work in progress
+
+## 功能说明
+
+- [将池管理说明](docs/general-pool.md)：在大厅读取、校验、备份、导入导出并批量修改游戏将池。
 
 ## 安装方式
 

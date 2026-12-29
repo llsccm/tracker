@@ -1,7 +1,7 @@
 import { describe, expect, expectTypeOf, it, vi } from 'vitest'
-import { createConfigStore, createMemoryStorageAdapter } from '@/tracker/configStore'
-import { globalConfig } from '@/tracker/state'
-import { createUserModel, user } from '@/tracker/user'
+import { createConfigStore, createMemoryStorageAdapter } from '@/appState/configStore'
+import { globalConfig } from '@/appState/state'
+import { createUserModel, user } from '@/appState/user'
 
 describe('state/user Node 导入边界', () => {
   it('globalConfig 在无 localStorage/window 时使用内存存储', () => {

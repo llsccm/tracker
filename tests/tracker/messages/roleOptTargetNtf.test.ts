@@ -11,7 +11,11 @@ const { destroyPeiXiuMapWindow, drawChengXiang, revealTrackerCards, renderPingJi
 vi.mock('@/tracker/runtime/browser', () => ({
   tracker: {
     dispatchSkillProtocolEvent(event) {
-      return Game.room?.dispatchSkillProtocolEvent?.(event)
+      const intents = Game.room?.dispatchSkillProtocolEvent?.(event) ?? []
+      for (const intent of intents) {
+        if (intent.type === 'reveal') revealTrackerCards(intent.target, intent.cardIDs)
+      }
+      return intents
     },
     revealTrackerCards
   }
@@ -39,6 +43,8 @@ import { registerDefaultMoveEventHandlers } from '@/tracker/skill/registerHandle
 import { hasSkillState } from '@/tracker/room/RoomBase'
 
 describe('GsCRoleOptTargetNtf', () => {
+  let defaultRoom: Room | null = null
+
   beforeEach(() => {
     vi.stubEnv('DEV', false)
     destroyPeiXiuMapWindow.mockClear()
@@ -51,11 +57,16 @@ describe('GsCRoleOptTargetNtf', () => {
     Game.deleteSpellState(3492)
     Game.deleteSpellState(7009)
     Game.deleteSpellState(4022)
+    defaultRoom = new Room({ gameState: Game })
+    registerDefaultMoveEventHandlers(defaultRoom)
   })
 
   afterEach(() => {
-    vi.unstubAllEnvs()
+    vi.stubEnv('DEV', false)
+    defaultRoom?.destroy()
+    defaultRoom = null
     Game.bindRoom(null)
+    vi.unstubAllEnvs()
     vi.restoreAllMocks()
   })
 
@@ -118,7 +129,7 @@ describe('GsCRoleOptTargetNtf', () => {
     { SpellID: 441, isNewChengXiang: false },
     { SpellID: 3492, isNewChengXiang: true }
   ])('称象 $SpellID 在目标通知中计算并展示结果', ({ SpellID, isNewChengXiang }) => {
-    Game.bindRoom({ mySeatID: 2, seatIDs: [2], size: 1 } as any)
+    defaultRoom!.registerPlayers([{ SeatID: 2, ClientID: 100 }], 100)
     Game.setSpellState(SpellID, [11, 12, 13, 14])
     vi.spyOn(CardConfig.GetInstance(), 'getCardNumber').mockImplementation((id) => id - 10)
 
@@ -134,7 +145,7 @@ describe('GsCRoleOptTargetNtf', () => {
   })
 
   it.each([441, 3492])('其他玩家的称象 %s 目标通知清除暂存牌但不展示', (SpellID) => {
-    Game.bindRoom({ mySeatID: 2, seatIDs: [2], size: 1 } as any)
+    defaultRoom!.registerPlayers([{ SeatID: 2, ClientID: 100 }], 100)
     Game.setSpellState(SpellID, [11, 12, 13, 14])
 
     handleRoleOptTargetNtf({
@@ -148,7 +159,7 @@ describe('GsCRoleOptTargetNtf', () => {
   })
 
   it('称象目标通知缺少暂存牌时不展示', () => {
-    Game.bindRoom({ mySeatID: 2, seatIDs: [2], size: 1 } as any)
+    defaultRoom!.registerPlayers([{ SeatID: 2, ClientID: 100 }], 100)
 
     handleRoleOptTargetNtf({
       SpellID: 441,
@@ -360,7 +371,13 @@ describe('GsCRoleOptTargetNtf', () => {
   })
 
   it('评鉴技能3911按技能数量切割Params并过滤末尾干扰数据', () => {
-    Game.bindRoom({ mySeatID: 1, seatIDs: [1, 2], size: 2 } as any)
+    defaultRoom!.registerPlayers(
+      [
+        { SeatID: 1, ClientID: 100 },
+        { SeatID: 2, ClientID: 200 }
+      ],
+      100
+    )
     const config = SpellExtendConfig.GetInstance()
     config.PingJianDic.set(101, { id: 101, name: '战功百胜' })
     config.PingJianDic.set(102, { id: 102, name: '一骑当千' })
@@ -382,7 +399,13 @@ describe('GsCRoleOptTargetNtf', () => {
   })
 
   it('评鉴技能3911非主视角或非Type 28不展示浮窗', () => {
-    Game.bindRoom({ mySeatID: 1, seatIDs: [1, 2], size: 2 } as any)
+    defaultRoom!.registerPlayers(
+      [
+        { SeatID: 1, ClientID: 100 },
+        { SeatID: 2, ClientID: 200 }
+      ],
+      100
+    )
     const config = SpellExtendConfig.GetInstance()
     config.PingJianDic.set(101, { id: 101, name: '战功百胜' })
 
@@ -403,5 +426,20 @@ describe('GsCRoleOptTargetNtf', () => {
     })
 
     expect(renderPingJianWindow).not.toHaveBeenCalled()
+  })
+
+  it('择行 3854 在主视角收到 Type 29 通知时经 TS 插件揭示目标手牌', () => {
+    defaultRoom!.setMySeatID(1)
+    handleRoleOptTargetNtf({
+      SpellID: 3854,
+      Type: 29,
+      SeatID: 1,
+      targetSeatID: 3,
+      Param: 3,
+      Params: [41, 10, 109]
+    })
+
+    expect(revealTrackerCards).toHaveBeenCalledOnce()
+    expect(revealTrackerCards).toHaveBeenCalledWith({ type: 'player', seatID: 3 }, [41, 10, 109])
   })
 })

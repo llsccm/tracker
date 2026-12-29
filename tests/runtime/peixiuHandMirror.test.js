@@ -23,9 +23,11 @@ vi.mock('@/config', () => ({
   SpellExtendConfig: mocks.SpellExtendConfig
 }))
 vi.mock('@/tracker', () => ({ Game: mocks.Game }))
-vi.mock('@/tracker/view/PlayerHandView', () => ({
-  getRenderedMainHandCardIDs: mocks.getRenderedMainHandCardIDs,
-  subscribeRenderedMainHandCardIDs: mocks.subscribeRenderedMainHandCardIDs
+vi.mock('@/tracker/runtime/browser', () => ({
+  tracker: {
+    getMainHandCardIDs: mocks.getRenderedMainHandCardIDs,
+    subscribeMainHandCardIDs: mocks.subscribeRenderedMainHandCardIDs
+  }
 }))
 vi.mock('@/ui/PeiXiuMapWindow', () => ({
   renderPeiXiuMapWindow: mocks.renderPeiXiuMapWindow
@@ -62,7 +64,7 @@ describe('裴秀主手牌花色镜像', () => {
     expect(mocks.subscribeRenderedMainHandCardIDs).toHaveBeenCalledTimes(2)
   })
 
-  it('从主视角渲染快照读取有效花色', () => {
+  it('从主视角领域快照读取有效花色', () => {
     mocks.getRenderedMainHandCardIDs.mockReturnValue([11, 12, 13, 14, 15])
     mocks.CardConfig.GetInstance.mockReturnValue({
       getCardColor: (cardID) => ({ 11: 1, 12: 2, 13: 3, 14: 4, 15: 0 })[cardID]

@@ -10,16 +10,19 @@
  * 不提供它在三张中的具体序号。
  */
 import { trackerLogger } from '@/utils/logger'
-import type { Card } from '@/tracker/model'
+import type { Card } from '../model/Card'
 import type { SlotCountRange } from '../constraint/ConstraintGroup'
 import { POSITION_RANDOM, POSITION_TOP } from '../candidate/cardPositions'
 import { createLocationCandidateKey } from '../candidate/locationCandidate'
 import { createPublicCandidate } from '../candidate/publicCandidate'
 import { isPileSingleCardShow, MOVE_TYPE } from '../protocol/MoveEventNormalizer'
-import type { Room } from '../Room'
+import type { SkillRoomContext } from '../room/contracts'
+import type { RoomSkillPlugin } from '../room/moveEvents'
 import { recordTraversal } from '../traversalStats'
-import type { PlayerLocationCandidate, SeatID } from '../types'
+import type { PlayerLocationCandidate } from '../types/endpoints'
+import type { SeatID } from '../types/primitives'
 import { getCount, hasPositiveID, type MoveEventDraft, patchEvent } from './moveEventUtils'
+import { PILE_TOP_REVEAL_TARGET } from './protocolReveals'
 import { defineSkillState } from './skillState'
 import { clearExchangeBatches, splitExchangeCards } from './exchangeCards'
 
@@ -56,7 +59,7 @@ const tianHouState = defineSkillState<TianHouRoomState>(TIAN_HOU_STATE_KEY, (roo
   }
 })
 
-function clearBatch(room: Room, cleanupTemporaryCandidates = false): void {
+function clearBatch(room: SkillRoomContext, cleanupTemporaryCandidates = false): void {
   const state = tianHouState.read(room)
   const batch = state?.batch
   tianHouState.clear(room)
@@ -68,11 +71,11 @@ function clearBatch(room: Room, cleanupTemporaryCandidates = false): void {
   }
 }
 
-function isOtherView(room: Room, actorSeat: SeatID): boolean {
+function isOtherView(room: SkillRoomContext, actorSeat: SeatID): boolean {
   return room.mySeatID === undefined || room.mySeatID !== actorSeat
 }
 
-function getActorHandCards(room: Room, actorSeat: SeatID): Card[] {
+function getActorHandCards(room: SkillRoomContext, actorSeat: SeatID): Card[] {
   const playerCards = room.refreshPlayerSnapshot()
   if (import.meta.env.DEV) {
     recordTraversal('tianHou:playerHand', playerCards.length)
@@ -89,7 +92,7 @@ function getActorHandCards(room: Room, actorSeat: SeatID): Card[] {
 }
 
 function createKnownOutConstraint(
-  room: Room,
+  room: SkillRoomContext,
   batch: TianHouBatch,
   cards: Card[],
   knownOut: SlotCountRange,
@@ -136,7 +139,11 @@ function createKnownOutConstraint(
   return groupID
 }
 
-function decoratePileStage(event: MoveEventDraft, room: Room, actorSeat: SeatID): MoveEventDraft {
+function decoratePileStage(
+  event: MoveEventDraft,
+  room: SkillRoomContext,
+  actorSeat: SeatID
+): MoveEventDraft {
   const count = getCount(event)
   if (!(count > 0) || count > TIAN_HOU_VIEW_COUNT || !isOtherView(room, actorSeat)) return event
 
@@ -167,7 +174,11 @@ function decoratePileStage(event: MoveEventDraft, room: Room, actorSeat: SeatID)
   })
 }
 
-function decorateHandStage(event: MoveEventDraft, room: Room, actorSeat: SeatID): MoveEventDraft {
+function decorateHandStage(
+  event: MoveEventDraft,
+  room: SkillRoomContext,
+  actorSeat: SeatID
+): MoveEventDraft {
   const state = tianHouState.read(room)
   const batch = state?.batch
   const count = getCount(event)
@@ -224,7 +235,7 @@ function decorateHandStage(event: MoveEventDraft, room: Room, actorSeat: SeatID)
 
 function decorateExchangeReorder(
   event: MoveEventDraft,
-  room: Room,
+  room: SkillRoomContext,
   actorSeat: SeatID
 ): MoveEventDraft {
   const batch = tianHouState.read(room)?.batch
@@ -243,7 +254,7 @@ function decorateExchangeReorder(
 
 function decorateReturnToHand(
   event: MoveEventDraft,
-  room: Room,
+  room: SkillRoomContext,
   actorSeat: SeatID
 ): MoveEventDraft {
   const batch = tianHouState.read(room)?.batch
@@ -276,7 +287,7 @@ function decorateReturnToHand(
 
 function decorateReturnToPile(
   event: MoveEventDraft,
-  room: Room,
+  room: SkillRoomContext,
   actorSeat: SeatID
 ): MoveEventDraft {
   const batch = tianHouState.read(room)?.batch
@@ -319,13 +330,13 @@ function decorateReturnToPile(
   })
 }
 
-function isKnownExactPileTopThree(room: Room, cardID: number): boolean {
+function isKnownExactPileTopThree(room: SkillRoomContext, cardID: number): boolean {
   const card = room.cardIndex.get(cardID)
   if (!card || card.isKnown !== true || card.hasLocationCandidates()) return false
   return room.getPublicEndpointCards('pile', TIAN_HOU_VIEW_COUNT, POSITION_TOP).includes(card)
 }
 
-function decorateFinalReveal(event: MoveEventDraft, room: Room): MoveEventDraft {
+function decorateFinalReveal(event: MoveEventDraft, room: SkillRoomContext): MoveEventDraft {
   const cardID = event.cardIDs[0]
   if (!(cardID > 0)) return event
 
@@ -352,7 +363,10 @@ function decorateFinalReveal(event: MoveEventDraft, room: Room): MoveEventDraft 
   })
 }
 
-export default function decorateTianHou(event: MoveEventDraft, room: Room): MoveEventDraft {
+export default function decorateTianHou(
+  event: MoveEventDraft,
+  room: SkillRoomContext
+): MoveEventDraft {
   const move = event.protocol
   if (move.SpellID !== TIAN_HOU_SPELL_ID) return event
   if (isPileSingleCardShow(move)) return decorateFinalReveal(event, room)
@@ -383,4 +397,35 @@ export default function decorateTianHou(event: MoveEventDraft, room: Room): Move
   }
 
   return event
+}
+
+export const tianHouPlugin: RoomSkillPlugin = {
+  id: 'tianHou',
+  spellIDs: [TIAN_HOU_SPELL_ID],
+  excludesGenericHandExchange: true,
+  sameZoneShowMode: (event) => (isPileSingleCardShow(event) ? 'plugin' : undefined),
+  decorateMove: decorateTianHou,
+  onProtocolEvent(event) {
+    if (event.type !== 'targetNotice' || event.message.SpellID !== TIAN_HOU_SPELL_ID) return
+    const { Param, Params, targetSeatID, Type } = event.message
+    // Type 28/29 的有效牌面只下发给发动者；其他角色只会收到 Params 为空数组的消息。
+    if (targetSeatID !== 255 || Param !== 0 || !Params) return
+
+    // Params: [牌堆观看数, 手牌数, ...牌堆顶, ...主视角手牌]
+    if (Type === 28 && Params.length > 2) {
+      const pileCount = Number(Params[0]) || 0
+      const pileCardIDs = Params.slice(2, 2 + pileCount)
+      if (pileCount > 0 && pileCardIDs.length === pileCount) {
+        return { type: 'reveal', target: PILE_TOP_REVEAL_TARGET, cardIDs: pileCardIDs }
+      }
+      return
+    }
+
+    // 发动者私有消息，Params: [展示者座位号, ...牌堆顶三牌]
+    if (Type === 29 && Params.length === 4) {
+      return { type: 'reveal', target: PILE_TOP_REVEAL_TARGET, cardIDs: Params.slice(1) }
+    }
+
+    // OPT_SKILL_FLAG3 (Type === 30) 可能用于选择角色获得技能，此处占位。
+  }
 }

@@ -346,10 +346,10 @@ describe('重连协议回放', () => {
     expect(report.failure).toBeUndefined()
     const room = replayer.controller.getReadyTrackerRoom()
     if (!room) throw new Error('测试预期重连后 Room 仍可用')
-    room.pileIdentityLedger.reconcilePileCount(999)
+    room.identity.reconcilePileCount(999)
 
     expect(() => assertTrackerReplayConsistency(room, 'degraded')).not.toThrow()
-    room.cardIndex.delete(122)
+    room.cardIndex.get(122)!.id = 999
     expect(() => assertTrackerReplayConsistency(room, 'degraded-index')).toThrow(
       'card-index-mismatch'
     )

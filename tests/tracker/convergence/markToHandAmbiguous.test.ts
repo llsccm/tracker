@@ -51,6 +51,43 @@ function bindMarkCards(room: Room, cardIDs: number[], seatID: number, spellID: n
 }
 
 describe('标记区暗牌进入手牌', () => {
+  it('标记候选接管后随机手牌传播失败仍保留接管标记', () => {
+    const { room } = createTestRoom({ cardIDs: [1, 2], seatIDs: [1, 2] })
+    const cards = bindMarkCards(room, [1, 2], 1, 700)
+    const event = normalizeMoveEvent(
+      protocolMove({
+        CardIDs: [],
+        CardCount: 1,
+        FromZone: 4,
+        FromID: 1,
+        FromZoneParam: 700,
+        ToZone: 5,
+        ToID: 2,
+        MoveType: 27
+      })
+    )
+    const context = room.movement.createMoveContext(event.cardIDs, {
+      ...event.options,
+      from: event.from,
+      to: event.to,
+      forceRandomHandTransferCandidates: true
+    })
+
+    room.movement.applyMoveCandidatePropagation(context)
+
+    expect(context.skipUnknownMovement).toBe(true)
+    expect(
+      cards.every((card) =>
+        card
+          .getPossibleLocations()
+          .some(
+            (candidate) =>
+              candidate.type === 'player' && candidate.seatID === 2 && candidate.subZone === 'hand'
+          )
+      )
+    ).toBe(true)
+  })
+
   it.each([{ discardIDs: [92, 111, 96] }, { discardIDs: [96, 92, 111] }])(
     '控制器按手牌协议弃置标记候选与匿名手牌，不受揭示顺序影响：$discardIDs',
     ({ discardIDs }) => {

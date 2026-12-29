@@ -1,128 +1,20 @@
 import { trackerLogger } from '@/utils/logger'
 import { POSITION_BOTTOM, POSITION_RANDOM, POSITION_TOP } from './candidate/cardPositions'
 import { getPositiveIDs } from './helper/cardIDs'
-import type { CardID, PublicPosition } from './types'
-
-export type PileIdentityCohortKind = 'all-in-pile' | 'none-in-pile' | 'partial'
-
-/**
- * 完整追踪时 cohort 表达集合级基数事实，不把 CardID 绑定到某个匿名物理槽。
- * 降级时只聚合物理暗槽数量，候选身份可能没有覆盖全部槽，不能据此执行全集推断。
- */
-export interface PileIdentityCohort {
-  /** 弃牌洗回时递增；同一 generation 的身份来自同一次牌堆世代。 */
-  generation: number
-  /** 尚未被协议定位、仍参与该集合陈述的真实身份。 */
-  candidateIdentityIDs: Set<CardID>
-  /** 完整追踪为集合在堆基数；降级时为聚合的物理暗槽数量。 */
-  remainingPileCount: number
-}
-
-export interface PileIdentityCohortProjectionGroup {
-  generation: number
-  kind: PileIdentityCohortKind
-  cardIDs: CardID[]
-  remainingPileCount: number
-}
-
-export interface PileIdentityCohortSnapshot {
-  generation: number
-  groups: PileIdentityCohortProjectionGroup[]
-  definitelyInPileIDs: CardID[]
-  definitelyOutsidePileIDs: CardID[]
-  flatCandidateWidth: number
-}
-
-/** 供 Room、测试与诊断逻辑消费的只读投影。 */
-export interface PileIdentityLedgerSnapshot {
-  revision: number
-  identityUniverseIDs: CardID[]
-  locatedIdentityIDs: CardID[]
-  knownPileIdentityIDs: CardID[]
-  knownDiscardIdentityIDs: CardID[]
-  hiddenPileSlotCount: number
-  accountedPileCount: number
-  cohort: PileIdentityCohortSnapshot
-}
-
-export interface PileIdentityLedgerMove {
-  eventType: string
-  fromZone: number | null
-  toZone: number | null
-  cardIDs: readonly CardID[]
-  cardCount: number
-  pileCountBefore?: number
-  anonymousPileConsumptionCount?: number
-  knownPileIdentityIDsConsumed?: readonly CardID[]
-  visiblePileIdentityIDsAfter?: readonly CardID[]
-  fromPosition?: PublicPosition
-  toPosition?: PublicPosition
-  moveType?: number | null
-  spellID?: number | null
-  /** 协议校准后的有效回收张数；未提供时兼容读取上一条账本观测。 */
-  discardCountBefore?: number
-  /** Room 在洗牌前核对的回堆候选身份；提供时优先于账本的旧弃牌快照。 */
-  knownDiscardIdentityIDsBefore?: readonly CardID[]
-  /** 弃牌堆中只知道集合与洗回数量的局部模糊组。 */
-  ambiguousDiscardRecycleGroups?: readonly AmbiguousDiscardRecycleGroup[]
-  pileCountAfter: number
-  discardCountAfter: number
-}
-
-export interface AmbiguousDiscardRecycleGroup {
-  candidateIdentityIDs: readonly CardID[]
-  recycledCount: number
-}
-
-/** 账本完成洗牌事件后交给 Room 的世代过渡事实。 */
-export interface PileIdentityShuffleTransition {
-  closesGeneration: boolean
-  discardCountBefore: number
-  expiringIdentityIDs: CardID[]
-  recycledIdentityIDs: CardID[]
-  ambiguousDiscardRecycleGroups: AmbiguousDiscardRecycleGroup[]
-}
-
-export interface PileIdentityLedgerMoveResult {
-  committed: boolean
-  shuffleTransition?: PileIdentityShuffleTransition
-}
-
-/**
- * 明牌同步完成后，身份相对于牌堆账本的确定位置。
- *
- * `discard` 必须与 `outside` 分开：两者都不再属于牌堆 cohort，但只有前者会在下一次
- * 弃牌洗回时参与已知身份统计；`outside` 仅表示已有实体证明确实离开了牌堆和弃牌堆。
- */
-export type PileIdentityRevealLocation = 'pile' | 'discard' | 'outside'
-
-export interface PileIdentityLedgerReveal {
-  cardIDs: readonly CardID[]
-  location: PileIdentityRevealLocation
-  pileCountAfter: number
-  discardCountAfter: number
-}
-
-export interface PileIdentityConsistencyIssue {
-  context: string
-  reason: string
-  expected?: number
-  actual?: number
-  cardID?: CardID
-}
-
-/**
- * Room 身份分区的只读切片，用于验证 cohort 身份仍由未定位池或 suspended 展示实体承载。
- *
- * ledger 只维护身份集合与牌堆基数，不持有 Card；因此跨越“身份账本 / 物理实体”边界的
- * 目标态断言必须由 Room 在一次协议事务完成后显式传入，而不能在 ledger 内部猜测。
- */
-export interface PileIdentityRoomPartition {
-  deckIdentityIDs: ReadonlySet<CardID>
-  unlocatedIdentityIDs: ReadonlySet<CardID>
-  suspendedIdentityIDs: ReadonlySet<CardID>
-}
-
+import type { CardID, PublicPosition } from './types/primitives'
+import type {
+  PileIdentityCohort,
+  PileIdentityLedgerMove,
+  PileIdentityShuffleTransition,
+  PileIdentityLedgerMoveResult,
+  PileIdentityLedgerReveal,
+  PileIdentityLedgerView
+} from './identity/types'
+import {
+  assertInternalState,
+  collectConsistencyIssues,
+  warnForIssues
+} from './identity/pileIdentityDiagnostics'
 /** commit() 的回滚快照；所有可变集合必须深拷贝。 */
 interface PileIdentityLedgerState {
   revision: number
@@ -160,14 +52,6 @@ export function isInitialPileShuffle(discardCount: number, deckCardCount: number
   )
 }
 
-function cloneCohort(cohort: PileIdentityCohort): PileIdentityCohort {
-  return {
-    generation: cohort.generation,
-    candidateIdentityIDs: new Set(cohort.candidateIdentityIDs),
-    remainingPileCount: cohort.remainingPileCount
-  }
-}
-
 const HISTORY_DEPENDENT_WARNINGS = new Set([
   'unexplained-pile-consumption',
   'revealed-pile-identity-without-cohort',
@@ -187,19 +71,12 @@ const HISTORY_DEPENDENT_WARNINGS = new Set([
  */
 export class PileIdentityLedger {
   revision = 0
-  // 每次弃牌洗回递增，用于保留仍可证明的牌底到牌顶批次顺序。
   generation = 0
-  // 本局见过的全部合法真实身份；降级时从这里补回仍未定位的候选。
   identityUniverse = new Set<CardID>()
-  // 已被协议定位到具体实体/区域的身份，knownPileIdentityIDs 也属于这一集合。
   locatedIdentityIDs = new Set<CardID>()
-  // 协议明确仍在牌堆且身份可见的牌，例如已知牌顶或牌底。
   knownPileIdentityIDs = new Set<CardID>()
-  // 弃牌区内身份明确的牌，洗牌时会形成新 generation 的牌底 cohort。
   knownDiscardIdentityIDs = new Set<CardID>()
-  // 用于识别弃牌堆中无法枚举 CardID 的匿名槽；只保存最近一次协议计数。
   previousDiscardCount = 0
-  // 数组顺序为牌底到牌顶；只有边界仍可证明时该顺序才有消费意义。
   cohorts: PileIdentityCohort[] = []
 
   constructor(readonly isFullTracking: () => boolean = () => true) {}
@@ -257,15 +134,17 @@ export class PileIdentityLedger {
       // 常规摸牌的 CardIDs 可能为空，但 Room 已精确移走可见牌顶；RoomIdentity 用该字段把
       // 已知边界身份从账本中同步消费，剩余数量才按匿名槽处理。
       const knownPileIdentityIDsConsumed =
-        move.fromZone === 1 && cardIDs.length === 0
-          ? normalizeIDs(move.knownPileIdentityIDsConsumed ?? [])
+        move.fromZone === 1
+          ? normalizeIDs(move.knownPileIdentityIDsConsumed ?? []).filter(
+              (id) => !cardIDs.includes(id)
+            )
           : []
       const maxAnonymousPileConsumptionCount = Math.max(
         0,
         protocolUnknownCount - knownPileIdentityIDsConsumed.length
       )
       const anonymousPileConsumptionCount =
-        move.fromZone === 1 && cardIDs.length === 0
+        move.fromZone === 1
           ? Math.min(
               maxAnonymousPileConsumptionCount,
               normalizeCount(move.anonymousPileConsumptionCount ?? maxAnonymousPileConsumptionCount)
@@ -315,15 +194,12 @@ export class PileIdentityLedger {
         )
 
         if (anonymousPileConsumptionCount > 0) {
-          const isTopRangeGain =
-            move.moveType === 18 && move.spellID === 7011 && move.fromPosition !== POSITION_RANDOM
+          const isTopRangeGain = move.consumeAnonymousTopRange === true
 
           if (isTopRangeGain) {
             this.consumeAnonymousTopRangeInternal(anonymousPileConsumptionCount)
           } else if (move.moveType === 18) {
-            // 无 CardIDs 的“获得”只消费匿名物理槽。牌堆中已经公开的身份无论位于顶、底
-            // 或中间都继续保持 knownPileIdentityIDs；若其中某张之后在牌堆外明确展示，
-            // 再由那条携带 CardID 的协议移出已知牌堆集合并对账暗槽基数。
+            // 暗取前 Room 已解除可能被选中身份的定位；此处只扣实际离堆的暗槽基数。
             this.consumeAnonymousInternal(anonymousPileConsumptionCount, POSITION_RANDOM)
           } else {
             this.consumeAnonymousInternal(anonymousPileConsumptionCount, move.fromPosition)
@@ -831,26 +707,15 @@ export class PileIdentityLedger {
   }
 
   private commit(reason: string, update: () => void): boolean {
-    if (import.meta.env.DEV) {
-      // DEV / Vitest 环境下保留完整快照回滚与内部守恒校验；规则实现抛错时恢复集合和基数。
-      const previous = captureState(this)
-      try {
-        update()
-        assertInternalState(this, reason)
-        this.revision += 1
-        return true
-      } catch (error) {
-        restoreState(this, previous)
-        this.warn('transaction-rollback', { reason, error })
-        return false
-      }
-    }
-
+    // 所有环境都保留集合与基数的回滚边界，完整守恒断言仅在 DEV 执行。
+    const previous = captureState(this)
     try {
       update()
+      if (import.meta.env.DEV) assertInternalState(this, reason)
       this.revision += 1
       return true
     } catch (error) {
+      Object.assign(this, previous)
       this.warn('transaction-rollback', { reason, error })
       return false
     }
@@ -864,175 +729,7 @@ export class PileIdentityLedger {
   }
 }
 
-/**
- * 检查账本内部基数，并在 Room 提供身份分区时启用最终目标态断言。
- *
- * cohort 身份有两种合法的 Room 表达：未物化身份留在 `unlocatedIdentities`；旧世代失效
- * 后，为了继续向用户展示而创建的身份则进入 `suspendedKnownCards`。suspended 实体只有
- * 展示身份，没有物理位置，牌堆基数与集合归属仍以本 ledger 为权威。
- *
- * 该断言必须放在 Room 物理移动和 ledger 事件都完成之后运行，事务中途的短暂状态不参与
- * 判断。
- */
-export function assertPileIdentityConsistency(
-  ledger: PileIdentityLedger,
-  pileCount: number,
-  context: string,
-  roomPartition?: PileIdentityRoomPartition
-): PileIdentityConsistencyIssue[] {
-  const issues = collectConsistencyIssues(ledger, pileCount, context, roomPartition)
-  warnForIssues(ledger, issues)
-  return issues
-}
-
-export function getPileIdentitySnapshot(ledger: PileIdentityLedger): PileIdentityLedgerSnapshot {
-  const cohort = projectCohorts(ledger)
-  return {
-    revision: ledger.revision,
-    identityUniverseIDs: normalizeIDs(Array.from(ledger.identityUniverse)),
-    locatedIdentityIDs: normalizeIDs(Array.from(ledger.locatedIdentityIDs)),
-    knownPileIdentityIDs: normalizeIDs(Array.from(ledger.knownPileIdentityIDs)),
-    knownDiscardIdentityIDs: normalizeIDs(Array.from(ledger.knownDiscardIdentityIDs)),
-    hiddenPileSlotCount: ledger.getHiddenPileSlotCount(),
-    accountedPileCount: ledger.getAccountedPileCount(),
-    cohort
-  }
-}
-
-function projectCohorts(ledger: PileIdentityLedger): PileIdentityCohortSnapshot {
-  const groups: PileIdentityCohortProjectionGroup[] = []
-  const definitelyInPileIDs = new Set<CardID>(ledger.knownPileIdentityIDs)
-  const definitelyOutsidePileIDs = new Set<CardID>()
-  let flatCandidateWidth = 0
-
-  ledger.cohorts.forEach((cohort) => {
-    const cardIDs = normalizeIDs(Array.from(cohort.candidateIdentityIDs))
-    if (cardIDs.length === 0) return
-
-    const kind: PileIdentityCohortKind = !ledger.isFullTracking()
-      ? 'partial'
-      : cohort.remainingPileCount === 0
-        ? 'none-in-pile'
-        : cohort.remainingPileCount === cardIDs.length
-          ? 'all-in-pile'
-          : 'partial'
-    groups.push({
-      generation: cohort.generation,
-      kind,
-      cardIDs,
-      remainingPileCount: cohort.remainingPileCount
-    })
-
-    if (kind === 'all-in-pile') {
-      cardIDs.forEach((cardID) => definitelyInPileIDs.add(cardID))
-      return
-    }
-    if (kind === 'none-in-pile') {
-      cardIDs.forEach((cardID) => definitelyOutsidePileIDs.add(cardID))
-      return
-    }
-
-    // 扁平候选宽度只统计 partial 组；确定在堆/堆外的组无需逐卡作为“可能”展示。
-    flatCandidateWidth += cardIDs.length
-  })
-
-  return {
-    generation: ledger.generation,
-    groups,
-    definitelyInPileIDs: normalizeIDs(Array.from(definitelyInPileIDs)),
-    definitelyOutsidePileIDs: normalizeIDs(Array.from(definitelyOutsidePileIDs)),
-    flatCandidateWidth
-  }
-}
-
-function collectConsistencyIssues(
-  ledger: PileIdentityLedger,
-  pileCount: number,
-  context: string,
-  roomPartition?: PileIdentityRoomPartition
-): PileIdentityConsistencyIssue[] {
-  const issues: PileIdentityConsistencyIssue[] = []
-  const seen = new Set<CardID>()
-
-  // cohort 身份必须互斥，且不能同时出现在任何精确位置集合中。
-  ledger.cohorts.forEach((cohort) => {
-    if (
-      cohort.remainingPileCount < 0 ||
-      (ledger.isFullTracking() && cohort.remainingPileCount > cohort.candidateIdentityIDs.size)
-    ) {
-      issues.push({
-        context,
-        reason: 'cohort-cardinality-out-of-range',
-        expected: cohort.candidateIdentityIDs.size,
-        actual: cohort.remainingPileCount
-      })
-    }
-
-    cohort.candidateIdentityIDs.forEach((cardID) => {
-      if (seen.has(cardID)) issues.push({ context, reason: 'duplicate-cohort-identity', cardID })
-      if (!ledger.identityUniverse.has(cardID)) {
-        issues.push({ context, reason: 'cohort-identity-missing-from-universe', cardID })
-      }
-      if (ledger.locatedIdentityIDs.has(cardID)) {
-        issues.push({ context, reason: 'located-identity-in-cohort', cardID })
-      }
-      if (ledger.knownPileIdentityIDs.has(cardID)) {
-        issues.push({ context, reason: 'known-pile-identity-in-cohort', cardID })
-      }
-      if (roomPartition && !roomPartition.deckIdentityIDs.has(cardID)) {
-        issues.push({ context, reason: 'cohort-identity-missing-from-room-universe', cardID })
-      }
-      if (roomPartition) {
-        const isUnlocated = roomPartition.unlocatedIdentityIDs.has(cardID)
-        const isSuspended = roomPartition.suspendedIdentityIDs.has(cardID)
-        if (!isUnlocated && !isSuspended) {
-          issues.push({
-            context,
-            reason: 'cohort-identity-missing-from-room-partition',
-            cardID
-          })
-        }
-        if (isUnlocated && isSuspended) {
-          issues.push({
-            context,
-            reason: 'cohort-identity-duplicated-in-room-partition',
-            cardID
-          })
-        }
-      }
-      seen.add(cardID)
-    })
-  })
-
-  if (roomPartition) {
-    ledger.locatedIdentityIDs.forEach((cardID) => {
-      if (!roomPartition.unlocatedIdentityIDs.has(cardID)) return
-      issues.push({ context, reason: 'located-identity-still-unlocated', cardID })
-    })
-  }
-
-  const expectedPileCount = normalizeCount(pileCount)
-  const actualPileCount = ledger.getAccountedPileCount()
-  if (expectedPileCount !== actualPileCount) {
-    issues.push({
-      context,
-      reason: 'pile-count-mismatch',
-      expected: expectedPileCount,
-      actual: actualPileCount
-    })
-  }
-
-  return issues
-}
-
-function assertInternalState(ledger: PileIdentityLedger, context: string): void {
-  const issues = collectConsistencyIssues(ledger, ledger.getAccountedPileCount(), context).filter(
-    (issue) => issue.reason !== 'pile-count-mismatch'
-  )
-  if (issues.length > 0) throw new Error(JSON.stringify(issues))
-}
-
-function captureState(ledger: PileIdentityLedger): PileIdentityLedgerState {
+function captureState(ledger: PileIdentityLedgerView): PileIdentityLedgerState {
   return {
     revision: ledger.revision,
     generation: ledger.generation,
@@ -1041,24 +738,14 @@ function captureState(ledger: PileIdentityLedger): PileIdentityLedgerState {
     knownPileIdentityIDs: new Set(ledger.knownPileIdentityIDs),
     knownDiscardIdentityIDs: new Set(ledger.knownDiscardIdentityIDs),
     previousDiscardCount: ledger.previousDiscardCount,
-    cohorts: ledger.cohorts.map(cloneCohort)
+    cohorts: ledger.cohorts.map((cohort) => ({
+      generation: cohort.generation,
+      candidateIdentityIDs: new Set(cohort.candidateIdentityIDs),
+      remainingPileCount: cohort.remainingPileCount
+    }))
   }
 }
 
-function restoreState(ledger: PileIdentityLedger, state: PileIdentityLedgerState): void {
-  ledger.revision = state.revision
-  ledger.generation = state.generation
-  ledger.identityUniverse = state.identityUniverse
-  ledger.locatedIdentityIDs = state.locatedIdentityIDs
-  ledger.knownPileIdentityIDs = state.knownPileIdentityIDs
-  ledger.knownDiscardIdentityIDs = state.knownDiscardIdentityIDs
-  ledger.previousDiscardCount = state.previousDiscardCount
-  ledger.cohorts = state.cohorts
-}
-
-function warnForIssues(
-  ledger: PileIdentityLedger,
-  issues: readonly PileIdentityConsistencyIssue[]
-): void {
-  issues.forEach((issue) => ledger.warn(issue.reason, { ...issue }))
-}
+export type * from './identity/types'
+export { getPileIdentitySnapshot } from './identity/pileIdentitySnapshot'
+export { assertPileIdentityConsistency } from './identity/pileIdentityDiagnostics'

@@ -15,8 +15,8 @@
 - 项目使用 JavaScript/TypeScript ESM；`package.json` 中设置了 `type: module`。
 - Vite 配置了 `@` 路径别名指向 `src/` 目录；`jsconfig.json` 同步配置了 IDE 路径映射。
 - 代码会依赖目标页面提供的全局对象，例如 `Laya`、`JSZip`、`CtrUtil` 等；场景尺寸通过 `src/runtime/gameAdapter.js` 的 `laya.scene` 读取，最终页面位置与缩放通过 `Laya.Utils.getTransformRelativeToWindow()` 读取。
-- `globalConfig` 由 `src/tracker/state.ts` 中的配置列表和 Proxy 驱动，当前活跃配置项以 `ACTIVE_CONFIG_ENTRIES` 为准；修改配置项时需要同步考虑 localStorage 与 `xc:config-change` 事件分发。
-- `src/tracker/index.ts` 仅作为共享运行时状态聚合入口；`Room`、`Card`、`Player`、`Zone`、`ConstraintGroup` 等底层对象请从 `src/tracker/` 对应子模块直接导入。
+- `globalConfig` 由 `src/appState/state.ts` 创建，配置列表和 Proxy 位于 `src/appState/configStore.ts`，当前活跃配置项以 `ACTIVE_CONFIG_ENTRIES` 为准；修改配置项时需要同步考虑 localStorage 与 `xc:config-change` 事件分发。
+- `src/tracker/index.ts` 仅导出 `Game`；配置、应用状态、山河图、UI 和用户数据从 `src/appState/` 导入。`Room`、`Card`、`Player`、`Zone`、`ConstraintGroup` 等底层对象请从各自子模块直接导入。
 - 远端配置通过 `src/config/ConfigManager.js` 从 `Config_w.sgs` 加载并分发到各配置解析器，解析结果通过单例模式全局共享。
 - 代码缩进遵循 2 空格；修改局部代码时保持邻近代码风格，不做无关格式化。
 - 用户可见文本和注释主要使用中文；新增用户可见文案默认使用中文。

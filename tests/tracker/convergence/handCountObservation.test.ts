@@ -11,6 +11,59 @@ import { getPlayerHandCardsBySeat } from '@/tracker/room/movement/sourceQueries'
 import { getPlayerCardsSnapshot } from '@/tracker/projection/playerSnapshot'
 
 describe('玩家手牌数观测', () => {
+  it('观测手牌数可延后额度刷新并由 Room 收敛统一更新', () => {
+    const { room } = createTestRoom({ cardIDs: [1, 2, 3], seatIDs: [1] })
+    const player = room.getPlayer(1)!
+    const refresh = vi.spyOn(player, 'refreshUnknownCardCount')
+
+    room.syncObservedPlayerHandCount(1, 2, { resolve: false })
+    expect(player.observedHandCount).toBe(2)
+    expect(refresh).not.toHaveBeenCalled()
+    room.resolveConstraints()
+    expect(player.unknownCardCount).toBe(2)
+
+    refresh.mockClear()
+    room.syncObservedPlayerHandCount(1, 1)
+    expect(player.unknownCardCount).toBe(1)
+    expect(refresh.mock.calls.every(([allocation]) => allocation !== undefined)).toBe(true)
+
+    player.syncObservedHandCount(3)
+    expect(player.unknownCardCount).toBe(3)
+  })
+
+  it('大量相交手牌约束在预算耗尽时保留组上界且不修改候选', () => {
+    const cardIDs = Array.from({ length: 45 }, (_, index) => index + 1)
+    const { room } = createTestRoom({ cardIDs, seatIDs: [1] })
+    const cards = cardIDs.map((id) => getCard(room, id)!)
+    const hand = playerLocation(1, 'hand')
+    const mark = playerLocation(1, 'mark', 700)
+    room.clearCardsFromPublicZones(cards)
+    cards.forEach((card) => card.setLocationCandidates([hand, mark]))
+    const groupSizes: number[] = []
+    const groupedCards = new Set<(typeof cards)[number]>()
+    for (let constraint = 0; constraint < 18; constraint += 1) {
+      const members = cards.filter((_, index) => ((index + 1) * (constraint + 3) * 13) % 47 < 24)
+      groupSizes.push(members.length)
+      members.forEach((card) => groupedCards.add(card))
+      room.createConstraintGroup({
+        cards: members,
+        expectedSlotsByLocation: new Map([[hand, 10]])
+      })
+    }
+    const warn = vi.spyOn(trackerLogger, 'warn').mockImplementation(() => {})
+    const allocation = computeHandSlotAllocation(room).get(1)!
+
+    expect(warn).toHaveBeenCalledWith(
+      '手牌容量求解超出状态预算，保留保守上界',
+      expect.objectContaining({ exploredStates: 10000 })
+    )
+    expect(allocation.candidateKnownUpperBound).toBe(
+      Math.min(...groupSizes.map((size) => groupedCards.size - size + 10))
+    )
+    expect(cards.every((card) => card.locationCandidates.length === 2)).toBe(true)
+    warn.mockRestore()
+  })
+
   it.each([
     [0, 1, 2, 3, 4, 5, 6, 7],
     [0, 2]

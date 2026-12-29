@@ -1,6 +1,6 @@
 import type { Card } from '../model/Card'
-import type { Room } from '../Room'
-import type { CardID } from '../types'
+import type { SkillRoomContext } from '../room/contracts'
+import type { CardID } from '../types/primitives'
 import { getPositiveIDs } from '../helper/cardIDs'
 
 type KnownCardCommit = {
@@ -19,7 +19,7 @@ export type ExchangeKnownCardPlan = {
  * 调用方仍须校验协议张数与桶容量，再提交计划；失配时不借用其它批次的实体。
  */
 export function planExchangeKnownCards(
-  room: Room,
+  room: SkillRoomContext,
   cardIDs: readonly CardID[],
   candidates: readonly Card[]
 ): ExchangeKnownCardPlan {
@@ -50,7 +50,10 @@ export function planExchangeKnownCards(
 }
 
 /** 整批复核后才确认身份，保留预检失败时的原始状态。 */
-export function commitExchangeKnownCards(room: Room, plan: ExchangeKnownCardPlan): boolean {
+export function commitExchangeKnownCards(
+  room: SkillRoomContext,
+  plan: ExchangeKnownCardPlan
+): boolean {
   const canCommit = plan.commits.every(({ card, cardID, materialize }) =>
     materialize ? room.probeMaterialize(cardID, card) === card : card.id === cardID
   )
@@ -89,7 +92,7 @@ export function getExchangeSourceCards(cardIDs: readonly CardID[], cards: readon
   return cards.filter((card) => !knownIDs.has(card.id))
 }
 
-export function clearExchangeBatches(room: Room, keys: Iterable<string | null>): void {
+export function clearExchangeBatches(room: SkillRoomContext, keys: Iterable<string | null>): void {
   for (const key of keys) {
     if (key !== null) room.publicZones.deleteExchangeBatch(key)
   }

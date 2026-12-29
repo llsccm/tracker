@@ -1,5 +1,6 @@
 import { logic } from './logic.js'
 import { Init } from './dom.js'
+import { attachProtocolRecorder } from './recorder'
 import { notifyScriptError } from './utils/errorNotifier.js'
 
 console.info(
@@ -9,6 +10,10 @@ console.info(
 
 const _SGSMODULE = []
 window._SGSMODULE = _SGSMODULE
+
+if (import.meta.env.DEV) {
+  attachProtocolRecorder(window._SGSMODULE)
+}
 
 const sgsConsoleLog = function (...args) {
   const msg = args[0]

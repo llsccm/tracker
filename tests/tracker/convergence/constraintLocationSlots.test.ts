@@ -1,3 +1,4 @@
+import type { LocationCandidateInput } from '@/tracker/types/endpoints'
 import { describe, expect, it } from 'vitest'
 import { ConstraintGroup } from '@/tracker/constraint/ConstraintGroup'
 import { computeHandSlotAllocation } from '@/tracker/constraint/handSlotUsage'
@@ -18,11 +19,14 @@ describe('区间名额', () => {
     equipmentContainer(161, 700),
     { type: 'popup', spaceID: 3544 },
     { type: 'outside', zone: 'exchange', batchID: 'batch:1' }
-  ])('对象名额缓存与字符串位置键解析语义一致（%j）', (location) => {
-    const group = new ConstraintGroup({ expectedSlotsByLocation: new Map([[location, 1]]) })
-    const key = createLocationCandidateKey(location)
-    expect(group.getExpectedLocation(key)).toEqual(parseLocationCandidateKey(key))
-  })
+  ] satisfies LocationCandidateInput[])(
+    '对象名额缓存与字符串位置键解析语义一致（%j）',
+    (location) => {
+      const group = new ConstraintGroup({ expectedSlotsByLocation: new Map([[location, 1]]) })
+      const key = createLocationCandidateKey(location)
+      expect(group.getExpectedLocation(key)).toEqual(parseLocationCandidateKey(key))
+    }
+  )
 
   it('位置解析缓存保持名额原地更新、删除和整表替换后的读面一致', () => {
     const { room } = createTestRoom({ cardIDs: [1, 2], seatIDs: [0, 3] })
@@ -180,7 +184,6 @@ describe('完整位置名额生命周期', () => {
         ['player:2:hand:none', { min: 0, max: 0 }]
       ])
     )
-    expect(group).not.toHaveProperty('expectedSlotsBySeat')
     room.constraintGroupsDirty = false
     room.createConstraintGroup({
       id: group.id,
@@ -362,7 +365,6 @@ describe('完整位置名额生命周期', () => {
 
     expect(group.expectedSlotsByLocation).toEqual(slots)
     expect(group.expectedSlotsByLocation).not.toBe(slots)
-    expect(group).not.toHaveProperty('expectedSlotsBySubZone')
     room.constraintGroupsDirty = false
     expect(room.createConstraintGroup({ id: group.id })).toBe(group)
     expect(group.expectedSlotsByLocation).toEqual(slots)

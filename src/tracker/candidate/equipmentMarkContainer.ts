@@ -1,6 +1,7 @@
 // 装备附属标记容器注册表：关联装备实体与标记空间；空间迁移以 mark 协议为准。
 // 当前只有木牛流马：装备牌 161 承载标记空间 700；后续新增同类装备只扩展这里。
-import type { CardID, ContainerLocationCandidate, SpellID } from '../types'
+import type { CardID, SpellID } from '../types/primitives'
+import type { ContainerLocationCandidate } from '../types/endpoints'
 
 export interface EquipmentMarkContainer {
   equipmentCardID: CardID

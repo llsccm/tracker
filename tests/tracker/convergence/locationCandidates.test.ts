@@ -1,3 +1,4 @@
+import type { LocationCandidateInput } from '@/tracker/types/endpoints'
 import { getPublicZoneConsistencyIssues } from '@/tracker/room/publicZones'
 import { describe, expect, it } from 'vitest'
 import { ConstraintGroup } from '@/tracker/constraint/ConstraintGroup'
@@ -19,7 +20,7 @@ describe('完整位置候选回归', () => {
   it('候选键查询在重排、去重、删除、落定和重置后保持一致', () => {
     const { room } = createTestRoom({ cardIDs: [1], seatIDs: [0, 3] })
     const card = getCard(room, 1)!
-    const locations = [
+    const locations: LocationCandidateInput[] = [
       playerLocation(0, 'mark', 0),
       playerLocation(3, 'hand'),
       publicLocation('pile', 'top', 3),
@@ -294,7 +295,9 @@ describe('完整位置候选回归', () => {
     expect(locationKeys(card)).toEqual(
       [createLocationCandidateKey(seatOneHand), createLocationCandidateKey(seatOneMark)].sort()
     )
-    expect(card.subZoneCandidates).toHaveLength(2)
+    expect(card.locationCandidates.filter((candidate) => candidate.type === 'player')).toHaveLength(
+      2
+    )
   })
 
   it('多座位候选重复投影后约束组 resolve 保持幂等', () => {
@@ -487,5 +490,20 @@ describe('完整位置候选回归', () => {
         .map((seatID) => Number(seatID))
         .sort((a, b) => a - b)
     ).toEqual([0, 2, 7])
+  })
+  it('座位投影共享只读缓存，候选变化和 owner/公共位置迁移都会更新缓存', () => {
+    const { room } = createTestRoom({ cardIDs: [1], seatIDs: [0, 1] })
+    const card = getCard(room, 1)!
+    card.bindTo([0, 1], 'hand')
+    const seats = card.seats
+    expect(card.seats).toBe(seats)
+    card.setSeats([0])
+    expect(card.seats).toEqual(new Set([0]))
+    expect(card.seats).not.toBe(seats)
+    const resolved = card.seats
+    card.moveToPublicZone('discard')
+    expect(card.seats.size).toBe(0)
+    expect(card.seats).not.toBe(resolved)
+    expect(card.seats).toBe(card.seats)
   })
 })

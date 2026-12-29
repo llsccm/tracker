@@ -2,8 +2,12 @@ import { collectConstraintHandSlots, type ConstraintHandSlotState } from './cons
 import { collectHandSlotCardsBySeat } from './handSlotCounts'
 import type { Card } from '@/tracker/model/Card'
 import type { ConstraintGroup } from './ConstraintGroup'
-import type { Room } from '../Room'
-import type { SeatID } from '../types'
+import type { ConstraintRoomContext } from '../room/constraintContext'
+import type { SeatID } from '../types/primitives'
+import { trackerLogger } from '@/utils/logger'
+
+const MAX_BUDGET_STATES = 10000
+const BUDGET_EXCEEDED = Symbol('handSlotBudgetExceeded')
 
 interface HandSlotBudget {
   cards: Set<Card>
@@ -32,7 +36,7 @@ export interface HandSlotAllocation {
  * 只读取协议事实与候选，不选择一个匹配作为身份归属，也不回写 observedHandCount。
  */
 export function computeHandSlotAllocation(
-  room: Room,
+  room: ConstraintRoomContext,
   seatIDs: Iterable<SeatID> = room.players.keys(),
   /** 收敛器可复用同一同步阶段已刷新的玩家区快照。 */
   playerCards?: Card[]
@@ -41,10 +45,12 @@ export function computeHandSlotAllocation(
   const allocations = new Map<SeatID, HandSlotAllocation>()
   if (targetSeats.length === 0) return allocations
   const cardsBySeat = collectHandSlotCardsBySeat(
-    playerCards ?? room.refreshPlayerSnapshot(),
+    playerCards === undefined
+      ? room.refreshPlayerSnapshot()
+      : room.playerSnapshot.getCardsForSeats(targetSeats),
     targetSeats
   )
-  const slots = collectConstraintHandSlots(room.constraintGroups.values())
+  const slots = collectConstraintHandSlots(collectRelatedHandGroups(room, new Set(targetSeats)))
   // 暗覆盖和整座位明牌额度共享查询，缓存只在这次只读计算期间有效。
   const candidateCounts = new Map<string, number>()
   const countKnownSlots = (seatID: SeatID, cards: readonly Card[]): number => {
@@ -113,12 +119,46 @@ export function computeHandSlotAllocation(
   return allocations
 }
 
+/** 暗覆盖依赖可跨座位、跨组；仅裁剪与目标完全无关的分量，保留相交实体的传递闭包。 */
+function collectRelatedHandGroups(
+  room: ConstraintRoomContext,
+  targetSeats: Set<SeatID>
+): ConstraintGroup[] {
+  const selected = new Set<ConstraintGroup>()
+  const cards = new Set<Card>()
+  const groups = [...room.constraintGroups.values()]
+  for (const group of groups) {
+    const targetsSeat = [...group.expectedSlotsByLocation.keys()].some((key) => {
+      const location = group.getExpectedLocation(key)
+      return (
+        location?.type === 'player' &&
+        location.subZone === 'hand' &&
+        targetSeats.has(location.seatID)
+      )
+    })
+    if (!targetsSeat) continue
+    selected.add(group)
+    group.cards.forEach((card) => cards.add(card))
+  }
+  let expanded = true
+  while (expanded) {
+    expanded = false
+    for (const group of groups) {
+      if (selected.has(group) || ![...group.cards].some((card) => cards.has(card))) continue
+      selected.add(group)
+      group.cards.forEach((card) => cards.add(card))
+      expanded = true
+    }
+  }
+  return groups.filter((group) => selected.has(group))
+}
+
 /**
  * 明牌候选在一个座位上最多可覆盖的槽位数，不代表这些身份已确定属于该座位。
  * 每张身份只计一次，同时满足所有组的剩余名额；不同座位分别计算可能上界。
  */
 function countCandidateHandSlots(
-  slots: readonly ConstraintHandSlotState[],
+  slots: readonly ConstraintHandSlotState<ConstraintGroup>[],
   seatID: SeatID,
   candidateCards: readonly Card[]
 ): number {
@@ -171,6 +211,10 @@ function countBudgetComponent(budgets: HandSlotBudget[], cards: Set<Card>): numb
   if (constraints.length === 1) {
     return cards.size - constraints[0].cards.size + constraints[0].count
   }
+  // 每个局部组只约束自己的成员，组外身份仍可占槽。该上界保留全部可行分配。
+  const conservativeUpperBound = Math.min(
+    ...constraints.map((budget) => cards.size - budget.cards.size + budget.count)
+  )
 
   // 同时属于相同约束的身份可以按数量一起求解，无需枚举具体 CardID 组合。
   const useIntegerPatterns = constraints.length <= 30
@@ -221,12 +265,15 @@ function countBudgetComponent(budgets: HandSlotBudget[], cards: Set<Card>): numb
       suffixByConstraint[index][constraint] += patterns[index].count
     })
   }
+  let exploredStates = 0
   const solve = (index: number, state: number): number => {
     if (index === patterns.length) return 0
     const memo = memoByIndex[index]
     const key = useIntegerStates ? state : capacities.join(',')
     const cached = memo.get(key)
     if (cached !== undefined) return cached
+    if (exploredStates >= MAX_BUDGET_STATES) throw BUDGET_EXCEEDED
+    exploredStates += 1
     let upper = suffixCounts[index]
     for (let constraint = 0; constraint < capacities.length; constraint += 1) {
       upper = Math.min(
@@ -252,7 +299,20 @@ function countBudgetComponent(budgets: HandSlotBudget[], cards: Set<Card>): numb
     memo.set(key, best)
     return best
   }
-  return solve(0, useIntegerStates ? stateCount - 1 : 0)
+  try {
+    return solve(0, useIntegerStates ? stateCount - 1 : 0)
+  } catch (error) {
+    if (error !== BUDGET_EXCEEDED) throw error
+    if (import.meta.env.DEV && trackerLogger.enabled !== false) {
+      trackerLogger.warn('手牌容量求解超出状态预算，保留保守上界', {
+        exploredStates,
+        constraintCount: constraints.length,
+        cardCount: cards.size,
+        conservativeUpperBound
+      })
+    }
+    return conservativeUpperBound
+  }
 }
 
 interface HiddenHandCoveragePackage {
@@ -263,7 +323,7 @@ interface HiddenHandCoveragePackage {
 
 /** 剩余名额中明牌候选无法覆盖的部分，才由未决暗实体承接。 */
 function collectHiddenHandCoverage(
-  slots: readonly ConstraintHandSlotState[],
+  slots: readonly ConstraintHandSlotState<ConstraintGroup>[],
   countKnownSlots: (seatID: SeatID, cards: readonly Card[]) => number
 ): { coveredBySeat: Map<SeatID, number>; unresolvedSeats: Set<SeatID> } {
   const packagesByGroup = new Map<ConstraintGroup, HiddenHandCoveragePackage>()

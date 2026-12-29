@@ -1,4 +1,4 @@
-import type { SeatID } from '../types'
+import type { SeatID } from '../types/primitives'
 
 export type SeatInput = SeatID | Iterable<SeatID> | null | undefined
 

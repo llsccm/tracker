@@ -71,6 +71,9 @@ graph TD
 
 浏览器侧默认控制器由 [`src/tracker/runtime/bridge.ts`](../../src/tracker/runtime/bridge.ts) 创建，经 [`src/tracker/runtime/browser.ts`](../../src/tracker/runtime/browser.ts) 导出 `tracker`（`TrackerController`）。
 
+Controller 的注入 `logger.error` 保留原对象绑定；未注入时，每次调用读取当前的
+`trackerLogger.error`，使控制器创建后安装的回放诊断替身仍能捕获失败。日志开关也在调用时读取。
+
 ```mermaid
 sequenceDiagram
     participant Engine as 宿主协议
@@ -182,7 +185,7 @@ Room 重建保留已经收到的对局 ID 和模式信息。
 消息之前或之后，都不会再次重置运行状态；缺少 `gameId` 的旧数据也使用同一座位开局边界。
 
 对局 ID 与模式名称随显式对局重置或 `Game.end()` 清理，不随 `bindRoom(null)` 清理。
-初始化通知不再按相邻类名过滤，录制器保留 `gameId` 和 `matchName`。
+初始化通知不再按相邻类名过滤。
 
 ### 3. 先手与固定视角
 
@@ -209,6 +212,10 @@ Room 重建保留已经收到的对局 ID 和模式信息。
 
 入口：[`src/tracker/view/index.ts`](../../src/tracker/view/index.ts)
 
+主视角确定手牌由 `Room.mainHand` 在投影稳定后同步，Controller 负责跨局订阅与视角切换。
+`PeiXiuHandMirror.js` 通过 `runtime/browser` 的 tracker 读取/订阅；视图挂载、卸载和顺位不会决定领域快照。
+视图卸载时移除保存的 `dxc-seat-overlay-layout` 监听器。
+
 - **早期挂载**（玩家已注册、`isDeckReady === false`）：`initPlayerHandContainers`，`syncTrackerVisibility`，不访问 `CardCounter`。
 - **完整挂载**（`initDeck` 之后）：`buildCardTypeButtons`，`markViewDirty` / `markFullPlayerRender`，`scheduleRender()`。
 - **渲染合并**：`scheduleRender` → `requestAnimationFrame` → `flushRender`。
@@ -226,11 +233,11 @@ Room 重建保留已经收到的对局 ID 和模式信息。
 
 ### 6. 对局运行
 
-- `SsClientVersionNtf`：已有 Room 时提前创建有限模式 Room，具体初始化顺序见上文；录制器保留消息类名，不记录版本字段。
+- `SsClientVersionNtf`：已有 Room 时提前创建有限模式 Room，具体初始化顺序见上文。
 - `MsgReconnectGame`：`tracker.degradeTrackerRoom(msg)` → `Room.degradeTracking()`，向当前 Room 恢复快照，
   继续处理后续协议；`RoomReconnect` 恢复 `CardPileCount`、手牌总数、装备及判定快照。只有重连标记
   时保留同一 Room 的明确洗牌数量锚点；快照先于牌堆初始化时按局暂存。新 Room 默认恢复 `full`。
-  没有先行版本通知的旁观残局仍由此消息降级；录制器保留快照字段及嵌套的 `CardId` / `SpellId`。
+  没有先行版本通知的旁观残局仍由此消息降级。
 - `PubGsCMoveCard`：[`handleMoveCard()`](../../src/handler/PubGsCMoveCard.js) 做预处理、特殊区域（`specialZones`）、局流状态（`gameFlowState`）、技能辅助（`spellEffects` / `skills/*`），再 `tracker.syncTrackerMove()` → `Room.moveCards()` / `shufflePile()`。
 - `MsgGameTurnNtf`：`handleGameTurn` 先调用纯状态 `Game.setTurn` 并重置轮级战法 Laya 状态，首轮再调用
   `updateSeatOverlay(room)` 同步尺寸、提交布局并显示有效座位，最后 `scheduleTrackerRender`；主视角与无效容器始终由覆盖层模块隐藏。
@@ -287,7 +294,7 @@ Room 重建保留已经收到的对局 ID 和模式信息。
 ### 2. 回合与阶段 (Round & Phase)
 
 - `GsCGamephaseNtf` → `handleGamePhase` → `Game.enter(round, seat)`
-- `round === 0`：`Game.enter` 只推进动作角色、回合计数与技能状态；handler
+- `round === 0`：`Game.enter` 推进动作角色和回合计数，发布携带上一行动座位的事件；运行时规则清理技能状态，handler
   负责重置上一行动玩家的战法、清理回合结果 DOM 并更新阶段标签
 - `round > 0`：`Game.enter` 推进阶段计数；handler 根据 `SeatRoundState`
   更新顶部阶段指示
@@ -295,6 +302,8 @@ Room 重建保留已经收到的对局 ID 和模式信息。
 状态机主体与浏览器运行时实例统一在 [`Game.ts`](../../src/tracker/Game.ts)
 （`GameState` 类 + `Game` 实例），玩家阶段消息的 DOM/Laya 副作用集中在
 [`GsCGamephaseNtf.js`](../../src/handler/GsCGamephaseNtf.js)。
+
+`src/tracker/runtime/bridge.ts` 通过 `Game.setLifecycleListener()` 装配 `src/runtime/gameStateEffects.ts` 的外围规则；`beginPlayback` 额外调用 `src/appState/lifecycle.ts` 重置 `UI.seatUIs` 和 `UI.friendGeneral`。GameState 不读取应用 UI。回放器只为自身实例装配计数/技能规则，不触碰浏览器 UI 或 Game 单例。
 
 ### 3. 卡牌移动
 

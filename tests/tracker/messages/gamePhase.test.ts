@@ -1,13 +1,13 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { Game, getElementById, scheduleTrackerRender } = vi.hoisted(() => ({
+const { Game, resetRoundZhanFa, scheduleTrackerRender } = vi.hoisted(() => ({
   Game: {
     currentID: 1 as number | undefined,
     myID: 1 as number | undefined,
     phase: 0,
     enter: vi.fn<(round: number, seatID: number) => void>()
   },
-  getElementById: vi.fn(),
+  resetRoundZhanFa: vi.fn(),
   scheduleTrackerRender: vi.fn()
 }))
 
@@ -16,38 +16,19 @@ vi.mock('@/tracker/runtime/browser', () => ({
   tracker: { scheduleTrackerRender }
 }))
 vi.mock('@/runtime/gameAdapter', () => ({
-  laya: {
-    resetRoundZhanFa: vi.fn()
-  }
+  laya: { resetRoundZhanFa }
 }))
 
 import { handleGamePhase, SeatRoundState } from '@/handler/GsCGamephaseNtf'
 
 describe('GsCGamephaseNtf', () => {
-  const elements = new Map<string, { innerHTML: string; innerText: string }>()
-
   beforeEach(() => {
     Game.currentID = 1
     Game.myID = 1
     Game.phase = 0
     Game.enter.mockReset()
-    Game.enter.mockImplementation((round, seatID) => {
-      Game.currentID = seatID
-      Game.phase = round === SeatRoundState.INIT ? 0 : Game.phase + 1
-    })
+    resetRoundZhanFa.mockReset()
     scheduleTrackerRender.mockReset()
-
-    elements.clear()
-    elements.set('phrase', { innerHTML: '', innerText: '' })
-    elements.set('suit', { innerHTML: '', innerText: 'suit' })
-    elements.set('result', { innerHTML: '待清理', innerText: '' })
-    getElementById.mockReset()
-    getElementById.mockImplementation((id: string) => elements.get(id) ?? null)
-    vi.stubGlobal('document', { getElementById })
-  })
-
-  afterEach(() => {
-    vi.unstubAllGlobals()
   })
 
   it.each([
@@ -62,31 +43,19 @@ describe('GsCGamephaseNtf', () => {
     expect(SeatRoundState.GetRoundStateName(round)).toBe(expectedName)
   })
 
-  it('回合初始化后清理结果 DOM', () => {
+  it('回合初始化推进 Game.enter、重置上家战法并触发渲染', () => {
     handleGamePhase({ Round: SeatRoundState.INIT, SeatID: 2 })
 
     expect(Game.enter).toHaveBeenCalledWith(SeatRoundState.INIT, 2)
-    expect(elements.get('phrase')?.innerText).toBe('回合开始时 (0)')
-    expect(elements.get('suit')?.innerText).toBe('')
-    expect(elements.get('result')?.innerHTML).toBe('')
+    expect(resetRoundZhanFa).toHaveBeenCalledWith(1)
     expect(scheduleTrackerRender).toHaveBeenCalledOnce()
   })
 
-  it('阶段推进使用协议阶段名称，并保留回合结果', () => {
+  it('非初始化阶段推进时不重置战法', () => {
     handleGamePhase({ Round: SeatRoundState.START, SeatID: 2 })
 
-    expect(elements.get('phrase')?.innerText).toBe('开始阶段 (1)')
-    expect(elements.get('suit')?.innerText).toBe('suit')
-    expect(elements.get('result')?.innerHTML).toBe('待清理')
+    expect(Game.enter).toHaveBeenCalledWith(SeatRoundState.START, 2)
+    expect(resetRoundZhanFa).not.toHaveBeenCalled()
     expect(scheduleTrackerRender).toHaveBeenCalledOnce()
-  })
-
-  it('同一 phase 追加阶段时保留已有阶段链', () => {
-    Game.phase = 3
-    elements.get('phrase')!.innerText = '判定(2)>出牌(4)'
-
-    handleGamePhase({ Round: SeatRoundState.START, SeatID: 2 })
-
-    expect(elements.get('phrase')?.innerText).toBe('判定(2)>出牌>开始(4)')
   })
 })

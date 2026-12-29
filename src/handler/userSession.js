@@ -1,5 +1,5 @@
 import { initFrame } from '../dom'
-import { user } from '../tracker'
+import { user } from '@/appState'
 
 const USER_IDENTITY_MESSAGES = new Set([
   'ClientLoginRep',

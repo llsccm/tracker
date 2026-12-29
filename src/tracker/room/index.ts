@@ -20,7 +20,7 @@ export { RoomReconnect } from './reconnect'
 export { RoomMovement } from './movement/RoomMovement'
 
 export type { AnonymizeLocatedIdentityOptions } from './identity'
-export type { MoveEventHandler, RoomSkillPlugin, SkillHandler } from './moveEvents'
+export type { MoveEventHandler, RoomSkillPlugin } from './moveEvents'
 export type { PlayerHandCardIDOptions, PublicRevealPlacementOptions } from './publicZones'
 export type { RoomMoveContext } from './movement/types'
 

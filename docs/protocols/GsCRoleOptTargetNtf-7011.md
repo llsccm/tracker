@@ -58,6 +58,8 @@ ToZoneParam: 0
 - 不应把卡牌从牌堆移出后再随机放回。
 - 本例的 `FromPosition` 和 `ToPosition` 明确为 `65280`（牌顶）；该消息表示展示牌堆顶牌，不表示实体被重新排序。
 
+旁观者也会收到这条同区展示消息。上例在旁观视角为 `CardCount=4`、`CardIDs=[]`，其余移动字段相同。每次权变的观看张数取自本次展示的 `CardCount`。空 ID 数组仍提供张数，牌面仅使用本视角已知的信息。
+
 ## 随后获得已展示牌
 
 ```text
@@ -77,6 +79,10 @@ ToZoneParam: 0
 
 该消息将明确的牌 `158` 从公共牌堆移入 2 号角色的手牌，`MoveType = 18` 表示获得。结合前面的展示消息，`158` 是本次已公开的牌堆顶牌，随后被 2 号获得。来源 `FromPosition = 65282` 是随机/无序位置哨兵；牌的身份由 `CardIDs` 明确给出，不应因该位置值抹去已知身份，也不应由此推断其它展示牌的位置变化。
 
+本次观看 N 张，获得范围就是当时牌顶前 N 张，最多覆盖剩余牌堆。若观看三张，已知的原第四张仍在堆中。发动者收到选中牌的 ID 时直接移动该牌。旁观者此前没有牌堆明牌或未决牌序时，只移入暗槽。获得消息自己的 `CardCount` 表示实际获得张数。
+
+新的观看替换上次范围。获得或其它移动提交后清除旧范围，牌堆初始化也会清理。若只收到获得消息且没有可配对的观看张数，候选范围以剩余牌堆为上界。
+
 ## 相关技能
 
 - 观虚：docs/protocols/GsCRoleOptTargetNtf-987.md
@@ -85,5 +91,5 @@ ToZoneParam: 0
 ## 代码位置
 
 - 目标通知与牌堆明牌：`src/handler/GsCRoleOptTargetNtf.js`
-- 移动位置预处理：`src/tracker/protocol/protocolRules.ts` 的 `normalizeTrackerMovePosition`
+- 观看张数与获得范围：`src/tracker/skill/QuanBian.ts` 与 `src/tracker/protocol/protocolRules.ts` 的 `PILE_GAIN_SELECTIONS`
 - 同区展示识别：`src/tracker/protocol/MoveEventNormalizer.ts` 的 `isSameZoneShowEvent`

@@ -53,7 +53,6 @@
 | `owner`                           | 由 `syncOwnerFromSeats()` 从座位投影派生，不是独立候选状态                            |
 | `locationCandidates`              | 完整位置候选唯一主模型                                                                |
 | `seats`                           | `locationCandidates` 的座位级只读投影                                                 |
-| `subZoneCandidates`               | 玩家完整位置候选的只读投影                                                            |
 | `publicCandidates`                | 牌堆顶/底等公共不确定位置的只读投影                                                   |
 | `suspended`                       | 候选范围过宽时暂停追踪的展示标记                                                      |
 | `getPossibleLocations()`          | 只读展开未决候选或确定位置；暂停追踪时为空，不反向写入投影                            |
@@ -62,8 +61,12 @@
 
 - 外部写入候选推荐只使用 `setLocationCandidates()`、`setSeats()` 和
   `resolveLocationCandidate()`；`bindCandidates()` 仅供内部委托使用，不应列为通用外部写入口。
-- `locationCandidates`、`seats`、`subZoneCandidates`、`publicCandidates` 均不允许
+- `locationCandidates`、`seats`、`publicCandidates` 均不允许
   在外部直接修改。
+- `seats` 返回缓存的 `ReadonlySet<SeatID>`；候选写入使缓存失效，owner 或 location 变化会重新投影。
+  UI 位置文案由 `helper/cardDescription.ts` 的 `getCardLocationDescription(card, context)` 生成。
+
+装备容器位置通过 Room 直接委托 `movement.hiddenMarks.equipment` 解析；`muniuMarkSeat` 仍属于单局暗置账本。暗置确认与物理占位分工在 `hiddenMarkResolver.ts` 和 `hiddenMarkPlaceholders.ts`；部分确认按剩余明牌重建约束，溢出的来源占位返回来源手牌，不能写成 `outside`。
 - `storeLocationCandidates()` 同步维护候选 Key 集合，成员查询与集合相等性比较不重新格式化
   旧候选；冻结候选的 Key 通过弱引用缓存，可变输入不缓存。`getPossibleLocations()` 对确定位置
   复用冻结快照，并按 location、owner、subZone、spellID、popupSpaceID 字段变化刷新。
@@ -88,8 +91,11 @@
 - `moveToPublicZone()`：清空玩家区候选、`seats` 与 `spellID`；移入
   `exile` / `outside` 时重置 `isKnown`。
 - `reset()`：恢复初始牌堆状态并清空时间戳与候选。
+- `suspend(reason)` 将牌移入 suspended 状态，清除候选、玩家字段、弹窗空间与公共区关系，
+  并发送 `card-suspended` 脏事件。`resume()` 恢复追踪资格并发送 `card-resumed`，
+  后续揭示或移动入口写入具体位置。RoomIdentity 维护 `suspendedKnownCards`，RoomConstraints 负责约束组。
 
-位置写入统一经私有 `assignLocationState()` 设置位置字段、时间戳与计数器脏状态；候选提交、
+位置写入统一经私有 `assignLocationState()` 设置位置字段、时间戳与统一日志中的计数器状态事件；候选提交、
 owner 同步和变更事件仍由各入口控制顺序。候选协调含玩家候选时将 `location` 设为 `player` 并清理
 公共区实体引用，公共候选仍保留在 `locationCandidates` 中；无玩家候选的容器分支仍仅在不含公共候选时清理引用。
 公共 `Zone.cards` 中的实体须满足 `card.location === zoneID`，公共候选本身不构成保留实体槽的依据。
@@ -111,7 +117,7 @@ owner 同步和变更事件仍由各入口控制顺序。候选协调含玩家�
 | `hasObservedHandCount` / `observedHandCount` | 协议或移动事件给出的手牌总数事实                                                |
 | `handCountDelta`                             | 降级且无可靠总数时的有符号差量；明确总数到达后清零，不能用作绝对手牌额度 |
 | `unknownCardCount`                           | 观测总数扣除确定明牌及候选明牌容量上界后的未知额度，可能已由暗实体覆盖          |
-| `knownHandCards`                             | 确定普通手牌明牌，由 `Room.syncViewGroups()` 同步                               |
+| `knownHandCards`                             | 确定普通手牌明牌，由 `syncPlayerViewGroups()` 同步                               |
 | `candidateHandCards`                         | 仍属于手牌候选的已知牌，由视图同步写入                                          |
 | `equipCards` / `judgeCards`                  | 装备区与判定区视图数组                                                          |
 | `markCards`                                  | `spellID -> Card[]`，按技能隔离多个标记区                                       |
@@ -131,6 +137,9 @@ card.seats.has(seatID))`，包含匿名暗牌，适合一次性归组而不是�
 - `computeHandSlotAllocation(room)` 同时给出确定明暗占用、候选明牌容量上界、暗实体覆盖和匿名补缺；
   其中 `exactKnownCount` 是确定普通明牌占用的手牌槽位数。
   Player 与收敛器共用该结果。未观测手牌总数、未决名额不足或覆盖无法完整匹配时不执行匿名补位。
+- `Player.syncObservedHandCount()` 默认立即刷新未知额度，可通过 `deferRefresh` 延后。
+  `Room.syncObservedPlayerHandCount()` 只写入观测事实，由收敛器统一消费分配结果。
+  使用 `resolve: false` 批量写入后，调用方需完成一次 `resolveConstraints()` 再读取稳定额度。
 - 重连先使旧手牌总数基线失效，再由 `SeatInfos.HandCardCount`（包括 `0`）恢复。缺少快照时，
   摸牌和出牌只更新 `handCountDelta`；不能从累计摸牌数或本地已知实体数推断整手揭示。
   装备和判定快照使用 `CardId` 恢复身份与区域，判定同时保留 `SpellId`；不直接写入玩家投影数组。
@@ -146,7 +155,7 @@ card.seats.has(seatID))`，包含匿名暗牌，适合一次性归组而不是�
   `replaceAll()` 只用于初始化、洗牌等整区重建。
 - 公共区不表达玩家手牌、装备、判定或标记区所有权；这些由 `Card.location === 'player'`
   与 `Player` 选择器表达。
-- `Zone('exchange')` 拥有命名 `ExchangeBatch`；`room.publicZones.getExchangeBatch(key)` 返回批次视图。
+- `ExchangeZone` 拥有命名 `ExchangeBatch`；`room.publicZones.getExchangeBatch(key)` 返回批次视图。
   `cards` 只返回仍在物理交换区的成员，`candidateCards` 返回带本批令牌的逻辑候选；后者不占物理槽。
   批次通过 `stage()`、`captureNextMove()`、`transferTo()` 管理引用，移动结束清除离区成员，`clear()` 随整区重建或销毁释放引用。
 - 区域 `8` 使用 `location='popup'` 与 `popupSpaceID`，完整位置 key 为 `popup:<spaceID>`，由 `popupSpaces` 持有明牌、暗槽及候选引用；
@@ -170,8 +179,7 @@ flowchart LR
 
 ## 核心不变量
 
-- `locationCandidates` 是完整位置唯一主模型；`seats`、`subZoneCandidates`、
-  `publicCandidates` 都是只读投影。
+- `locationCandidates` 是完整位置唯一主模型；`seats`、`publicCandidates` 都是只读投影。
 - owner 确定不表示子区域确定；`seats.size === 1` 不能替代完整位置约束。
 - 匿名暗牌使用稳定负 `id/entityID`；`isKnown` 与真实身份是两件事，正 ID 不自动代表已公开。
 - 同一张 `Card` 只能有一个当前位置；同一时间只应出现在一个公共 `Zone` 关系中或玩家区投影中。
@@ -202,3 +210,5 @@ flowchart LR
 
 模型相关修改按 [`testing.md`](testing.md) 选择 `pnpm test:tracker`、类型检查、lint 与 build；
 仅修改本文档无需构建。
+
+模型宿主通过 `room/cardHost.ts` 与 `room/constraintContext.ts` 定义；Card 不依赖完整 Room 类型，展示描述由视图显式传入 Room。Zone 的有序关系私有，cards 返回只读数组，修改仅通过区域方法完成。

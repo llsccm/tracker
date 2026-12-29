@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { POSITION_BOTTOM } from '@/tracker/candidate/cardPositions'
 
 const { revealTrackerCards, revealTrackerCardsInZone, setTrackerFirstHand, destroyPingJianWindow } =
@@ -12,7 +12,14 @@ const { revealTrackerCards, revealTrackerCardsInZone, setTrackerFirstHand, destr
 vi.mock('../../../src/tracker/runtime/browser', () => ({
   tracker: {
     dispatchSkillProtocolEvent(event) {
-      return Game.room?.dispatchSkillProtocolEvent?.(event)
+      const intents = Game.room?.dispatchSkillProtocolEvent?.(event) ?? []
+      for (const intent of intents) {
+        if (intent.type === 'reveal') revealTrackerCards(intent.target, intent.cardIDs)
+        if (intent.type === 'revealInZone') {
+          revealTrackerCardsInZone(intent.protocolZone, intent.cardIDs)
+        }
+      }
+      return intents
     },
     revealTrackerCards,
     revealTrackerCardsInZone,
@@ -51,6 +58,8 @@ function seedJieLiBatch(
 }
 
 describe('CGsRoleSpellOptRep', () => {
+  let defaultRoom: Room | null = null
+
   beforeEach(() => {
     revealTrackerCards.mockClear()
     revealTrackerCardsInZone.mockClear()
@@ -63,6 +72,14 @@ describe('CGsRoleSpellOptRep', () => {
     Game.isGameStart = false
     Game.round = 0
     Game.phase = 0
+    defaultRoom = new Room({ gameState: Game })
+    registerDefaultMoveEventHandlers(defaultRoom)
+  })
+
+  afterEach(() => {
+    defaultRoom?.destroy()
+    defaultRoom = null
+    Game.bindRoom(null)
   })
 
   it.each([
@@ -265,7 +282,7 @@ describe('CGsRoleSpellOptRep', () => {
   })
 
   it('评鉴 3911 Datas 为空时销毁窗口并清理存储数据', () => {
-    Game.bindRoom({ mySeatID: 0, seatIDs: [0], size: 1 } as any)
+    defaultRoom!.registerPlayers([{ SeatID: 0, ClientID: 100 }], 100)
     Game.setSpellState(3911, [1, 0, 1, 101, 301])
 
     handleRoleSpellOptRep({
@@ -280,7 +297,7 @@ describe('CGsRoleSpellOptRep', () => {
   })
 
   it('评鉴 3911 保留成功数据、替换帮助数据为完整存储数据并移除干扰数据（样例 1）', () => {
-    Game.bindRoom({ mySeatID: 0, seatIDs: [0], size: 1 } as any)
+    defaultRoom!.registerPlayers([{ SeatID: 0, ClientID: 100 }], 100)
     const storedParams = [
       5, 1, 4, 1192, 3503, 7, 10, 181, 93, 25, 29, 412, 717, 32, 35, 497, 236, 0, 24, 90, 52
     ]
@@ -299,7 +316,7 @@ describe('CGsRoleSpellOptRep', () => {
   })
 
   it('评鉴 3911 保留成功数据、替换帮助数据为完整存储数据并移除干扰数据（样例 2）', () => {
-    Game.bindRoom({ mySeatID: 0, seatIDs: [0], size: 1 } as any)
+    defaultRoom!.registerPlayers([{ SeatID: 0, ClientID: 100 }], 100)
     const storedParams = [
       5, 1, 4, 1192, 3503, 7, 10, 181, 93, 25, 29, 412, 717, 32, 35, 497, 236, 0, 24, 90, 52
     ]
@@ -321,7 +338,7 @@ describe('CGsRoleSpellOptRep', () => {
   })
 
   it('评鉴 3911 若无存储数据则不修改原 Datas', () => {
-    Game.bindRoom({ mySeatID: 0, seatIDs: [0], size: 1 } as any)
+    defaultRoom!.registerPlayers([{ SeatID: 0, ClientID: 100 }], 100)
     const originalDatas = [1, 13, 31, 1225, 3539, 0, 1, 1]
     const msg = {
       Datas: [...originalDatas],

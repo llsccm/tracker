@@ -9,16 +9,17 @@ import {
 } from '@/tracker/helper/moveEndpoint'
 import { trackerLogger } from '@/utils/logger'
 import { MOVE_TYPE } from '@/tracker/protocol/MoveEventNormalizer'
-import type { Room } from '@/tracker/Room'
+import type { RoomContext } from '../contracts'
 import type { RoomMovementCandidates } from './candidates'
 import type { RoomMovementSources } from './sources'
 import { registerPopupSpaceCards } from './popupSpaces'
+import { isUnconstrainedPileToHand } from './context'
 import type { RoomMoveContext } from './types'
 
 /** Unknown-identity movement stage; source taking and target-specific gap rules stay distinct. */
 export class RoomMovementUnknownPlacement {
   constructor(
-    private readonly room: Room,
+    private readonly room: RoomContext,
     private readonly sources: RoomMovementSources,
     private readonly candidates: RoomMovementCandidates
   ) {}
@@ -38,7 +39,7 @@ export class RoomMovementUnknownPlacement {
     if (unknownCount <= 0) return
 
     if (context.skipUnknownMovement) {
-      if (trackerLogger.enabled !== false) {
+      if (import.meta.env.DEV && trackerLogger.enabled !== false) {
         trackerLogger.debug('未知牌移动已由特殊候选逻辑接管', {
           requestedCount: unknownCount,
           fromSeat,
@@ -76,7 +77,11 @@ export class RoomMovementUnknownPlacement {
         )
       })
 
-      if (movedUnknownCards.length > 0 && targetSeats.length > 0) {
+      const constraintCreated =
+        movedUnknownCards.length > 0 &&
+        targetSeats.length > 0 &&
+        !isUnconstrainedPileToHand(context)
+      if (constraintCreated) {
         this.room.createConstraintGroup({
           id: combinationID ?? undefined,
           cards: movedUnknownCards,
@@ -100,7 +105,7 @@ export class RoomMovementUnknownPlacement {
           knownSourceCardIDs: movedUnknownCards
             .filter((card) => card.isKnown === true)
             .map((card) => card.id),
-          constraintCreated: movedUnknownCards.length > 0 && targetSeats.length > 0
+          constraintCreated
         })
       }
 
@@ -142,8 +147,6 @@ export class RoomMovementUnknownPlacement {
     })
     this.room.removeCardsFromConstraintGroups(movedUnknownCards)
 
-    const targetZone = this.room.zones.get(toZone)
-
     if (toZone === 'popup') {
       movedUnknownCards.forEach((card) =>
         card.resolveLocationCandidate({ type: 'popup', spaceID: getPopupSpaceID(context.to) })
@@ -152,6 +155,7 @@ export class RoomMovementUnknownPlacement {
       return
     }
 
+    const targetZone = this.room.zones.get(toZone)
     if (targetZone) {
       targetZone.add(movedUnknownCards, position)
     } else {
@@ -166,7 +170,7 @@ export class RoomMovementUnknownPlacement {
       count: unknownCount
     })
 
-    if (trackerLogger.enabled !== false) {
+    if (import.meta.env.DEV && trackerLogger.enabled !== false) {
       trackerLogger.debug('未知牌进入公共区', {
         requestedCount: unknownCount,
         takenCount,
@@ -198,7 +202,7 @@ export class RoomMovementUnknownPlacement {
 
     const sourceCards = this.room.getPublicZone('discard').cards.filter((card) => card.id > 0)
     // 全暗返回无法判定哪些身份离开弃牌堆；解除整批来源定位，保留身份候选。
-    this.room.pileIdentityLedger.registerAmbiguousOutsideGroup(sourceCards.map((card) => card.id))
+    this.room.identity.registerAmbiguousOutsideGroup(sourceCards.map((card) => card.id))
     sourceCards.forEach((card) =>
       this.room.anonymizeLocatedIdentity(card, 'moveCards:anonymousDiscardReturn', {
         preservePlacement: true

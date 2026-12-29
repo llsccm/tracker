@@ -1,6 +1,5 @@
 import { getPileIdentitySnapshot } from '@/tracker/PileIdentityLedger'
 import { trackerLogger } from '@/utils/logger'
-import { getPublicFieldCandidateCards } from '@/tracker/view/publicFieldCandidates'
 import { CARD_INSTANCE_STATUS } from '@/tracker/projection/CardCounter'
 import { expectLocationIndexMatchesRebuild } from '../helpers/locationIndex'
 import { createTestRoom, getSuspendedIdentityIDs } from '../helpers/room'
@@ -127,7 +126,7 @@ describe('PileIdentityLedger integration', () => {
         CardCount: 4,
         FromZone: 2,
         ToZone: 9,
-        MoveType: 0
+        MoveType: 255
       })
     )
 
@@ -151,7 +150,7 @@ describe('PileIdentityLedger integration', () => {
         CardCount: 4,
         FromZone: 1,
         ToZone: 2,
-        MoveType: 1
+        MoveType: 19
       })
     )
 
@@ -165,7 +164,7 @@ describe('PileIdentityLedger integration', () => {
         CardCount: 4,
         FromZone: 2,
         ToZone: 9,
-        MoveType: 0
+        MoveType: 255
       })
     )
 
@@ -207,7 +206,7 @@ describe('PileIdentityLedger integration', () => {
 
     const room = controller.getTrackerRoom()
     const pile = room.zones.get('pile')!
-    const ledgerApplySpy = vi.spyOn(room.pileIdentityLedger, 'applyMove')
+    const ledgerApplySpy = vi.spyOn(room.identity, 'commitShuffle')
     const replaceAllSpy = vi.spyOn(pile, 'replaceAll')
 
     try {
@@ -915,7 +914,8 @@ describe('PileIdentityLedger integration', () => {
     expect(getSuspendedIdentityIDs(room)).toEqual([4, 5, 6])
     expect(Array.from(room.cardIndex.keys()).sort((left, right) => left - right)).toEqual([4, 5, 6])
     expect(
-      getPublicFieldCandidateCards(room)
+      room.ambiguousKnownIndex
+        .getPublicFieldCandidateCards()
         .map((card) => card.id)
         .sort((left, right) => left - right)
     ).toEqual([4, 5, 6])

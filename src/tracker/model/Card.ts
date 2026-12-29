@@ -1,5 +1,4 @@
 import { BaseCard } from './BaseCard'
-import { getSubZoneName } from '@/tracker/candidate/subZoneCandidate'
 import {
   createLocationCandidateKey,
   fromPublicCandidate,
@@ -11,22 +10,17 @@ import {
   toPublicCandidate
 } from '@/tracker/candidate/locationCandidate'
 import type { LocationCandidateInput } from '@/tracker/candidate/locationCandidate'
-import type { Room } from '@/tracker/Room'
+import type { CardHost } from '../room/cardHost'
+import type { CardID, PublicZoneName, SeatID, SpellID, SubZone } from '@/tracker/types/primitives'
 import type {
-  CardID,
   LocationCandidate,
   PlayerLocationCandidate,
-  PublicCandidate,
-  PublicZoneName,
-  SeatID,
-  SpellID,
-  SubZone,
-  SubZoneCandidate
-} from '@/tracker/types'
+  PublicCandidate
+} from '@/tracker/types/endpoints'
 import { getPublicCandidateLabel } from '@/tracker/candidate/publicCandidate'
 import { toSeatSet, type SeatInput } from '@/tracker/helper/seatIDs'
 
-type CardLocation = PublicZoneName | 'player' | 'suspended'
+import type { CardLocation } from '../types/primitives'
 
 interface LocationState {
   location: CardLocation
@@ -42,9 +36,9 @@ interface SeatChangeSnapshot {
   previousOwner?: SeatID | null
   previousResolvedSeat?: SeatID | null
   previousSeatSize?: number
-  previousSeats?: Set<SeatID>
+  previousSeats?: ReadonlySet<SeatID>
   nextResolvedSeat?: SeatID | null
-  nextSeats?: Set<SeatID>
+  nextSeats?: ReadonlySet<SeatID>
   seatsChanged?: boolean
 }
 
@@ -76,7 +70,7 @@ interface BindOptions {
  */
 export class Card extends BaseCard {
   declare entityID: number
-  declare room: Room
+  declare room: CardHost<Card>
   declare location: CardLocation
   declare subZone: SubZone | null
   declare isKnown: boolean
@@ -89,6 +83,9 @@ export class Card extends BaseCard {
   /** 唯一候选存储；写入时冻结，读面可安全共享，不另存兼容投影。 */
   private _locationCandidates: readonly Readonly<LocationCandidate>[] = Object.freeze([])
   private _locationCandidateKeys: ReadonlySet<string> = new Set()
+  private seatsCache: ReadonlySet<SeatID> | null = null
+  private seatsCacheOwner: SeatID | null = null
+  private seatsCacheLocation: CardLocation | null = null
   private possibleLocationSnapshot: PossibleLocationSnapshot | null = null
   declare suspended: boolean
 
@@ -96,7 +93,7 @@ export class Card extends BaseCard {
    * @param id - 卡牌 ID
    * @param room - 所属 Room 引用
    */
-  constructor(id: CardID, room: Room) {
+  constructor(id: CardID, room: CardHost<Card>) {
     super(id) // 内部由 BaseCard 自动通过 CardConfig 单例拉取 cardInfo
     this.room = room
     this.entityID = id > 0 ? id : room.allocateAnonymousEntityID()
@@ -153,6 +150,7 @@ export class Card extends BaseCard {
 
   /** 仅接收内部已规范化候选；状态迁移与脏事件仍由各领域写入口负责。 */
   private storeLocationCandidates(candidates: readonly LocationCandidate[]): void {
+    this.seatsCache = null
     this._locationCandidates = Object.freeze(
       candidates.map((candidate) => Object.freeze(candidate))
     )
@@ -161,19 +159,21 @@ export class Card extends BaseCard {
     )
   }
 
-  get seats(): Set<SeatID> {
-    // 座位查询读面：未决位置按候选投影，已落定位置读取 owner。
-    const candidateSeats = projectSeatsFromLocationCandidates(this.locationCandidates)
-    if (candidateSeats.size > 0) return candidateSeats
-    if (this.location === 'player' && this.owner !== null) return new Set([this.owner])
-    return new Set()
-  }
-
-  get subZoneCandidates(): SubZoneCandidate[] {
-    // 迁移期兼容读面：玩家子区域候选只从完整位置主模型投影，不再独立存储。
-    return getPlayerLocationCandidates(this.locationCandidates).map(
-      ({ seatID, subZone, spellID }) => ({ seatID, subZone, spellID })
+  get seats(): ReadonlySet<SeatID> {
+    if (
+      this.seatsCache &&
+      this.seatsCacheOwner === this.owner &&
+      this.seatsCacheLocation === this.location
     )
+      return this.seatsCache
+    const candidateSeats = projectSeatsFromLocationCandidates(this.locationCandidates)
+    this.seatsCache =
+      candidateSeats.size > 0
+        ? candidateSeats
+        : new Set(this.location === 'player' && this.owner !== null ? [this.owner] : [])
+    this.seatsCacheOwner = this.owner
+    this.seatsCacheLocation = this.location
+    return this.seatsCache
   }
 
   get publicCandidates(): PublicCandidate[] {
@@ -186,12 +186,6 @@ export class Card extends BaseCard {
         )
       )
       .filter((candidate): candidate is PublicCandidate => Boolean(candidate))
-  }
-
-  hasSameSeats(nextSeats: Set<SeatID>): boolean {
-    const seats = this.seats
-    if (seats.size !== nextSeats.size) return false
-    return Array.from(nextSeats).every((seat) => seats.has(seat))
   }
 
   /**
@@ -210,7 +204,6 @@ export class Card extends BaseCard {
   confirmKnown(): void {
     if (!this.isKnown) {
       this.isKnown = true
-      this.room.markCounterDirty(this)
       // 明牌确认会改变投影（暗牌不投影、明牌进入对应展示桶），需通知增量索引重投影。
       this.room.notifyCardChanged(this, { type: 'card-known-confirmed' })
     }
@@ -391,15 +384,6 @@ export class Card extends BaseCard {
     return Array.from(templates.values())
   }
 
-  deleteSeat(seat: SeatInput, reason = 'deleteSeat'): boolean {
-    const normalizedSeats = toSeatSet(seat)
-    if (normalizedSeats.size === 0) return false
-
-    const nextSeats = new Set(this.seats)
-    normalizedSeats.forEach((seatID) => nextSeats.delete(seatID))
-    return this.setSeats(nextSeats, reason)
-  }
-
   clearSeats(reason = 'clearSeats'): boolean {
     return this.setSeats([], reason)
   }
@@ -432,6 +416,8 @@ export class Card extends BaseCard {
     clearPublicZones = false,
     timestamp = 'current'
   }: LocationState): void {
+    const statusChanged =
+      this.location !== location || this.subZone !== subZone || this.suspended !== suspended
     if (clearPublicZones) this.room.clearCardsFromPublicZones([this])
     this.location = location
     this.popupSpaceID = popupSpaceID
@@ -445,7 +431,7 @@ export class Card extends BaseCard {
     } else {
       this.syncTimestamp()
     }
-    this.room.markCounterDirty(this)
+    if (statusChanged) this.room.notifyCardStatusChanged(this)
   }
 
   /**
@@ -453,7 +439,7 @@ export class Card extends BaseCard {
    */
   private reconcileLocationStateFromCandidates(
     reason: string,
-    previousSeats: Set<SeatID>
+    previousSeats: ReadonlySet<SeatID>
   ): boolean {
     const playerCandidates = getPlayerLocationCandidates(this.locationCandidates)
     const hasPublicCandidate = this.locationCandidates.some(
@@ -568,6 +554,13 @@ export class Card extends BaseCard {
   setLocationCandidates(
     candidates: readonly LocationCandidateInput[] = [],
     reason = 'setLocationCandidates'
+  ): boolean {
+    return this.room.dirtyCardLog.batch(() => this.updateLocationCandidates(candidates, reason))
+  }
+
+  private updateLocationCandidates(
+    candidates: readonly LocationCandidateInput[],
+    reason: string
   ): boolean {
     const uniqueCandidates = new Map<string, LocationCandidate>()
     candidates.forEach((candidate) => {
@@ -706,6 +699,15 @@ export class Card extends BaseCard {
     spellID: SpellID | null = null,
     options: BindOptions = {}
   ): void {
+    this.room.dirtyCardLog.batch(() => this.applyBindCandidates(seats, subZone, spellID, options))
+  }
+
+  private applyBindCandidates(
+    seats: SeatInput,
+    subZone: SubZone | null,
+    spellID: SpellID | null,
+    options: BindOptions
+  ): void {
     const { known = false } = options
     const previousSeats = this.seats
     this.assignLocationState({ location: 'player', subZone, spellID })
@@ -763,50 +765,6 @@ export class Card extends BaseCard {
     })
   }
 
-  /**
-   * 获取对当前卡牌推断位置的友好中文描述（用于 Qcard 悬浮反查 title）
-   * 代替原版高危递归 swap & findKZ 逻辑
-   */
-  getLocationDescription(): string {
-    if (this.suspended) return '位置发散，暂停追踪'
-
-    const ambiguousDescription = this.room.ambiguousKnownIndex.describe(this.id)
-    if (ambiguousDescription) return ambiguousDescription
-
-    if (this.location === 'outside') return '游戏外'
-    if (this.location === 'pile') return '牌堆'
-    if (this.location === 'discard') return '弃牌堆'
-    if (this.location === 'exile') return '销毁'
-    if (this.location === 'exchange') return '交换临时区'
-    if (this.location === 'popup') return `弹窗区 ${this.popupSpaceID}`
-    if (this.location === 'process') return '处理区'
-    if (this.location === 'player') {
-      const parts: string[] = []
-
-      const playerCandidates = getPlayerLocationCandidates(this.locationCandidates)
-      if (playerCandidates.length > 0) {
-        playerCandidates.forEach((candidate) => {
-          const prefix = this.room.formatSeatPrefix(candidate.seatID)
-          parts.push(`${prefix}${getSubZoneName(candidate.subZone)}`)
-        })
-
-        return parts.join('/')
-      }
-
-      const subZone = this.subZone
-      if (subZone === null) return '未知'
-      const zoneName = getSubZoneName(subZone)
-      this.seats.forEach((seatID) => {
-        const prefix = this.room.formatSeatPrefix(seatID)
-        parts.push(`${prefix}${zoneName}`)
-      })
-
-      return parts.join('/')
-    }
-
-    return '未知'
-  }
-
   addPublicCandidate(candidate: PublicCandidate): boolean {
     const normalized = {
       zone: candidate.zone,
@@ -839,6 +797,39 @@ export class Card extends BaseCard {
       return publicCandidate === null || !predicate(publicCandidate)
     })
     return this.setLocationCandidates(nextCandidates, 'removePublicCandidates')
+  }
+
+  /**
+   * 暂停位置追踪，清除物理区域与候选，并通知增量消费者。
+   */
+  suspend(reason: string): boolean {
+    if (this.suspended) return false
+
+    const previousSeats = this.seats
+    const previousOwner = this.owner
+    this.storeLocationCandidates([])
+    this.assignLocationState({
+      location: 'suspended',
+      suspended: true,
+      clearPublicZones: true
+    })
+    this.syncOwnerFromSeats(`suspend:${reason}`, { previousSeats })
+    this.room.notifyCardChanged(this, {
+      type: 'card-suspended',
+      reason,
+      previousOwner,
+      previousSeats: Array.from(previousSeats)
+    })
+    return true
+  }
+
+  /** 恢复追踪资格，具体位置由随后揭示或移动入口写入。 */
+  resume(): boolean {
+    if (!this.suspended) return false
+
+    this.assignLocationState({ location: this.location })
+    this.room.notifyCardChanged(this, { type: 'card-resumed' })
+    return true
   }
 
   /**

@@ -164,8 +164,8 @@ describe('移动组件共享来源查询', () => {
     )
 
     expect(result).toEqual([first, second])
-    // 暗牌来源仍需包含非玩家区的完整位置候选，只保留这一次全量遍历。
-    expect(iterator).toHaveBeenCalledTimes(1)
+    // 来源与明牌补选都复用最新玩家区快照，不遍历全牌池。
+    expect(iterator).not.toHaveBeenCalled()
     expect(stats.sites.get('resolveConstraints:playerSnapshot')).toBeUndefined()
   })
 })

@@ -1,6 +1,6 @@
 import { hasGameState, type GameState, type GameStateKey } from '../Game'
-import type { Player } from '@/tracker/model'
-import type { SeatID } from '../types'
+import type { Player } from '../model/Player'
+import type { SeatID } from '../types/primitives'
 import { trackerLogger } from '@/utils/logger'
 
 /**
@@ -46,11 +46,6 @@ export abstract class RoomBase {
     if (import.meta.env.DEV && trackerLogger.enabled !== false) {
       trackerLogger.info('Room 设置主视角座位', { mySeatID: this.mySeatID })
     }
-  }
-
-  /** 主视角在牌局中的顺位 */
-  getMyDisplayID(): number | undefined {
-    return this.mySeatID === undefined ? undefined : this.getDisplayID(this.mySeatID)
   }
 
   /**

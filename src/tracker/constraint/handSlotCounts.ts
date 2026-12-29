@@ -1,6 +1,6 @@
 import { getPlayerLocationCandidates } from '../candidate/locationCandidate'
 import { recordTraversal } from '../traversalStats'
-import type { Card } from '@/tracker/model'
+import type { Card } from '../model/Card'
 
 export type HandSlotKind = 'known' | 'candidate'
 

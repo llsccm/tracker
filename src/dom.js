@@ -2,18 +2,20 @@ import { CardConfig } from './config'
 import { ConfigManager } from './config/ConfigManager'
 import { drawMiZhu, refreshZoneMirrorOverflow } from './draw'
 import { laya } from './runtime/gameAdapter'
-import { Game, globalConfig, globalState, UI } from './tracker'
+import { Game } from './tracker'
+import { globalConfig, globalState, UI } from '@/appState'
 import { setTrackerSeatUIReader, tracker } from './tracker/runtime/browser'
 import { drawCitiesUI } from './ui/CitiesUI'
 import { bindDelegatedTooltips } from './ui/domHelpers'
 import { addDragHint, initDragElement } from './ui/drag'
 import { getPanelContentInner, initInjectedInterface } from './ui/frameContent'
+import { mountGeneralPool } from './ui/generalPool'
 import { configureViewport, waitForFrameEnvironment } from './ui/lifecycle'
 import { createSeatOverlay, setSeatOverlayVisible, updateSeatOverlay } from './ui/seatOverlay'
 import { createMainShell } from './ui/shell'
 import { requestWindowResize, subscribeWindowResize } from './ui/windowResize'
 import { bindPeiXiuHandSuitColorRefresh } from './ui/PeiXiuHandMirror'
-import { bindProtocolRecorderControls } from './ui/protocolRecorderControls'
+import { mountProtocolRecorderControls } from './recorder/ui'
 import { loadInterfaceHtml } from './utils/htmlResource'
 import { addTooltip } from './utils/notification'
 import { setPeiXiuMapWindowVisible } from './ui/PeiXiuMapWindow'
@@ -124,6 +126,7 @@ async function addFrame() {
 
   const html = await loadInterfaceHtml()
   iframe.innerHTML = html
+  mountGeneralPool(iframe)
 
   initInjectedInterface({
     container: iframe,
@@ -308,13 +311,8 @@ function buttonClick() {
     }
   }
 
-  const protocolRecordSwitch = document.getElementById('protocolRecordSwitch')
-  const protocolRecorderControls = document.getElementById('protocolRecorderControls')
   if (import.meta.env.DEV) {
-    bindProtocolRecorderControls()
-  } else {
-    protocolRecordSwitch?.closest('.switch-container')?.style.setProperty('display', 'none')
-    protocolRecorderControls?.style.setProperty('display', 'none')
+    mountProtocolRecorderControls()
   }
 }
 

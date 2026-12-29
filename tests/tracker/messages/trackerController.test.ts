@@ -1,3 +1,4 @@
+import type { PublicZoneName } from '@/tracker/types/primitives'
 import { getPileIdentitySnapshot } from '@/tracker/PileIdentityLedger'
 import { describe, expect, it, vi } from 'vitest'
 import { POSITION_BOTTOM, POSITION_RANDOM, POSITION_TOP } from '@/tracker/candidate/cardPositions'
@@ -14,6 +15,89 @@ import { getCard as getCardFixture } from '../helpers/room'
 import { assertPileIdentityLedgerConsistency } from '@/tracker/room/diagnostics'
 
 describe('TrackerController', () => {
+  it.each([undefined, POSITION_TOP, POSITION_BOTTOM])(
+    '牌堆区域揭示在位置 %s 与展示移动保持相同端点顺序',
+    (position) => {
+      const revealedIDs = [1, 2, 3]
+      const { controller, room } = createReadyControllerHarness({ cardIDs: [1, 2, 3, 4, 5] })
+      const comparison = createReadyControllerHarness({ cardIDs: [1, 2, 3, 4, 5] })
+
+      controller.revealTrackerCardsInZone({ zone: 1, id: 255, pos: position }, revealedIDs)
+      comparison.controller.syncTrackerMove(
+        protocolMove({
+          CardIDs: revealedIDs,
+          FromZone: 1,
+          FromID: 255,
+          FromPosition: position ?? POSITION_TOP,
+          ToZone: 1,
+          ToID: 255,
+          ToPosition: position ?? POSITION_TOP,
+          MoveType: 21
+        })
+      )
+
+      const pile = room.getZone('pile').cards
+      expect(pile.map((card) => (card.isKnown ? card.id : 0))).toEqual(
+        comparison.room.getZone('pile').cards.map((card) => (card.isKnown ? card.id : 0))
+      )
+      expect(
+        position === POSITION_BOTTOM
+          ? pile.slice(0, 3).map((card) => card.id)
+          : pile
+              .slice(-3)
+              .reverse()
+              .map((card) => card.id)
+      ).toEqual(position === POSITION_BOTTOM ? [...revealedIDs].reverse() : revealedIDs)
+    }
+  )
+
+  it('控制器异常使用注入 error 并实时读取日志开关', () => {
+    let enabled = true
+    const error = vi.fn()
+    const { controller, room } = createReadyControllerHarness({
+      cardIDs: [1, 2],
+      logger: {
+        get enabled() {
+          return enabled
+        },
+        error
+      }
+    })
+    const failure = new Error('move failed')
+    vi.spyOn(room, 'moveCards').mockImplementation(() => {
+      throw failure
+    })
+
+    controller.syncTrackerMove(protocolMove())
+    expect(error).toHaveBeenCalledWith(
+      '移动同步异常，已跳过本次 tracker 更新',
+      failure,
+      expect.any(Object)
+    )
+
+    error.mockClear()
+    enabled = false
+    controller.syncTrackerMove(protocolMove())
+    expect(error).not.toHaveBeenCalled()
+  })
+
+  it('未注入 error 时调用构造后替换的默认日志方法', () => {
+    const { controller, room } = createReadyControllerHarness({ cardIDs: [1, 2] })
+    const error = createErrorSpy()
+    const failure = new Error('move failed')
+    vi.spyOn(room, 'moveCards').mockImplementation(() => {
+      throw failure
+    })
+
+    controller.syncTrackerMove(protocolMove())
+
+    expect(error).toHaveBeenCalledWith(
+      '移动同步异常，已跳过本次 tracker 更新',
+      failure,
+      expect.any(Object)
+    )
+  })
+
   it('结构化协议揭示保留零号座位、零号标记和普通手牌的空技能号', () => {
     const { controller, room } = createReadyControllerHarness({
       players: [{ SeatID: 0, ClientID: 100 }],
@@ -186,7 +270,7 @@ describe('TrackerController', () => {
       expect(errorSpy).not.toHaveBeenCalled()
       expect(room.cardIndex.get(99)).toMatchObject({ location: 'outside', isKnown: true })
       expect(room.getZone('pile').cards).toEqual(pileBefore)
-      expect(room.zones.has('player')).toBe(false)
+      expect(room.zones.has('player' as PublicZoneName)).toBe(false)
       expect(assertPileIdentityLedgerConsistency(room, 'unregistered-public-show')).toEqual([])
     } finally {
       errorSpy.mockRestore()
@@ -474,7 +558,10 @@ describe('TrackerController', () => {
   it('录像主视角确定后同步座位并重排 SeatUI', () => {
     const seatReads = []
     const { controller, gameState, view } = createTrackerControllerHarness({
-      getSeatUIs: () => seatReads.push('read')
+      getSeatUIs: () => {
+        seatReads.push('read')
+        return []
+      }
     })
 
     controller.initTrackerRoom()
@@ -527,7 +614,10 @@ describe('TrackerController', () => {
   it('通过注入依赖管理房间生命周期', () => {
     const seatReads = []
     const { controller, gameState, view } = createTrackerControllerHarness({
-      getSeatUIs: () => seatReads.push('read')
+      getSeatUIs: () => {
+        seatReads.push('read')
+        return []
+      }
     })
 
     controller.initTrackerRoom()
@@ -549,7 +639,10 @@ describe('TrackerController', () => {
     const warnCalls = []
     const seatReads = []
     const { controller, view } = createTrackerControllerHarness({
-      getSeatUIs: () => seatReads.push('read'),
+      getSeatUIs: () => {
+        seatReads.push('read')
+        return []
+      },
       logger: {
         warn(...args) {
           warnCalls.push(args)

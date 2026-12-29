@@ -29,6 +29,8 @@ vi.mock('@/config', () => ({
 }))
 
 import { handleGameFlowState } from '@/handler/gameFlowState'
+import { POSITION_RANDOM, POSITION_TOP } from '@/tracker/candidate/cardPositions'
+import { applyOpeningMoveFlow } from '@/tracker/protocol/openingFlowRules'
 
 function createRecordGame() {
   const room = {
@@ -42,8 +44,7 @@ function createRecordGame() {
     get myID() {
       return room.mySeatID
     },
-    room,
-    record: vi.fn()
+    room
   }
 
   return { game, room }
@@ -81,8 +82,7 @@ describe('handleGameFlowState 录像主视角', () => {
         handleGameFlowState(createDrawContext(game))
       },
       expectedCalls: 1,
-      expectedSeat: 3,
-      expectedRoomSeat: undefined as number | undefined
+      expectedSeat: 3
     },
     {
       name: '主视角确定后不再随后续明牌摸牌变化',
@@ -92,8 +92,7 @@ describe('handleGameFlowState 录像主视角', () => {
         handleGameFlowState(createDrawContext(game, { ToID: 5, CardIDs: [105, 106, 107, 108] }))
       },
       expectedCalls: 1,
-      expectedSeat: 3,
-      expectedRoomSeat: 3 as number | undefined
+      expectedSeat: 3
     },
     {
       name: '首次摸到暗牌时不确定主视角',
@@ -101,10 +100,9 @@ describe('handleGameFlowState 录像主视角', () => {
         handleGameFlowState(createDrawContext(game, { CardIDs: [0, 0, 0, 0] }))
       },
       expectedCalls: 0,
-      expectedSeat: undefined as number | undefined,
-      expectedRoomSeat: undefined as number | undefined
+      expectedSeat: undefined as number | undefined
     }
-  ])('$name', ({ run, expectedCalls, expectedSeat, expectedRoomSeat }) => {
+  ])('$name', ({ run, expectedCalls, expectedSeat }) => {
     const ctx = createRecordGame()
     run(ctx)
 
@@ -112,6 +110,40 @@ describe('handleGameFlowState 录像主视角', () => {
     if (expectedCalls > 0) {
       expect(setTrackerMySeatID).toHaveBeenCalledWith(expectedSeat)
     }
-    expect(ctx.room.mySeatID).toBe(expectedRoomSeat)
+  })
+
+  it('协议开局流归一化下沉到 TS：开局明摸修正随机位置并识别录像主视角', () => {
+    const game = {
+      isRecord: true,
+      isGameStart: false as boolean | null,
+      isPassed: false as boolean | null,
+      myID: undefined as number | undefined
+    }
+    const initialAdd = moveContext({
+      FromZone: 0,
+      ToZone: 1,
+      ToPosition: POSITION_TOP,
+      MoveType: 19,
+      CardIDs: [1, 2],
+      CardCount: 2
+    }).patched
+    expect(applyOpeningMoveFlow(initialAdd, game)).toEqual({ isSpecialZone: true })
+    expect(game.isGameStart).toBeNull()
+
+    const openingDraw = moveContext({
+      FromZone: 1,
+      FromPosition: POSITION_TOP,
+      ToZone: 5,
+      ToID: 3,
+      MoveType: 1,
+      CardIDs: [101, 102],
+      CardCount: 2
+    }).patched
+    expect(applyOpeningMoveFlow(openingDraw, game)).toEqual({
+      isSpecialZone: false,
+      inferredRecordSeatID: 3
+    })
+    expect(game.isGameStart).toBe(false)
+    expect(openingDraw.FromPosition).toBe(POSITION_RANDOM)
   })
 })

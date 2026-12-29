@@ -1,6 +1,7 @@
 import { resetSeatOverlay } from '@/ui/seatOverlay'
 import { laya } from '@/runtime/gameAdapter'
-import { Game, globalConfig } from '@/tracker'
+import { Game } from '@/tracker'
+import { globalConfig } from '@/appState'
 import { tracker } from '@/tracker/runtime/browser'
 import { destroyPeiXiuMapWindow } from '@/ui/PeiXiuMapWindow'
 import { destroyPingJianWindow } from '@/ui/PingJianWindow'

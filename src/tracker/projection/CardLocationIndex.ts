@@ -4,8 +4,9 @@ import {
 } from '../candidate/locationCandidate'
 import { recordTraversal } from '../traversalStats'
 import type { Card } from '../model/Card'
-import type { Room } from '../Room'
-import type { PublicZoneName, SeatID, SpellID } from '../types'
+import type { ProjectionRoomView } from '../room/contracts'
+import type { DirtyCardCursor } from './DirtyCardLog'
+import type { PublicZoneName, SeatID, SpellID } from '../types/primitives'
 
 type CardsBySeat = Map<SeatID, Card[]>
 type CardsBySpell = Map<SpellID, Card[]>
@@ -57,11 +58,10 @@ export class CardLocationIndex {
 
   // 每张牌上一轮的投影记录，用于增量更新时先按旧记录删除再按新状态插入。
   declare projections: WeakMap<Card, ProjectionRecord>
-  // 玩家区桶保持 room.cards 顺序；orderKey 提供稳定排序键以便增量插入定位。
-  declare cardOrder: Map<Card, number>
-  declare maxOrder: number
-  // 已消费到的 dirtyCardEvents 序号；断档（被 DIRTY_CARD_EVENT_LIMIT splice）时回退全量。
-  declare lastConsumedSeq: number
+  // 玩家区桶复用 Room 的实体创建顺序，快照和索引不再分别维护顺序表。
+  private room: ProjectionRoomView | null = null
+  private cursor: DirtyCardCursor | null = null
+
   // 带容器候选的牌：其投影依赖空间观测，尚未观测时回退装备位置。
   // 装备移动时这些牌自身不脏，增量批次需一并重投影。
   declare containerDependentCards: Set<Card>
@@ -75,9 +75,7 @@ export class CardLocationIndex {
     this.publicByZone = new Map()
 
     this.projections = new WeakMap()
-    this.cardOrder = new Map()
-    this.maxOrder = -1
-    this.lastConsumedSeq = 0
+
     this.containerDependentCards = new Set()
   }
 
@@ -85,7 +83,7 @@ export class CardLocationIndex {
    * 根据当前 Room 状态全量重建投影数据。
    * @param options.record 是否记录 `locationIndex:rebuild` 遍历采样；DEV 影子对比传 false 避免污染基线。
    */
-  rebuild(room: Room, options: { record?: boolean } = {}): void {
+  rebuild(room: ProjectionRoomView, options: { record?: boolean } = {}): void {
     const { record = true } = options
     if (import.meta.env.DEV && record) {
       recordTraversal('locationIndex:rebuild', room.trackedCards.length)
@@ -98,8 +96,7 @@ export class CardLocationIndex {
     this.publicByZone.clear()
 
     this.projections = new WeakMap()
-    this.cardOrder = new Map()
-    this.maxOrder = -1
+    this.room = room
     this.containerDependentCards = new Set()
 
     room.zones.forEach((zone, zoneID) => {
@@ -116,10 +113,7 @@ export class CardLocationIndex {
     })
 
     // 按 room.cards 顺序遍历：桶内顺序即 room.cards 顺序，增量插入也沿用该顺序。
-    room.trackedCards.forEach((card, index) => {
-      this.cardOrder.set(card, room.getDetachedCardOrder(card) ?? index)
-      this.maxOrder = index
-
+    room.trackedCards.forEach((card) => {
       const targets = this.projectCard(room, card)
       targets.forEach((target) => {
         const list = this.listForTarget(target, true)
@@ -129,40 +123,24 @@ export class CardLocationIndex {
       if (this.cardHasContainerCandidates(card)) this.containerDependentCards.add(card)
     })
 
-    this.lastConsumedSeq = room.dirtyCardSeq
-  }
-
-  /**
-   * 为全量 rebuild 之后动态创建的实体预先分配稳定顺序。
-   * 若等到首次脏事件才登记，顺序会取决于实体进入投影桶的先后；
-   * 全量 rebuild 却按 room.cards 创建顺序登记，两条路径随后就会产生不同桶顺序。
-   */
-  registerCard(card: Card, order?: number): void {
-    if (this.cardOrder.has(card) && order === undefined) return
-
-    const nextOrder = order ?? this.maxOrder + 1
-    this.maxOrder = Math.max(this.maxOrder, nextOrder)
-    this.cardOrder.set(card, nextOrder)
+    this.cursor = room.dirtyCardLog.cursor
   }
 
   /**
    * 按 `Room.dirtyCardEvents` 游标增量更新受影响玩家桶与公共区桶。
    * @returns 是否走了增量路径；false 表示检测到游标断档并回退了全量 rebuild。
    */
-  applyDirtyCardEvents(room: Room, options: ApplyDirtyOptions = {}): boolean {
-    const events = room.dirtyCardEvents
+  applyDirtyCardEvents(room: ProjectionRoomView, options: ApplyDirtyOptions = {}): boolean {
+    const changes = room.dirtyCardLog.consume(this.cursor)
 
     // 断档检测：需要的下一条事件已被 DIRTY_CARD_EVENT_LIMIT splice 掉时，只能全量回退。
-    if (events.length > 0 && events[0].seq > this.lastConsumedSeq + 1) {
+    if (changes.overflowed) {
       this.rebuild(room)
       room.players.forEach((_, seatID) => options.affectedSeats?.add(seatID))
       return false
     }
 
-    const affectedCards = new Set<Card>()
-    for (const event of events) {
-      if (event.seq > this.lastConsumedSeq) affectedCards.add(event.card)
-    }
+    const affectedCards = changes.cards
 
     const affectedZones = new Set<PublicZoneName>()
     for (const zoneID of options.dirtyPublicZones ?? []) {
@@ -195,14 +173,14 @@ export class CardLocationIndex {
     if (import.meta.env.DEV) {
       recordTraversal('locationIndex:applyDirty', affectedCards.size)
     }
-    this.lastConsumedSeq = room.dirtyCardSeq
+    this.cursor = changes.cursor
     return true
   }
 
   /**
    * 单牌重投影：先按旧投影记录从桶中删除，再按当前状态计算新投影并有序插入。
    */
-  applyCardChange(room: Room, card: Card, affectedSeats?: Set<SeatID>): void {
+  applyCardChange(room: ProjectionRoomView, card: Card, affectedSeats?: Set<SeatID>): void {
     const previous = this.projections.get(card)
     if (previous) {
       previous.targets.forEach((target) => {
@@ -225,7 +203,7 @@ export class CardLocationIndex {
   /**
    * 只刷新受影响公共区的有序数组，避免全量 `room.zones.forEach()`。
    */
-  refreshPublicZones(room: Room, zoneIDs: Iterable<PublicZoneName>): void {
+  refreshPublicZones(room: ProjectionRoomView, zoneIDs: Iterable<PublicZoneName>): void {
     for (const zoneID of zoneIDs) {
       if (room.zones.has(zoneID)) {
         this.publicByZone.set(zoneID, [...room.getZone(zoneID).cards])
@@ -246,7 +224,7 @@ export class CardLocationIndex {
    * 该函数是 rebuild 与增量共用的唯一投影真源，避免两条路径分类逻辑分裂。
    * 非玩家区牌返回空数组（公共区顺序由 publicByZone 单独维护）。
    */
-  private projectCard(room: Room, card: Card): ProjectionTarget[] {
+  private projectCard(room: ProjectionRoomView, card: Card): ProjectionTarget[] {
     if (card.location !== 'player') return []
 
     const targets: ProjectionTarget[] = []
@@ -387,12 +365,7 @@ export class CardLocationIndex {
   }
 
   private orderOf(card: Card): number {
-    const existing = this.cardOrder.get(card)
-    if (existing !== undefined) return existing
-
-    // rebuild 之后新增（append 到 room.cards 末尾）的牌，顺序键单调递增即可保持追加序。
-    this.registerCard(card)
-    return this.cardOrder.get(card) ?? this.maxOrder
+    return this.room!.getCardOrder(card)
   }
 }
 
@@ -400,7 +373,10 @@ export class CardLocationIndex {
  * 把各桶归一化为可比较的纯结构（用 room.cards 下标做身份令牌，含桶内顺序）。
  * 供 DEV 一致性断言与测试比对“增量结果 vs 全量 rebuild 结果”。
  */
-export function toComparableLocationIndex(index: CardLocationIndex, room: Room): unknown {
+export function toComparableLocationIndex(
+  index: ProjectionRoomView['locationIndex'],
+  room: ProjectionRoomView
+): unknown {
   const order = new Map<Card, number>()
   room.cards.forEach((card, cardIndex) => order.set(card, cardIndex))
   const token = (card: Card) => order.get(card) ?? -card.id

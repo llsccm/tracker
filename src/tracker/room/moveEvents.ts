@@ -1,59 +1,48 @@
 import { getMoveCallbackSpellID } from '@/tracker/helper/moveEndpoint'
-import type { Card } from '@/tracker/model'
-import type { Room } from '../Room'
+import type { SkillRoomContext } from './contracts'
+import type { SkillMoveEventHandler, SkillPluginDefinition } from '../protocol/skillPlugin'
+import type { CardID, SeatID, SpellID } from '../types/primitives'
+import type { PileSelection } from '../types/endpoints'
+import type { PatchedMoveCardFields, RawMoveCardEvent } from '../types/protocol'
+import type { NormalizedMoveEvent } from '../types/contracts'
 import type {
-  CardID,
-  MoveRoute,
-  MoveSourceEvent,
-  NormalizedMoveEvent,
-  PatchedMoveCardFields,
-  RawMoveCardEvent,
-  SpellID
-} from '../types'
-import type { PendingSkillMove, SkillProtocolEvent } from '../skill/protocolEvents'
+  SkillIntentResult,
+  SkillProtocolEvent,
+  SkillProtocolIntent
+} from '../protocol/protocolEvents'
 import { summarizeMoveEvent } from '../helper/moveSummary'
 import { trackerLogger } from '@/utils/logger'
+import type { SkillMoveRules } from '../protocol/skillRules'
 
-export type MoveEventHandler = (
-  event: NormalizedMoveEvent,
-  room: Room
-) => NormalizedMoveEvent | null | undefined | void
+export type MoveEventHandler = SkillMoveEventHandler<SkillRoomContext>
+export type RoomSkillPlugin = SkillPluginDefinition<SkillRoomContext>
 
-export type SkillHandler = (
-  card: Card,
-  context: MoveRoute & { sourceEvent?: MoveSourceEvent }
-) => unknown
+interface RegisteredPlugin {
+  readonly plugin: RoomSkillPlugin
+  readonly order: number
+  readonly isWildcard: boolean
+}
 
-export interface RoomSkillPlugin {
-  readonly id: string
-  readonly spellIDs?: readonly (SpellID | '*')[]
-  beforeNormalizeMove?: (
-    patched: PatchedMoveCardFields,
-    raw: Readonly<RawMoveCardEvent>,
-    room: Room
-  ) => 'defer' | void
-  decorateMove?: MoveEventHandler
-  afterMoveCommitted?: (event: NormalizedMoveEvent, room: Room) => void
-  onCardsRevealed?: (cardIDs: readonly CardID[], room: Room) => void
-  onProtocolEvent?: (event: SkillProtocolEvent, room: Room) => PendingSkillMove | void
-  onDeckInitialized?: (room: Room) => void
+function appendIntents(target: SkillProtocolIntent[], result: SkillIntentResult): void {
+  if (!result) return
+  if (Array.isArray(result)) {
+    target.push(...result)
+    return
+  }
+  target.push(result as SkillProtocolIntent)
 }
 
 /** 处理器注册与装饰顺序集中管理，不拥有任何卡牌推断状态。 */
 export class RoomMoveEvents {
-  private readonly skills = new Map<SpellID, SkillHandler>()
-  private readonly plugins = new Map<string, RoomSkillPlugin>()
+  private readonly plugins = new Map<string, RegisteredPlugin>()
+  private registrationSequence = 0
   private legacySequence = 0
 
-  constructor(private readonly room: Room) {}
-
-  get skillHandlers(): ReadonlyMap<SpellID, SkillHandler> {
-    return this.skills
-  }
+  constructor(private readonly room: SkillRoomContext) {}
 
   get moveEventHandlers(): ReadonlyMap<SpellID | '*', readonly MoveEventHandler[]> {
     const handlers = new Map<SpellID | '*', MoveEventHandler[]>()
-    for (const plugin of this.plugins.values()) {
+    for (const { plugin } of this.getOrderedEntries(this.plugins.values())) {
       if (!plugin.decorateMove) continue
       for (const spellID of new Set<SpellID | '*'>(plugin.spellIDs ?? ['*'])) {
         const registered = handlers.get(spellID)
@@ -62,10 +51,6 @@ export class RoomMoveEvents {
       }
     }
     return handlers
-  }
-
-  registerSkillHandler(spellID: SpellID, handler: SkillHandler): void {
-    this.skills.set(spellID, handler)
   }
 
   registerMoveEventHandler(spellID: SpellID | '*', handler: MoveEventHandler): void {
@@ -78,19 +63,61 @@ export class RoomMoveEvents {
 
   registerSkillPlugin(plugin: RoomSkillPlugin): void {
     if (this.plugins.has(plugin.id)) throw new Error(`技能插件重复注册: ${plugin.id}`)
-    this.plugins.set(plugin.id, plugin)
+    const isWildcard = !plugin.spellIDs || plugin.spellIDs.includes('*')
+    this.plugins.set(plugin.id, {
+      plugin,
+      order: ++this.registrationSequence,
+      isWildcard
+    })
+  }
+
+  getSkillMoveRules(spellID: SpellID): SkillMoveRules {
+    const plugins = this.selectPlugins([spellID])
+    return {
+      positionRule: (event) =>
+        plugins.reduce(
+          (positions, plugin) => ({
+            ...positions,
+            ...plugin.positionRule?.(event)
+          }),
+          {}
+        ),
+      sameZoneShowMode: (event) => {
+        for (const plugin of plugins) {
+          const mode = plugin.sameZoneShowMode?.(event)
+          if (mode !== undefined) return mode
+        }
+      }
+    }
+  }
+
+  getPileGainSelection(spellID: SpellID, seatID: SeatID): PileSelection | undefined {
+    for (const plugin of this.selectPlugins([spellID])) {
+      const selection = plugin.pileSelectionRule?.(this.room, seatID, spellID)
+      if (selection !== undefined) return selection
+    }
+  }
+
+  private getOrderedEntries(entries: Iterable<RegisteredPlugin>): RegisteredPlugin[] {
+    return [...entries].sort((left, right) => {
+      const priorityDiff = (left.plugin.priority ?? 0) - (right.plugin.priority ?? 0)
+      if (priorityDiff !== 0) return priorityDiff
+      if (left.isWildcard !== right.isWildcard) return left.isWildcard ? -1 : 1
+      return left.order - right.order
+    })
   }
 
   private selectPlugins(spellIDs: readonly SpellID[]): RoomSkillPlugin[] {
-    const plugins = [...this.plugins.values()]
-    const wildcard = plugins.filter((plugin) => !plugin.spellIDs || plugin.spellIDs.includes('*'))
-    const selected = new Set(wildcard)
+    const selected = new Set<RegisteredPlugin>()
+    for (const entry of this.plugins.values()) {
+      if (entry.isWildcard) selected.add(entry)
+    }
     for (const spellID of spellIDs) {
-      for (const plugin of plugins) {
-        if (plugin.spellIDs?.includes(spellID)) selected.add(plugin)
+      for (const entry of this.plugins.values()) {
+        if (entry.plugin.spellIDs?.includes(spellID)) selected.add(entry)
       }
     }
-    return [...selected]
+    return this.getOrderedEntries(selected).map((entry) => entry.plugin)
   }
 
   beforeNormalizeMove(
@@ -125,7 +152,8 @@ export class RoomMoveEvents {
     }, event)
   }
 
-  afterMoveCommitted(event: NormalizedMoveEvent): void {
+  afterMoveCommitted(event: NormalizedMoveEvent): SkillProtocolIntent[] {
+    const intents: SkillProtocolIntent[] = []
     this.notifyPlugins(
       this.selectPlugins(
         [event.protocol.SpellID, getMoveCallbackSpellID(event, event.protocol.SpellID)].filter(
@@ -133,31 +161,35 @@ export class RoomMoveEvents {
         )
       ),
       'afterMoveCommitted',
-      (plugin) => plugin.afterMoveCommitted?.(event, this.room)
+      (plugin) => appendIntents(intents, plugin.afterMoveCommitted?.(event, this.room))
     )
+    return intents
   }
 
   notifyCardsRevealed(cardIDs: readonly CardID[]): void {
     const ids = Object.freeze([...new Set(cardIDs.filter((id) => id > 0))])
     if (ids.length === 0) return
-    this.notifyPlugins(this.plugins.values(), 'onCardsRevealed', (plugin) =>
-      plugin.onCardsRevealed?.(ids, this.room)
+    this.notifyPlugins(
+      this.getOrderedEntries(this.plugins.values()).map((entry) => entry.plugin),
+      'onCardsRevealed',
+      (plugin) => plugin.onCardsRevealed?.(ids, this.room)
     )
   }
 
-  dispatchSkillProtocolEvent(event: SkillProtocolEvent): PendingSkillMove[] {
-    const moves: PendingSkillMove[] = []
+  dispatchSkillProtocolEvent(event: SkillProtocolEvent): SkillProtocolIntent[] {
+    const intents: SkillProtocolIntent[] = []
     // DataID / Type 不能当作 SpellID；非移动协议由插件按判别联合自行识别。
-    for (const plugin of this.plugins.values()) {
-      const move = plugin.onProtocolEvent?.(event, this.room)
-      if (move) moves.push(move)
+    for (const { plugin } of this.getOrderedEntries(this.plugins.values())) {
+      appendIntents(intents, plugin.onProtocolEvent?.(event, this.room))
     }
-    return moves
+    return intents
   }
 
   onDeckInitialized(): void {
-    this.notifyPlugins(this.plugins.values(), 'onDeckInitialized', (plugin) =>
-      plugin.onDeckInitialized?.(this.room)
+    this.notifyPlugins(
+      this.getOrderedEntries(this.plugins.values()).map((entry) => entry.plugin),
+      'onDeckInitialized',
+      (plugin) => plugin.onDeckInitialized?.(this.room)
     )
   }
 
@@ -178,8 +210,8 @@ export class RoomMoveEvents {
   }
 
   clear(): void {
-    this.skills.clear()
     this.plugins.clear()
+    this.registrationSequence = 0
     this.legacySequence = 0
   }
 }

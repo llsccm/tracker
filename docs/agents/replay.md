@@ -8,6 +8,7 @@
 - 回放器只在 Node/Vitest 中运行，不提供浏览器按钮，也不会把历史协议注入真实对局。
 - 每次回放创建隔离的 `GameState`、`TrackerController` 和 `Room`，按 `seq` 重建座位、牌堆、移动、看牌及
   关键技能状态。
+- 回放器为自身 GameState 注入 `src/runtime/gameStateEffects.ts` 的生命周期规则，并复用同文件的出杀、用牌和摸牌计数函数。该模块仅操作传入实例；回放不导入 `src/appState/` 或浏览器 UI 重置。协议事件类型统一位于 `src/tracker/protocol/protocolEvents.ts`。
 - 下书等浏览器处理器直接使用 `Game` / `tracker` 单例，不在回放中直接调用；回放层使用当前实例的状态和
   Controller 重建对应副作用，并保持“先同步移动、再结算技能”的顺序。
 - 回放入口与普通 tracker 回归分离：`pnpm test:tracker` 不包含 `tests/replay/`；除非用户明确要求，
@@ -61,9 +62,13 @@ PowerShell、编码和文件路径写法按 [`commands.md`](commands.md) 与 Ser
 
 ## JSONL 输入约定
 
-协议录制仅在 DEV 脚本中提供：使用开发服务器，或设置 `NODE_ENV=development` 后执行
-`pnpm build`。普通 `pnpm build`、`pnpm build:prod` 和 `pnpm build:cdn` 默认裁剪录制实现并隐藏
-录制控件。DEV 录制仍在消息白名单过滤前捕获原始协议，保留回放所需字段与顺序。
+旧浏览器端协议录制器及技能内录制元数据已从运行时移除，待后续改为在宿主入口独立采集；当前离线回放器
+独立维护 `RecordedTrackerProtocol` 类型，直接消费外部或既有 JSONL 录制文件。
+
+回放移动上下文显式保存 Controller 返回的就绪 Room，玩家区查询使用
+`getPlayerCardsSnapshot(room)`，不经 `GameState.room` 的窄接口访问完整 Room。
+身份数量写入通过 RoomIdentity 门面；一致性回归可构造实体身份与索引不一致，
+不直接修改只读 `cardIndex` 或 `pileIdentityLedger` 读面。
 
 每行是一个对象，至少包含：
 
@@ -86,6 +91,10 @@ PowerShell、编码和文件路径写法按 [`commands.md`](commands.md) 与 Ser
    `tests/replay/tracker/helpers/protocolReplay`，对最终 `Room` 或报告快照断言；不要把回放 helper
    混入普通 `tests/tracker/` 夹具。
 
+位置描述由 `src/tracker/helper/cardDescription.ts` 的 `getCardLocationDescription(card, room)`
+统一生成，watch、Room 快照和断言失败信息都显式传入当前 Room，不再调用 Card 实例方法。
+该接口迁移必须同步检查回放 helper，普通 tracker 类型检查不覆盖此目录。
+
 约束快照、watch provenance 与变化签名只记录 `expectedSlotsByLocation`，不保留已退役的
 `expectedSlotsBySeat` 运行时字段。连续转移后，因果闭包内仍存活组的位置名额应与最终快照一致。
 位置名额值为 `{ min, max }`；快照与来源追踪复制区间，变化签名同时包含上下界并按位置 key 排序，
@@ -99,7 +108,7 @@ PowerShell、编码和文件路径写法按 [`commands.md`](commands.md) 与 Ser
 历史不完整，后续协议仍正常应用。重连之前已收到的明确洗牌 `CardCount` 保留为数量锚点，重连快照的
 `CardPileCount` 和后续 `2 -> 9` 的明确 `CardCount` 也能重新锚定物理数量，不自动恢复 `full` 模式。
 
-`MsgReconnectGameHand` 以 `SeatIndex` 明确设置旁观残局主视角，覆盖此前的兜底推断；录制器保留
+`MsgReconnectGameHand` 以 `SeatIndex` 明确设置旁观残局主视角，覆盖此前的兜底推断；JSONL 样本包含
 `SeatIndex`、`Count` 与完整 `CardIDs`。回放经相同 Controller 入口恢复绝对手牌总数、正 ID 牌面及
 匿名额度，初始化前收到的手牌快照按 Room 暂存，该步骤标为 `applied`。旧录制仅有 `SeatIndex` 时仍
 恢复视角，并标为 `partial` 说明手牌字段缺失。

@@ -38,8 +38,8 @@
   聚合入口显式写为 `@/tracker/room/index` 或相对路径 `./room/index`，与单局容器 `src/tracker/Room.ts` 的入口区分。
 - `Room` 单层继承 `room/RoomBase.ts`，由基础类提供座位、视角、对局上下文和技能状态访问入口。
   这些字段仍属于同一个 Room 实例；玩家注册、视图脏通知、GameState 绑定和销毁协调保留在 Room。
-- `RoomMovement`、`RoomConstraints`、`RoomPublicZones` 与 `RoomIdentity` 只持有 Room 引用并执行分阶段行为，
-  不拥有另一套独立推断状态。`PlayerSnapshot` 独占玩家区派生缓存，`RoomMoveEvents` 独占处理器注册表。
+- `RoomMovement`、`RoomConstraints` 与 `RoomPublicZones` 通过显式协作接口执行分阶段行为。
+  `RoomIdentity` 独占身份分区、共享实体顺序、范围载体缓存与账本提交；Room 暴露只读身份视图。`PlayerSnapshot` 独占玩家区派生缓存，`RoomMoveEvents` 独占处理器注册表。
 - `RoomDiagnostics` 仅在 DEV 环境挂载，维护诊断抽样状态并报告收敛轮数异常；只读断言由
   `room/diagnostics.ts` 的独立函数执行，不参与牌局状态写入。Room 与行为模块在 DEV 分支
   直接调用独立断言函数，生产构建移除这些检查，不保留原型转发入口。
@@ -83,8 +83,8 @@ Controller 每次创建 Room 后、注册座位前调用 `Game.beginPlayback()`�
 构造、`initDeck()` 与 `destroy()` 通过私有 `resetMutableRoomState()` 统一清理牌实体集合、
 身份分区、约束、脏事件、游标及派生索引。公共区清理和销毁时的实体重置必须先完成，再调用该方法，
 避免清理回调重新留下旧牌事件。`initDeck()` 保留座位、追踪模式、技能注册和重连暂存，随后重建牌堆、
-计数器及玩家投影；`destroy()` 另行解绑对局、清理玩家和技能注册。视图以事件缓冲引用识别牌堆重建，
-序号归零时重新消费，避免沿用旧牌堆的游标和候选缓存。
+计数器及玩家投影；`destroy()` 另行解绑对局、清理玩家和技能注册。消费者通过 `DirtyCardLog` 的世代与序号识别重建，
+即使新旧序号相同，也会回退全量同步，避免沿用旧牌堆的游标。
 
 ## 第三层：Room 持有什么
 
@@ -99,7 +99,7 @@ Controller 每次创建 Room 后、注册座位前调用 `Game.beginPlayback()`�
 | 身份分区     | `deckIdentities`、`unlocatedIdentities`、`suspendedKnownCards`、`pileIdentityLedger` | 暗牌堆真实身份集合、未定位身份、暂停展示实体与 cohort/generation 权威账本           |
 | 推断约束     | `constraintGroups`                                                                   | 局部位置/数量约束                                                                   |
 | 技能临时账本 | GameState `tracker` scope（经 `read/ensure/set/deleteSkillState` 访问）              | 当前 Room 的技能推断状态；存储和生命周期由 GameState 统一管理                       |
-| 扩展注册表   | `RoomMoveEvents` 的技能插件、`skillHandlers` 与旧装饰入口读面                        | 技能生命周期与单牌定位扩展；随 Room 销毁，不跨局复用状态                            |
+| 扩展注册表   | `RoomMoveEvents` 的技能插件与旧装饰入口读面                                          | 技能生命周期与协议扩展；随 Room 销毁，不跨局复用状态                                |
 
 ### 派生状态与缓存
 
@@ -108,8 +108,9 @@ Controller 每次创建 Room 后、注册座位前调用 `Game.beginPlayback()`�
 | 位置投影     | `locationIndex`                                                  | `resolveConstraints()` 消费卡牌脏事件和公共区脏集合，断档时全量重建                        |
 | 模糊明牌反查 | `ambiguousKnownIndex`                                            | 按脏事件增量更新；约束组结构变化只刷新存量条目的分组描述，游标断档时全量重建                |
 | 计数查询     | `counter`                                                        | `initDeck()` 后创建，收敛尾部按脏牌增量更新                                                |
-| 玩家区快照   | `PlayerSnapshot` 内部数组、成员集合、游标与创建顺序              | `getPlayerCardsSnapshot(room)` 提供只读查询；按 `dirtyCardEvents` 增量刷新，断档时回退全量 |
-| View 脏状态  | `viewDirty`、`dirtyCards`、`dirtyCardEvents`、`dirtyPublicZones` | 由卡牌/Zone 变更入口记录，供索引和视图各自按游标消费                                       |
+| 玩家区快照   | `PlayerSnapshot` 内部数组、成员集合、座位子集与游标              | `getPlayerCardsSnapshot(room)` 提供只读查询；按 `dirtyCardEvents` 增量刷新，断档时回退全量 |
+| View 脏状态 | `viewDirty`、`publicViewRevision`、`dirtyCardLog`、`dirtyPublicZones` | 日志倒序定位未消费后缀，再按事件顺序处理；公共区渲染版本独立于索引脏集合，统计、公共区与查询分别决定刷新 |
+| 主视角手牌 | `mainHand`（`MainHandProjection`） | 稳定尾部读取确定手牌索引；Controller 转发订阅，UI 不依赖渲染缓存 |
 
 派生数组、索引桶和快照都不是写入事实。不要直接修改 `locationIndex`、
 `Player.knownHandCards`、`Player.candidateHandCards` 或其它视图分组。
@@ -150,13 +151,17 @@ Handler 不直接修改 `Card`、`Zone` 或玩家投影。
 | 组件 / 文件                                                          | 职责与依赖                                                                                                          |
 | -------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
 | `createMoveContext()` / `room/movement/context.ts`                   | 无状态地解析移动参数并快照移动前来源手牌事实；不持有缓存，独立于协议事件归一化                                      |
-| `RoomMovementSources` / `room/movement/sources.ts`                   | 来源定位、取牌、占位置换和手牌差量；仅通过 `HiddenMarkPlaceholderAccess` 调用标记占位查找、移除与替换               |
+| `RoomMovementSources` / `room/movement/sources.ts`                   | 来源定位、取牌、占位置换和手牌差量；直接依赖 `HiddenMarkPlaceholders` 的占位维护能力 |
 | `RoomMovementUnknownPlacement` / `room/movement/unknownPlacement.ts` | 未知身份移动阶段；保留玩家目标与公共目标各自的缺口处理语义，不假设未知来源实体必为匿名牌                            |
 | `RoomMovementKnownSources` / `room/movement/knownSources.ts`         | outside、公共端点、玩家子区三路已知牌解析与整批身份确认；复用 Room 身份原语与来源查询                               |
 | `RoomMovementKnownPlacement` / `room/movement/knownPlacement.ts`     | 已知牌来源校正、逐牌技能/落区与旧公共槽回补；复用来源置换和标记组件，不复制规则                                     |
 | `RoomMovementCandidates` / `room/movement/candidates.ts`             | 随机手牌转移、公共候选传播和局部约束维护；不持有来源或标记组件                                                      |
-| `RoomMovementHiddenMarks` / `room/movement/hiddenMarks.ts`           | 暗置标记、装备容器位置解析、木牛与标记槽守恒；通过共享查询取得来源占位，不反向依赖来源组件                          |
-| `room/movement/equipmentMarks.ts`                                    | 装备容器座位投影、目标/迁座识别、稳定记录键与全明快照判定；只读传入的实体索引、观测座位和移动上下文，不访问标记账本 |
+| `RoomMovementHiddenMarks` / `room/movement/hiddenMarks.ts`           | 暗置移动阶段入口与组件装配，不反向依赖来源组件 |
+| `room/movement/hiddenMarkStore.ts` | 唯一账本读取、记录创建、互斥确认集合、约束删除与结清 |
+| `room/movement/hiddenMarkPlaceholders.ts` | 占位移动、物化、反向引用、来源手牌回收与全明快照清理 |
+| `room/movement/hiddenMarkResolver.ts` | 三类揭示共享记录遍历、剩余成员/额度重建与结清；容器候选一次写入 |
+| `room/movement/equipmentMarks.ts` | 纯装备规则与 `EquipmentMarks` 观测/迁座组件，共用 `HiddenMarkState` |
+| `room/movement/publicSourceSlots.ts` | 已知牌置换与公共残留修复的统一槽位回补 |
 | `room/movement/sourceQueries.ts`                                     | 无状态的候选读取、手牌查询与未知来源筛选；精确来源优先，同类实体保持原有顺序                                        |
 
 所有组件仍写入同一个 Room；标记账本仍通过 `Room.ensureSkillState()` 保存在按局隔离的 GameState 中。
@@ -168,11 +173,12 @@ Handler 不直接修改 `Card`、`Zone` 或玩家投影。
 公共目标先修复旧公共槽再批量插入，同批已知牌不可互相充当回补占位。
 
 `Room.resolveEquipmentContainerLocationCandidates()` 保留为索引使用的公开入口，直接委托给
-`movement.hiddenMarks`。该组件读取 `HiddenMarkState.muniuMarkSeat` 并交给 `equipmentMarks.ts`
-计算位置；Room 不依赖标记账本内部结构，规则模块也不读取或初始化账本。
+`movement.hiddenMarks.equipment`。该组件读取 `HiddenMarkState.muniuMarkSeat` 并交给纯装备规则
+计算位置；只读查询不初始化账本，Room 不依赖账本内部结构。
 装备映射和 container 候选构造仍在 `candidate/equipmentMarkContainer.ts`，没有增加第二套注册表。
-`hiddenMarks.ts` 保留迁座、记录结算、占位维护和约束重建的协调顺序，单向调用装备规则；
-规则只返回判定结果，不回调暗置标记组件，不另建木牛状态仓库。
+`EquipmentMarks` 在明确迁座后通过注入回调刷新记录投影，不依赖揭示解析器类型或另建木牛状态。
+三类揭示在确认集合变更后统一重建剩余成员约束；通用建组会合并成员，因此旧记录约束先删除再重建。
+全手揭示仍在已知牌物化前执行，有来源手牌背书的溢出占位回到来源手牌。
 
 Room 保留原有移动阶段顺序与最终收敛边界。RoomMovement 本身只实现移动阶段，不为组件或查询
 增加同名转发方法。细分行为直接通过只读组件引用调用：
@@ -193,8 +199,13 @@ Room 保留原有移动阶段顺序与最终收敛边界。RoomMovement 本身�
 不动点循环和消费分配结果的 `reconcileAnonymousHandCards()` 集中在 `room/constraints.ts`；
 手牌分配统一由 `constraint/handSlotUsage.ts` 的 `computeHandSlotAllocation()` 计算。
 手牌分配缓存与受影响座位筛选由 `RoomConstraints` 实现，只在单次求解内有效。
-Room 仍持有权威状态、`resolveTouchedSeats`、收敛轮数与脏事件，DEV 诊断实例通过入口按需传入，
+Room 仍持有权威状态、收敛轮数与脏事件；触碰座位集合由 `RoomConstraints` 私有收敛会话持有，
+`notifyCardChanged()` 委托 `recordTouchedSeats()` 记录变更前后座位。DEV 诊断实例通过入口按需传入，
 不公开诊断字段，也不在约束模块复制状态。
+
+`syncObservedPlayerHandCount()` 延后 Player 的独立额度计算，由随后一次收敛统一刷新。
+`RoomIdentity.suspendKnownCard()` 与 `resumeSuspendedKnownCard()` 委托 Card 状态迁移，
+通过 RoomConstraints 清理约束组，并维护私有暂停集合；恢复后标记视图脏，Card 负责位置字段清理和脏通知。
 
 `resolveConstraints()` 的概念顺序是：
 
@@ -256,8 +267,8 @@ cohort 身份到匿名实体的投影，并协调洗回身份匿名化和物理�
   不能用未定位身份覆盖另一张正 ID 暗公共实体。
 - 公共区已知牌物化只在本次协议 `cardCount` 覆盖的端点范围内分配匿名槽；不能穿透正 ID 暗端点
   扫描更深处的牌，也不能把同批后一张牌回塞到前一张已经消费的物理位置。
-- 公共区无 CardIDs 的匿名移动通常只消费匿名槽；牌堆路径不得仅因已知实体位于端点就推断其
-  身份失效。弃牌堆 `MoveType=18` 及移入玩家区的 `MoveType=15` 对未知获得创建负 ID 占位；
+- 普通牌堆获得优先取底部暗槽，只按张数结算。济宇、权变和非国战宴戏仅追踪当前暗取批次，已知端点或明示身份可收窄本批候选；国战宴戏跳过技能推断。
+  弃牌堆 `MoveType=18` 及移入玩家区的 `MoveType=15` 对未知获得创建负 ID 占位；
   其余非牌堆公共区移动遵守真实端点语义。
 - 玩家来源明牌移入公共区而旧公共槽仍占位时，回补必须服从确定来源和同批隔离，不能让同批
   已知牌互相充当占位，也不能用实体数组顺序提前裁决跨座位随机候选。
@@ -281,7 +292,7 @@ cohort 身份到匿名实体的投影，并协调洗回身份匿名化和物理�
 | 重连残局快照恢复与初始化前暂存                         | `room/reconnect.ts`                                     | 不补造移动协议，不把重连计数当作洗牌 |
 | 座位/视角字段与查询、GameState 上下文、技能状态访问      | `room/RoomBase.ts`                                      | 单层基础类，不依赖完整 Room；不创建独立技能状态仓库                           |
 | 玩家区快照、事件游标、实体创建顺序                       | `projection/playerSnapshot.ts`                          | 唯一派生缓存，独立函数提供只读查询，Room 保留刷新入口                          |
-| 插件注册、阶段分发及输入类型                             | `room/moveEvents.ts`、`skill/protocolEvents.ts`         | 注册表按局隔离，移动与非移动事实使用各自的类型契约                            |
+| 插件注册、阶段分发及输入类型                             | `room/moveEvents.ts`、`protocol/protocolEvents.ts`         | 注册表按局隔离，移动与非移动事实使用各自的类型契约                            |
 | 身份物化、匿名化、外部/suspended 实体创建与世代身份投影  | `room/identity.ts`                                      | Room 保留状态所有权、账本事务协调、公开原语及成功解绑后的诊断；不复制身份账本 |
 | DEV 身份/槽位守恒、玩家快照、影子索引断言与收敛告警      | `room/diagnostics.ts`                                   | 只读检查；测试直接调用独立断言函数，Room 原型不保留诊断包装；抽样计数随初始化/销毁重置 |
 | 稳定且高频的单局公开入口                                 | `Room.ts` 的薄门面                                      | 便于调用方检索与引用追踪                                                      |
@@ -296,25 +307,27 @@ Room 继续负责相应的 `PileIdentityLedger` 事务和阶段顺序。
 新增内部辅助方法时，先判断它是在维护 Room 的权威状态，还是某个行为阶段的实现细节。后者优先放入
 对应行为模块，再由 Room 暴露必要的薄入口。
 
-新实体统一通过 `Room.registerCardEntity()` 追加到 `cards`，同时为 `PlayerSnapshot` 和
-`CardLocationIndex` 登记创建顺序；该原语不移动牌、不发脏事件，也不写身份分区。
+新实体统一通过 `RoomIdentity.registerCardEntity()` 追加到 `cards` 并登记创建顺序，
+`PlayerSnapshot` 与 `CardLocationIndex` 通过 `getCardOrder()` 共享只读顺序；该原语不移动牌、不发脏事件，也不写身份分区。
 初始化牌堆、外部实体创建及历史 detached suspended 实体均使用此入口，避免首次入手时扫描全牌池找顺序。
-公共范围揭示使用 `revealPublicCandidates()` / `ensureDetachedKnownIdentity()`，通过
-`registerDetachedKnownCard()` 登记于独立集合及派生顺序，不追加物理实体。后续有精确匿名来源时，
+公共范围揭示使用 `revealPublicCandidates()` / `RoomIdentity.ensureDetachedKnownIdentity()`，通过
+`registerDetachedKnownCard()` 登记于独立集合及同一顺序表，不追加物理实体。
+`trackedCards` 无范围载体时直接返回 `cards`，有载体时复用缓存数组；注册、回收与重建时失效。后续有精确匿名来源时，
 `materialize()` 在原匿名槽上物化并回收载体、迁移约束引用；匿名手牌对账会保留范围身份需要的物理槽，
 范围落定后再接管。没有合法匿名端点的纯揭示保留范围候选，不能新增实体或覆盖另一正 ID。
 
-`RoomMoveEvents` 通过唯一 ID 注册 `RoomSkillPlugin`，重复 ID 报错。移动阶段通配插件先执行，
-再按动作技能与端点派生的旧回调技能顺序匹配，同一插件最多执行一次；`registerMoveEventHandler()` 是装饰阶段的
-兼容适配入口，只注册插件。`moveEventHandlers` 每次读取时从 `plugins` 按技能投影装饰器，
-不维护第二份注册表；单牌放置回调 `skillHandlers` 仍独立保存并由 `knownPlacement.ts` 消费。
+`RoomMoveEvents` 通过唯一 ID 注册 `RoomSkillPlugin`，重复 ID 报错；支持显式 `priority` 控制顺序
+（默认 `0`，同优先级保持通配优先与注册顺序）。移动阶段按动作技能与端点派生的回调技能匹配，同一插件最多
+执行一次；`registerMoveEventHandler()` 是装饰阶段的兼容适配入口，只注册插件。`moveEventHandlers`
+每次读取时从 `plugins` 按技能投影装饰器，不维护第二份注册表。
 `decorateMove` 只接收完整 `NormalizedMoveEvent`，不补造协议、数量或选项；
 空返回或异常保留上一事件。`beforeNormalizeMove` 返回 `defer` 立即中止；前置/协议异常向上传递，
 提交后通知逐插件隔离异常。`notifyCardsRevealed()` 广播去重后的正 ID。
 
-`dispatchSkillProtocolEvent()` 分发使用技能、目标通知、选择回复与角色数据，返回待续交移动；
-Controller 负责沿普通移动管线提交。`onDeckInitialized` 广播给插件清理相关状态，销毁统一清理
-插件及旧注册表。领域直调仍使用 `Room.moveCards()`，不隐式触发协议插件，避免内部补偿重复通知。
+`dispatchSkillProtocolEvent()` 与 `afterMoveCommitted()` 均可返回结构化意图数组
+`SkillProtocolIntent[]`（移动、揭示、协议区揭示或触发约束收敛），由 Controller 沿标准管线统一执行，
+避免技能插件重入 `room.moveCards()`。`onDeckInitialized` 广播给插件清理相关状态，销毁统一清理插件注册表。
+领域直调仍使用 `Room.moveCards()`，不隐式触发协议插件，避免内部补偿重复通知。
 测试用 `protocolMove()` 构造完整消息；协议端到端测试使用 Controller，低层阶段测试可直接调用 Room。
 
 ## 第六层：核心不变量与修改护栏
@@ -355,7 +368,14 @@ Controller 负责沿普通移动管线提交。`onDeckInitialized` 广播给插�
 - `src/tracker/room/identity.ts`：物化、匿名化、已有身份接管及外部实体创建。
 - `src/tracker/runtime/trackerController.ts`：Room 创建、协议同步、揭示、渲染调度与销毁。
 - `src/tracker/model/Card.ts`、`model/Player.ts`、`model/Zone.ts`：Room 持有的核心领域模型。
-- `src/tracker/PileIdentityLedger.ts`：匿名牌堆身份事务权威。
+- `src/tracker/PileIdentityLedger.ts`：匿名牌堆身份事务权威，对外通过 `PileIdentityLedgerView` 暴露只读视图；快照与诊断分别位于 `identity/pileIdentitySnapshot.ts`、`identity/pileIdentityDiagnostics.ts`。
 
 修改 Room 或其行为模块后，按 [`testing.md`](testing.md) 运行 tracker 回归、类型检查、lint 与 build；
 仅修改本文档及阅读路由无需构建。
+
+## 类型与写入边界
+
+- `types/primitives.ts` 与 `types/endpoints.ts` 保存纯值与端点；`types/protocol.ts` 的移动选项按实体类型参数化，`types/contracts.ts` 将它绑定到 Card。`types/controller.ts` 保存控制器与视图契约，旧 `types.ts` 保留兼容导出。
+- `room/contracts.ts` 汇总 CardHost、ProjectionRoomView、ConstraintRoomContext、SkillRoomContext；模型与行为模块不直接依赖完整 Room 类型。RoomBase 保留座位与技能状态薄入口。
+- 身份的绑定、解绑、发现、暂停与恢复经 RoomIdentity，账本写入经其 commitMove、commitReveal、commitShuffle 等原语。Room.pileIdentityLedger 是只读账本视图。
+- `room/shuffle.ts` 承接洗牌编排；`projection/playerViewSync.ts` 在收敛尾部同步玩家视图数组。Zone 只保存公共区顺序，ExchangeZone 承接命名交换批次。

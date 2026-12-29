@@ -31,7 +31,7 @@
 | 正 ID 如何绑定到匿名槽 | `Room.materialize()`、`RoomMovement.resolveKnownMoveCards()` | `tests/tracker/movement/publicEndpointCards.test.ts`、`tests/tracker/movement/knownDiscardConfirm.test.ts` |
 | cohort 如何消费、合并和降级 | `PileIdentityLedger.applyMove()` | `tests/tracker/identity/pileIdentityLedger.test.ts` |
 | 洗牌如何关闭旧世代 | `Room.shufflePile()`、`PileIdentityLedger.createShuffleTransition()` | `tests/tracker/identity/pileIdentityLedgerIntegration.test.ts` |
-| suspended 身份如何恢复 | `Room.suspendUnresolvedPileIdentitiesForShuffle()`、`Room.resumeSuspendedKnownCard()` | `tests/tracker/identity/pileIdentityLedgerIntegration.test.ts` |
+| suspended 身份如何恢复 | `RoomIdentity.suspendUnresolvedPileIdentitiesForShuffle()`、`RoomIdentity.resumeSuspendedKnownCard()` | `tests/tracker/identity/pileIdentityLedgerIntegration.test.ts` |
 | 账本与 Room 为什么不一致 | `assertPileIdentityLedgerConsistency(room)`、`getPileIdentitySnapshot(ledger)` | `tests/tracker/identity/pileIdentityLedger.test.ts`、`tests/tracker/runtime/traversalBaseline.test.ts` |
 | 重连如何保留有限追踪并恢复数量 | `Room.degradeTracking()`、`RoomReconnect.restore()`、`Room.isPileCountKnown` | `degradedTracking.test.ts`、`reconnectSnapshot.test.ts` |
 
@@ -129,10 +129,11 @@ accountedPileCount
 
 每个仍属于 cohort 的身份，在 Room 中必须且只能由以下一种状态承载：
 
-- 位于 `unlocatedIdentities`；或
-- 位于 `suspendedKnownCards`。
+- 位于 `unlocatedIdentities`。
+- 由 `RoomPileOrder` 的 `detachedKnownCards` 范围载体保存已展示身份及可能去向。
+- 由 `suspendedKnownCards` 的暂停载体保存。
 
-不能两边都没有，也不能同时存在于两边。
+同一身份仅有一个载体，范围身份暂停时仍复用该实体。
 
 ### 暗牌堆匿名
 
@@ -162,8 +163,11 @@ accountedPileCount
 
 - 常规摸牌 `MoveType=1` 必须按协议端点顺序移动实际实体；若端点包含已公开明牌，RoomIdentity 会把
   对应身份作为 `knownPileIdentityIDsConsumed` 精确提交给账本。
-- 非标准牌堆获得且 `CardIDs=[]` 时只消费匿名槽，跳过全部已公开牌堆身份；`POSITION_RANDOM` 只表示
-  匿名代表和批次边界不确定，不证明某个已知身份离堆。
+- 普通牌堆「获得」按牌底检索近似。从底向上跳过明牌，只取足额暗槽，暂时保留已知堆顶。检索条件可能实际命中已展示的牌，当前不按牌名、类别或花色推算。暗槽不足时才解除剩余可选明牌的定位，按实际张数扣牌。
+- 默认技能插件的牌堆选择声明中，济宇从牌堆全范围暗取，权变从本次展示的牌堆顶 N 张中选一，N 取展示消息的 `CardCount`。非国战宴戏在技能插件中限定原牌顶两张；国战从全堆随机取牌，成功与否都不参与技能推断。`RoomPileOrder` 仅为参与推断的选取范围内已展示牌保留可能去向和剩余牌序。后续端点摸牌、亮顶和出牌可以确认归属。
+- 本视角没有未决牌序时，具名获得直接移动对应实体。全暗牌堆按获得张数从端点摘取暗槽，两种情况都跳过牌序求解。牌堆到单一座位的普通手牌由实体直接绑定，技能显式提供组名或数量名额时才为这次物理移动建组。
+- 同时只追踪一次技能暗取。普通无 ID 检索、下一次无序暗取、回堆、洗牌或重连会结束旧批次，保留已确认的实体。非国战宴戏第二张取尽原窗口，仍可确认同一批两张的去向。
+- 单批次的牌序组合过多时，只生成一个 `ConstraintGroup`，候选共享本次暗取的实际名额。组外具名获得直接入手，原名额保持有效。
 - 弃牌堆 `MoveType=18` 及移入玩家区的 `MoveType=8/15` 获得未公开身份的牌时，创建等量负 ID
   暗牌占位，保留无法确定去向的来源实体；规则不绑定 SpellID 或来源位置。显式 `CardIDs` 或技能 `sourceCards` 仍精确移动，
   其余未确定部分也创建暗牌，不从弃牌端点补足。
@@ -176,7 +180,7 @@ accountedPileCount
 
 物化、匿名化及已有身份接管的实现集中在 `src/tracker/room/identity.ts`；对外仍通过 Room 的
 同名原语调用。身份分区、实体池和 `PileIdentityLedger` 的权威来源未改变。新建实体统一经
-`Room.registerCardEntity()` 登记物理创建顺序，位置写入和身份事务仍由原调用流程负责。
+`RoomIdentity.registerCardEntity()` 登记物理创建顺序，位置写入和身份事务仍由原调用流程负责。
 
 `RoomMovement.resolveKnownMoveCards()` 通过 `room/movement/knownSources.ts` 分派 outside、公共端点和
 玩家子区来源，解析后统一恢复 suspended 并确认明牌。公共端点路径依次尝试：
@@ -285,10 +289,15 @@ accountedPileCount
 
 `getPileIdentitySnapshot(ledger)` 的常用字段：
 
-快照与 `assertPileIdentityConsistency(ledger, ...)` 是 `PileIdentityLedger.ts` 的独立函数，
+快照位于 `identity/pileIdentitySnapshot.ts`，`assertPileIdentityConsistency(ledger, ...)` 位于 `identity/pileIdentityDiagnostics.ts`；旧账本模块保留兼容导出，
 Room 最终分区检查使用 `room/diagnostics.ts` 的 `assertPileIdentityLedgerConsistency(room, context)`。
-这些入口不挂在生产类原型上；生产构建未引用时可移除其实现。账本提交时的完整快照回滚与
-内部守恒检查仅在 DEV 分支执行，生产正常提交不复制全部身份集合或序列化诊断结果。
+这些入口不挂在生产类原型上，生产构建未引用时可移除其实现。账本提交前在所有环境复制
+可变身份集合、cohort 与基数，更新抛错时恢复快照且不递增 revision，后续事务可以重试。
+内部全量守恒断言仅在 DEV 分支执行。
+
+回滚回归必须在身份集合已经写入后触发异常，再核对失败前后快照与 revision，并重试同一事务。
+当前用例先消费已知牌堆身份，再在数量对账时抛错，覆盖 `knownPileIdentityIDs` 的恢复；
+仅在首次写入前抛错不能验证快照恢复生效。
 
 | 字段 | 用途 |
 | --- | --- |
@@ -360,3 +369,5 @@ pnpm build
 - [`plans/anonymous-entity-and-slot.md`](../../plans/anonymous-entity-and-slot.md)：稳定负 ID 与匿名槽阶段的历史收缩结论。
 - [`plans/pile-identity-cohort-plan.md`](../../plans/pile-identity-cohort-plan.md)：生产 cohort 账本迁移、验证与最终裁决归档。
 - [`plans/pile-generation-identity-pool-plan.md`](../../plans/pile-generation-identity-pool-plan.md)：世代身份卡池纯模型和 NO-GO 证据。
+
+身份分区由 `RoomIdentity` 私有集合维护，Room 与 RoomIdentity 的对外集合均为只读视图。绑定、解绑和生命周期切换统一在门面内完成；所有账本写入经同一门面，行为模块只读取 `PileIdentityLedgerView`。洗牌编排位于 `room/shuffle.ts`，公开身份同步不会嵌套触发第二次收敛。

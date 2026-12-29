@@ -1,6 +1,7 @@
-import type { Room } from '../Room'
-import type { CardID, PatchedMoveCardFields } from '../types'
-import type { SkillUseSpellMessage } from './protocolEvents'
+import type { SkillRoomContext } from '../room/contracts'
+import type { CardID } from '../types/primitives'
+import type { PatchedMoveCardFields } from '../types/protocol'
+import type { SkillUseSpellMessage } from '../protocol/protocolEvents'
 import { defineStoredCardsPlugin } from './storedCardsPlugin'
 
 export const qianFuPlugin = defineStoredCardsPlugin({
@@ -10,13 +11,13 @@ export const qianFuPlugin = defineStoredCardsPlugin({
   record: recordQianFu
 })
 
-function recordQianFu(room: Room, msg: SkillUseSpellMessage): void {
+function recordQianFu(room: SkillRoomContext, msg: SkillUseSpellMessage): void {
   if (msg.EffectIndex === 2 && !msg.DestSeatIDs?.length) {
     room.setSkillState(msg.SpellID, [...(msg.CardIDs ?? [])])
   }
 }
 
-function handleQianFu(patched: PatchedMoveCardFields, room: Room): void {
+function handleQianFu(patched: PatchedMoveCardFields, room: SkillRoomContext): void {
   const spellCards = room.readSkillState<CardID[]>(patched.SpellID)
 
   if (

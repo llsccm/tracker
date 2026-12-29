@@ -39,14 +39,15 @@ export function createTestRoom({
       })
     }
     room.counter.update()
-    room.dirtyCards.clear()
-    room.dirtyCardEvents = []
-    room.dirtyCardSeq = 0
+    room.dirtyCardLog.reset()
+    room.publicViewRevision = 0
     room.dirtyPublicZones.clear()
-    room.viewDirty = false
+    room.clearViewDirty()
     room.locationIndex.rebuild(room)
     room.ambiguousKnownIndex.rebuild([])
+    room.publicViewRevision = 0
     room.rebuildPlayerSnapshot()
+    room.counter.update()
   }
 
   return { room, gameState }

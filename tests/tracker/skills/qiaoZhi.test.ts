@@ -1,4 +1,5 @@
 import { getPileIdentitySnapshot } from '@/tracker/PileIdentityLedger'
+import { getCardLocationDescription } from '@/tracker/helper/cardDescription'
 import { describe, expect, it } from 'vitest'
 import { getPopupSpaceCards } from '@/tracker/room/movement/popupSpaces'
 
@@ -80,7 +81,7 @@ describe('巧织默认协议管线', () => {
     expect(selectedCard.spellID).toBeNull()
     expect(selectedCard.isKnown).toBe(true)
     expect(selectedCard.hasLocationCandidates?.()).toBe(false)
-    expect(selectedCard.getLocationDescription()).not.toMatch(/巧织/)
+    expect(getCardLocationDescription(selectedCard, room)).not.toMatch(/巧织/)
     expect(discardedCard.location).toBe('discard')
     expect(room.zones.get('discard')!.cards).toContain(discardedCard)
     expect(anonymousHandCardsAfter).toEqual([])
@@ -210,7 +211,7 @@ describe('巧织默认协议管线', () => {
     )
 
     // 若 141 仍在手牌候选/被标成标记，描述不得再带巧织
-    expect(card141.getLocationDescription()).not.toMatch(/巧织/)
+    expect(getCardLocationDescription(card141, room)).not.toMatch(/巧织/)
     if (card141.subZone === 'mark') {
       expect(card141.spellID === 700 || card141.hasLocationCandidates?.()).toBe(true)
     }

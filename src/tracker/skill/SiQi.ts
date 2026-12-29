@@ -1,6 +1,7 @@
 import { POSITION_RANDOM } from '../candidate/cardPositions'
 import { trackerLogger } from '@/utils/logger'
-import type { Room } from '../Room'
+import type { SkillRoomContext } from '../room/contracts'
+import type { RoomSkillPlugin } from '../room/moveEvents'
 import {
   getCount,
   getSourceZoneCards,
@@ -12,7 +13,10 @@ import {
 
 const SI_QI_SPELL_ID = 3543
 
-export default function decorateSiQi(event: MoveEventDraft, room: Room): MoveEventDraft {
+export default function decorateSiQi(
+  event: MoveEventDraft,
+  room: SkillRoomContext
+): MoveEventDraft {
   const move = event.protocol
   if (
     move.FromZone !== 2 ||
@@ -56,4 +60,10 @@ export default function decorateSiQi(event: MoveEventDraft, room: Room): MoveEve
   }
 
   return decorated
+}
+
+export const siQiPlugin: RoomSkillPlugin = {
+  id: 'siQi',
+  spellIDs: [SI_QI_SPELL_ID],
+  decorateMove: decorateSiQi
 }

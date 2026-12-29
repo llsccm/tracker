@@ -16,7 +16,8 @@ const { Game, addTooltip, resetSeatOverlay, tracker, user } = vi.hoisted(() => (
   }
 }))
 
-vi.mock('@/tracker', () => ({ Game, user }))
+vi.mock('@/tracker', () => ({ Game }))
+vi.mock('@/appState', () => ({ user }))
 vi.mock('@/tracker/runtime/browser', () => ({ tracker }))
 vi.mock('@/utils/notification', () => ({ addTooltip }))
 vi.mock('@/ui/seatOverlay', () => ({

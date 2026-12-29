@@ -16,14 +16,29 @@
 - `event.raw` 与 `options.sourceEvent.raw` 引用同一份原始输入；后者随 `MoveOptions` 进入 Room，保留来源追溯。
 - `Room.decorateMoveEvent()` 接收完整标准事件；领域直调仍使用 `Room.moveCards()`。
   `src/handler/PubGsCUseSpell.js` 的接收入口只处理 `isSend=0`，发送消息不进入技能分发、计数或阶段调整。
-  使用技能、目标通知、选择回复和角色数据通过 `dispatchSkillProtocolEvent()` 输入已迁移插件，
-  `SkillProtocolEvent` 的判别联合保持各协议字段语义，不套用移动契约。
-- 默认插件集中注册于 `src/tracker/skill/registerHandlers.ts`；清议/联句、迁附、震寰、生墨、择行和
-  佐练使用归一化前补牌，下书使用成功提交钩子。状态统一在 `tracker` scope；称象 UI 暂存仍在 Handler。
+  使用技能、目标通知、选择回复和角色数据通过 `dispatchSkillProtocolEvent()` 输入 TS 技能插件，
+  `SkillProtocolEvent` 的判别联合保持各协议字段语义，不套用移动契约。`onProtocolEvent` 与
+  `afterMoveCommitted` 可返回结构化 `SkillProtocolIntent`（移动、揭示、协议区揭示、触发收敛），
+  由 `TrackerController` 统一沿标准管线执行，消除技能内重入 `room.moveCards()` 与伪造 0 张移动。
+- 默认插件集中注册于 `src/tracker/skill/registerHandlers.ts`（支持显式 `priority`）；
+  `GsCRoleOptTargetNtf` / `CGsRoleSpellOptRep` 中的纯记牌器揭示及 `GsCUpdateRoleDataExNtf` 的宴戏状态清理
+  已收口至对应 TS 插件与 `protocolReveals.ts`，JS Handler 仅保留外围 UI 与武将信息逻辑。
+  清议/联句、迁附、震寰、生墨、择行和佐练使用归一化前补牌，下书使用成功提交返回揭示意图。
+  状态统一在 `tracker` scope；称象 UI 暂存仍在 Handler。
 - 插件顺序、异常处理、defer、成功通知与销毁边界见 [`room.md`](room.md)；相关集成回归为
   `tests/tracker/skills/skillLifecycle.test.ts` 和 `tests/tracker/skills/skillCardPatches.test.ts`。
 
 ## 快速索引
+
+### 插件声明与移动规则
+
+- `protocol/skillRules.ts` 定义 `SkillMoveRules`。默认插件在 `skill/registerHandlers.ts` 声明
+  `positionRule` 和 `sameZoneShowMode`，Controller 从当前 Room 取得规则后交给 `MoveEventNormalizer`，
+  不在归一化器维护技能 ID 分支。
+- 同区展示按插件注册顺序使用首个明确结果；位置补丁按注册顺序合并，同字段由后一个补丁覆盖。
+  `protocol/protocolRules.ts` 保留天辩、特殊装备、回魂和手气卡等通用修正，技能规则先于通用修正应用。
+- `skill/storedCardsPlugin.ts` 复用暂存牌插件的生命周期包装，技能状态仍属于当前 GameState。
+  回归入口为 `messages/moveEventNormalizer.test.ts` 和相关技能测试。
 
 技能基础设施位于 `src/tracker/skill/skillState.ts` 与 `exchangeCards.ts`：
 
@@ -112,7 +127,7 @@
 
 装备容器规则集中在 `src/tracker/room/movement/equipmentMarks.ts`：区分目标座位观测与真实空间迁移，
 解析容器位置、生成稳定装备记录键并识别完整可见快照。规则只读上下文与显式传入的观测座位，
-不读取 `HiddenMarkState`；`hiddenMarks.ts` 仍独占 `muniuMarkSeat` 的写入及通用记录/占位/约束协调。
+不读取 `HiddenMarkState`；同文件的 `EquipmentMarks` 组件负责 `muniuMarkSeat` 观测与迁座，`hiddenMarkStore.ts` 保存唯一账本，`hiddenMarkPlaceholders.ts` 维护占位，`hiddenMarkResolver.ts` 刷新确认集合与剩余额度。
 零张通知不建立座位观测，普通手牌暗置可以更新观测但不接管空间迁移；现有
 `sourceSeat:muniu:161` 记录键与 `hidden_mark_` 约束组前缀保持不变。
 
@@ -186,10 +201,11 @@
 ## 宴戏（7017）
 
 - 协议与实现取舍见 [`../protocols/PubGsCMoveCard-7017.md`](../protocols/PubGsCMoveCard-7017.md)。
-- `src/tracker/skill/YanXi.ts` 用先获得对方手牌识别成功批次；非国战随后连续取两次当前牌顶，国战成功保留随机来源。
-- 无成功批次时，公开 ID 走普通已知移动；没有真实 ID 则只匿名化移动前牌顶两槽中的明牌，放弃范围候选精度，不影响更深处明牌。
-- Room 的 `anonymizeCards` 流水线同步释放实体定位与 `PileIdentityLedger` 已定位牌堆身份，保留数量和身份全集；不要仅修改 `isKnown`。
-- 状态使用 `tracker` scope 的 `7017`，见 [`skill_state.md`](skill_state.md)；测试见 `tests/tracker/skills/yanXi.test.ts`。
+- 非国战下，`src/tracker/skill/YanXi.ts` 用先获得对方手牌识别成功批次。两条牌堆获得都在同一批原牌顶两张内结算，第一张移出后，第二条只取原批次剩余的一张。
+- 非国战无成功批次时，公开 ID 走普通已知移动。暗取限定为移动前的牌顶两张，后续出牌或亮顶可还原剩余牌序。
+- 国战从整副牌堆随机选取，成功与否都跳过宴戏技能推断，不建立成功批次或牌顶范围。公开 ID 仍走普通已知移动，暗牌只按张数结算。
+- Room 按 `pileSelection.topCount` 释放实体定位，同步更新 `PileIdentityLedger` 和手牌名额。
+- 非国战状态使用 `tracker` scope 的 `7017`，见 [`skill_state.md`](skill_state.md)；测试见 `tests/tracker/skills/yanXi.test.ts`。
 
 ## 整手牌交换（通用协议模式）
 

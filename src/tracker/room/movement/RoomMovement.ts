@@ -6,7 +6,7 @@ import {
   getMoveSeat,
   getMoveMarkSpellID
 } from '@/tracker/helper/moveEndpoint'
-import type { Room } from '@/tracker/Room'
+import type { RoomContext } from '../contracts'
 import { RoomMovementCandidates } from './candidates'
 import { RoomMovementHiddenMarks } from './hiddenMarks'
 import { RoomMovementSources } from './sources'
@@ -15,7 +15,8 @@ import { RoomMovementKnownPlacement } from './knownPlacement'
 import { createMoveContext } from './context'
 import { RoomMovementUnknownPlacement } from './unknownPlacement'
 import type { RoomMoveContext } from './types'
-import type { CardID, RoomMoveRequest } from '@/tracker/types'
+import type { CardID } from '@/tracker/types/primitives'
+import type { RoomMoveRequest } from '@/tracker/types/contracts'
 
 /**
  * Room 的移动阶段实现模块，组合来源、候选、暗置标记与已知牌阶段，不持有独立推断状态。
@@ -33,9 +34,9 @@ export class RoomMovement {
   private readonly knownPlacement: RoomMovementKnownPlacement
   private readonly unknownPlacement: RoomMovementUnknownPlacement
 
-  constructor(private readonly room: Room) {
+  constructor(private readonly room: RoomContext) {
     this.hiddenMarks = new RoomMovementHiddenMarks(room)
-    this.sources = new RoomMovementSources(room, this.hiddenMarks)
+    this.sources = new RoomMovementSources(room, this.hiddenMarks.placeholders)
     this.candidates = new RoomMovementCandidates(room)
     this.knownSources = new RoomMovementKnownSources(room, this.sources)
     this.knownPlacement = new RoomMovementKnownPlacement(room, this.sources, this.hiddenMarks)
@@ -49,6 +50,7 @@ export class RoomMovement {
 
   /** 按来源解析整批已知牌，再统一恢复追踪与确认身份。 */
   resolveKnownMoveCards(context: RoomMoveContext): void {
+    if (!context.knownIDs.length) return
     const resolution = this.knownSources.resolve(context)
     this.knownSources.confirm(context, resolution)
   }
@@ -73,7 +75,7 @@ export class RoomMovement {
     const toZone = getMoveZone(context.to)
 
     // 木牛流马内部牌只随 mark700 协议迁移，不随装备本体移动。
-    if (this.hiddenMarks.handleMuniuMarkMove(context)) return
+    if (this.hiddenMarks.equipment.handleMuniuMarkMove(context)) return
 
     // 暗置标记区候选会接管默认暗牌移动，避免明牌身份被未知占位吞掉。
     if (this.hiddenMarks.handleHiddenMarkMove(context)) return
@@ -127,7 +129,7 @@ export class RoomMovement {
 
       // 完整候选覆盖已经表达了这次 K 张转移；此时不能再确定性挑选暗实体搬到目标。
       // 返回空数组表示候选建模失败，仍允许默认未知移动路径执行保守回退。
-      context.skipUnknownMovement = propagatedCards.length > 0
+      context.skipUnknownMovement = context.skipUnknownMovement || propagatedCards.length > 0
     }
 
     if (
@@ -148,16 +150,18 @@ export class RoomMovement {
       })
     }
 
-    // 若来源公共区已有候选牌，摸入手牌时把公共候选转化为目标玩家手牌候选。
-    this.candidates.propagatePublicCandidatesToHand({
-      fromZone,
-      fromPosition,
-      toZone,
-      targetSeat: targetHandSeat,
-      subZone,
-      count: handMoveCount,
-      sourceEvent
-    })
+    // 端点摸牌会消费该端的范围候选。检索或选牌按各自的来源范围处理。
+    if (!context.pileSelection || context.sourceCards?.length) {
+      this.candidates.propagatePublicCandidatesToHand({
+        fromZone,
+        fromPosition,
+        toZone,
+        targetSeat: targetHandSeat,
+        subZone,
+        count: handMoveCount,
+        sourceEvent
+      })
+    }
   }
 
   /**
@@ -165,7 +169,43 @@ export class RoomMovement {
    * 暗牌进入玩家区时绑定候选席位并创建局部分组；进入公共区时维护 Zone 顺序和公共候选。
    */
   moveUnknownCardsForContext(context: RoomMoveContext): void {
+    const pile =
+      context.pileSelection && context.from.type === 'public' && context.from.zone === 'pile'
+        ? this.room.getZone('pile')
+        : undefined
+    const pileTop =
+      context.pileSelection === 'bottomSearch' ? pile?.cards[pile.cards.length - 1] : undefined
     this.unknownPlacement.move(context)
+    const emptiedPile = pile?.cards.length === 0 && context.movedUnknownCards.length > 0
+    if (
+      (!emptiedPile && (!pileTop || !context.movedUnknownCards.includes(pileTop))) ||
+      context.to.type !== 'player' ||
+      context.to.subZone !== 'hand'
+    )
+      return
+
+    // 整堆已取尽，或底检索已取到牌顶时，移除失效公共分支；不据此锁定获得身份。
+    for (const { card } of this.room.ambiguousKnownIndex.items.values()) {
+      if (
+        card.location !== 'player' ||
+        !card.publicCandidates.some(
+          (candidate) => candidate.zone === 'pile' && (emptiedPile || candidate.position === 'top')
+        )
+      )
+        continue
+      card.setLocationCandidates(
+        [
+          ...card.locationCandidates.filter(
+            (candidate) =>
+              candidate.type !== 'public' ||
+              candidate.zone !== 'pile' ||
+              (!emptiedPile && candidate.position !== 'top')
+          ),
+          { type: 'player', seatID: context.to.seatID, subZone: 'hand', spellID: null }
+        ],
+        'pileSelection:publicConsumed'
+      )
+    }
   }
 
   /** 已知牌落区流水线：批次准备、逐牌来源校正、目标落区与旧公共槽回补。 */

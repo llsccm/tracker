@@ -1,11 +1,12 @@
 import { vi } from 'vitest'
 import { POSITION_RANDOM, POSITION_TOP } from '@/tracker/candidate/cardPositions'
+import { isProtocolPlayerZone } from '@/tracker/protocol/protocolZones'
 import { TrackerController } from '@/tracker/runtime/trackerController'
 import type { RawMoveCardEvent, TrackerControllerOptions, TrackerView } from '@/tracker/types'
 import { trackerLogger } from '@/utils/logger'
 import { createNoopGameState } from './noopRuntime'
 
-/** 控制器错误统一写入模块 logger；测试用 spy 断言并静默输出。 */
+/** 未注入 error 时控制器回退到模块 logger，测试用 spy 断言并静默输出。 */
 export function createErrorSpy() {
   const spy = vi.spyOn(trackerLogger, 'error')
   spy.mockClear()
@@ -90,22 +91,37 @@ export function createReadyControllerHarness({
 
 export function protocolMove(overrides: Partial<RawMoveCardEvent> = {}): RawMoveCardEvent {
   const cardIDs = overrides.CardIDs ?? [1]
+  const fromZone = overrides.FromZone ?? 1
+  const toZone = overrides.ToZone ?? 5
 
   return {
     CardIDs: cardIDs,
     CardCount: cardIDs.length,
-    FromZone: 1,
-    FromID: 255,
+    FromZone: fromZone,
+    FromID: isProtocolPlayerZone(fromZone) ? 1 : 255,
     FromZoneParam: 0,
     FromPosition: POSITION_TOP,
-    ToZone: 5,
-    ToID: 1,
+    ToZone: toZone,
+    ToID: isProtocolPlayerZone(toZone) ? 1 : 255,
     ToZoneParam: 0,
     ToPosition: POSITION_TOP,
     MoveType: 1,
     SpellID: 0,
     ...overrides
   }
+}
+
+export function quanBianViewMove(cardCount: number, cardIDs: number[] = []): RawMoveCardEvent {
+  return protocolMove({
+    SpellID: 7011,
+    MoveType: 21,
+    FromZone: 1,
+    ToZone: 1,
+    FromID: 255,
+    ToID: 255,
+    CardCount: cardCount,
+    CardIDs: cardIDs
+  })
 }
 
 export function returnToPileMove(overrides: Partial<RawMoveCardEvent> = {}): RawMoveCardEvent {

@@ -9,6 +9,7 @@ import { createLocationCandidateKey } from '@/tracker/candidate/locationCandidat
 import { normalizeMoveEvent } from '@/tracker/protocol/MoveEventNormalizer'
 import {
   HIDDEN_MARK_STATE_KEY,
+  type HiddenMarkRecord,
   type HiddenMarkState,
   type RoomMoveContext
 } from '@/tracker/room/movement/types'
@@ -21,11 +22,115 @@ import {
 } from '../helpers/locationCandidates'
 import { getUnknownPlayerSourceCards } from '@/tracker/room/movement/sourceQueries'
 import { collectTraversalStats } from '@/tracker/traversalStats'
-import { moveHiddenHandToMark, moveKnownCardsToHand } from '../helpers/hiddenMarks'
+import {
+  moveHiddenHandToMark,
+  moveKnownCardsToHand,
+  moveUnknownCardsToHand
+} from '../helpers/hiddenMarks'
+import type { Room } from '@/tracker/Room'
 
 afterEach(() => vi.restoreAllMocks())
 
 describe('隐藏标记区候选', () => {
+  it('部分确认立即重算未结清记录的剩余额度，全部确认后清理约束', () => {
+    const { room } = createTestRoom({ cardIDs: [1, 2, 3, 4, 5, 6, 7, 8] })
+    moveKnownCardsToHand(room, [1, 2, 3, 4], 1)
+    moveHiddenHandToMark(room, { seatID: 1, count: 1, spellID: 500 })
+    const record = room
+      .readSkillState<HiddenMarkState>(HIDDEN_MARK_STATE_KEY)!
+      .records.get('1:1:500')!
+    const handKey = createLocationCandidateKey(playerLocation(1, 'hand'))
+    const markKey = createLocationCandidateKey(playerLocation(1, 'mark', 500))
+
+    const confirmFromHand = (id: number) => {
+      const context = room.movement.createMoveContext([id], {
+        from: { type: 'player', seatID: 1, subZone: 'hand' },
+        to: { type: 'public', zone: 'discard', position: POSITION_TOP },
+        cardCount: 1
+      })
+      room.movement.hiddenMarks.resolver.resolveHiddenMarkCandidateFromMove(
+        getCard(room, id)!,
+        context
+      )
+    }
+    confirmFromHand(1)
+    const group = room.constraintGroups.get(record.groupID)!
+    expect([...group.cards].map((card) => card.id).sort()).toEqual([2, 3, 4])
+    expect(group.expectedSlotsByLocation.get(handKey)).toEqual({ min: 2, max: 2 })
+    expect(group.expectedSlotsByLocation.get(markKey)).toEqual({ min: 1, max: 1 })
+    expect(
+      room.readSkillState<HiddenMarkState>(HIDDEN_MARK_STATE_KEY)!.records.has(record.id)
+    ).toBe(true)
+
+    confirmFromHand(2)
+    confirmFromHand(3)
+    const context = room.movement.createMoveContext([4], {
+      from: { type: 'player', seatID: 1, subZone: 'mark', markSpellID: 500 },
+      to: { type: 'public', zone: 'discard', position: POSITION_TOP },
+      cardCount: 1
+    })
+    room.movement.hiddenMarks.resolver.resolveHiddenMarkCandidateFromMove(
+      getCard(room, 4)!,
+      context
+    )
+    expect(
+      room.readSkillState<HiddenMarkState>(HIDDEN_MARK_STATE_KEY)!.records.has(record.id)
+    ).toBe(false)
+    expect(room.constraintGroups.has(record.groupID)).toBe(false)
+  })
+
+  it('标记明牌回手后再弃置不释放已消耗名额，剩余牌确认后结清账本', () => {
+    const { room } = createTestRoom({ cardIDs: [1, 2, 3, 4, 5, 6, 7, 8] })
+    moveKnownCardsToHand(room, [1, 2, 3, 4], 1)
+    moveHiddenHandToMark(room, { seatID: 1, count: 1, spellID: 500 })
+    const record = room
+      .readSkillState<HiddenMarkState>(HIDDEN_MARK_STATE_KEY)!
+      .records.get('1:1:500')!
+    const markCandidate = playerLocation(1, 'mark', 500)
+    const markKey = createLocationCandidateKey(markCandidate)
+    const first = getCard(room, 1)!
+
+    room.moveCards([1], {
+      from: { type: 'player', seatID: 1, subZone: 'mark', markSpellID: 500 },
+      to: { type: 'player', seatID: 1, subZone: 'hand' },
+      cardCount: 1
+    })
+    expect(record.confirmedMarkCards.has(first)).toBe(true)
+    expect(room.constraintGroups.get(record.groupID)!.expectedSlotsByLocation.get(markKey)).toEqual(
+      { min: 0, max: 0 }
+    )
+
+    const discardFromHand = (id: number) =>
+      room.moveCards([id], {
+        from: { type: 'player', seatID: 1, subZone: 'hand' },
+        to: { type: 'public', zone: 'discard', position: POSITION_TOP },
+        cardCount: 1
+      })
+    discardFromHand(1)
+    expect(first.location).toBe('discard')
+    expect(record.confirmedMarkCards.has(first)).toBe(true)
+    expect(record.confirmedHandCards.has(first)).toBe(false)
+    expect(room.constraintGroups.get(record.groupID)!.expectedSlotsByLocation.get(markKey)).toEqual(
+      { min: 0, max: 0 }
+    )
+    expect(
+      room.readSkillState<HiddenMarkState>(HIDDEN_MARK_STATE_KEY)!.records.has(record.id)
+    ).toBe(true)
+
+    for (const id of [2, 3, 4]) {
+      const card = getCard(room, id)!
+      expect(card.location).toBe('player')
+      expect(card.subZone).toBe('hand')
+      expect(card.seats.has(1)).toBe(true)
+      expect(card.hasLocationCandidate(markCandidate)).toBe(false)
+      discardFromHand(id)
+    }
+    expect(
+      room.readSkillState<HiddenMarkState>(HIDDEN_MARK_STATE_KEY)!.records.has(record.id)
+    ).toBe(false)
+    expect(room.constraintGroups.has(record.groupID)).toBe(false)
+  })
+
   it('暗置查询纳入刚入手明牌和含公共候选的手牌候选，不全量过滤牌池', () => {
     const { room } = createTestRoom({ cardIDs: [1, 2, 3, 4] })
     const first = getCard(room, 1)!
@@ -402,5 +507,104 @@ describe('隐藏标记区候选', () => {
         ].sort()
       )
     })
+  })
+})
+
+const MUNIU_SPELL_ID = 700
+const PLAYER_MARK_SPELL_ID = 500
+
+function getSingleRecord(room: Room): HiddenMarkRecord {
+  const state = room.readSkillState<HiddenMarkState>(HIDDEN_MARK_STATE_KEY)
+  const records = Array.from(state?.records?.values() ?? [])
+  expect(records.length).toBe(1)
+  return records[0]!
+}
+
+function countAnonymousHand(room, seatID: number): number {
+  return room.cards.filter(
+    (card) =>
+      card.location === 'player' &&
+      card.subZone === 'hand' &&
+      card.seats.has(seatID) &&
+      card.isAnonymous
+  ).length
+}
+
+describe('mark 空间守恒原语 reconcileMarkSpace', () => {
+  it.each([
+    { space: '普通标记', spellID: PLAYER_MARK_SPELL_ID },
+    { space: '木牛容器', spellID: MUNIU_SPELL_ID }
+  ])('$space 确认占住名额后，溢出匿名占位回来源手牌而非 outside', ({ spellID }) => {
+    const seatID = 3
+    const { room } = createTestRoom({
+      cardIDs: [141, 900, 901, 902, 903, 904],
+      seatIDs: [1, 2, 3],
+      materializeDeckIdentities: false
+    })
+
+    moveKnownCardsToHand(room, [141], seatID)
+    moveUnknownCardsToHand(room, 2, seatID)
+    moveHiddenHandToMark(room, { seatID, count: 1, spellID })
+
+    const record = getSingleRecord(room)
+    expect(record.hiddenCount).toBe(1)
+    expect(record.placeholderCards.size).toBe(1)
+    const placeholder = Array.from(record.placeholderCards)[0]
+    const handBefore = countAnonymousHand(room, seatID)
+
+    const card141 = room.cardIndex.get(141)!
+    record.confirmedHandCards.delete(card141)
+    record.confirmedMarkCards.add(card141)
+    const changed = room.movement.hiddenMarks.resolver.bindConfirmedMarkCardToMarkSpace(
+      record,
+      card141,
+      'test:confirm'
+    )
+
+    expect(changed).toBe(true)
+    // 占位被挤出账本，回到来源手牌，保持匿名
+    expect(record.placeholderCards.size).toBe(0)
+    expect(placeholder.location).toBe('player')
+    expect(placeholder.subZone).toBe('hand')
+    expect(placeholder.seats.has(seatID)).toBe(true)
+    expect(placeholder.isAnonymous).toBe(true)
+    // 来源手牌匿名数量 +1（占位挤回），不丢 outside
+    expect(countAnonymousHand(room, seatID)).toBe(handBefore + 1)
+    expect(room.zones.get('outside')?.cards ?? []).not.toContain(placeholder)
+  })
+
+  it('连续两次 confirm 同一 record 不产生负占位或重复回收', () => {
+    const seatID = 3
+    const { room } = createTestRoom({
+      cardIDs: [141, 142, 900, 901, 902, 903, 904],
+      seatIDs: [1, 2, 3],
+      materializeDeckIdentities: false
+    })
+
+    moveKnownCardsToHand(room, [141, 142], seatID)
+    moveUnknownCardsToHand(room, 3, seatID)
+    moveHiddenHandToMark(room, { seatID, count: 2, spellID: PLAYER_MARK_SPELL_ID })
+
+    const record = getSingleRecord(room)
+    expect(record.hiddenCount).toBe(2)
+    expect(record.placeholderCards.size).toBe(2)
+
+    for (const id of [141, 142]) {
+      const card = room.cardIndex.get(id)!
+      record.confirmedHandCards.delete(card)
+      record.confirmedMarkCards.add(card)
+      room.movement.hiddenMarks.resolver.bindConfirmedMarkCardToMarkSpace(
+        record,
+        card,
+        'test:confirm'
+      )
+    }
+
+    // 两次确认后占位全部挤回，无负数、无残留
+    expect(record.placeholderCards.size).toBe(0)
+    // 幂等：再次 reconcile 不再回收
+    expect(
+      room.movement.hiddenMarks.placeholders.reconcileMarkSpace(record, 'test:idempotent')
+    ).toBe(false)
   })
 })

@@ -1,3 +1,4 @@
+import { restorePublicSourceSlot } from './publicSourceSlots'
 import {
   getMoveMarkSpellID,
   getMoveSeat,
@@ -7,19 +8,21 @@ import {
   getMovePosition
 } from '@/tracker/helper/moveEndpoint'
 import { POSITION_BOTTOM, POSITION_TOP } from '@/tracker/candidate/cardPositions'
-import type { Card, Zone } from '@/tracker/model'
+import type { Card } from '@/tracker/model/Card'
 import { MOVE_TYPE } from '@/tracker/protocol/MoveEventNormalizer'
-import type { Room } from '@/tracker/Room'
+import type { RoomContext } from '../contracts'
+import type { PlayerLocationCandidate } from '@/tracker/types/endpoints'
 import type {
-  PlayerLocationCandidate,
   PublicPosition,
   PublicZoneName,
   SeatID,
   SpellID,
   SubZone
-} from '@/tracker/types'
+} from '@/tracker/types/primitives'
+import { isPublicZoneName } from '@/tracker/types/primitives'
+import type { CardLocation } from '@/tracker/types/primitives'
 import { trackerLogger } from '@/utils/logger'
-import type { RoomMovementHiddenMarks } from './hiddenMarks'
+import type { HiddenMarkPlaceholders } from './hiddenMarkPlaceholders'
 import {
   getCardPlayerLocationCandidates,
   getUnknownStoredSourceCards,
@@ -29,20 +32,14 @@ import {
 import type { RoomMoveContext, TakeSourceCardsOptions, TakeSpecificSourceFallback } from './types'
 import { removePopupSpaceCards, takePopupSpaceCards } from './popupSpaces'
 
-// 来源操作只依赖标记占位维护，不持有暗置标记组件的其它能力。
-type HiddenMarkPlaceholderAccess = Pick<
-  RoomMovementHiddenMarks,
-  'findHiddenMarkSourcePlaceholder' | 'removeHiddenMarkPlaceholder' | 'replaceHiddenMarkPlaceholder'
->
-
 /**
  * 解析协议来源、选择实体并执行占位置换，维护公共区顺序和观测手牌额度。
  * 标记占位维护仅依赖窄接口；来源优先级与精确来源判定集中保留，避免规则散落。
  */
 export class RoomMovementSources {
   constructor(
-    private readonly room: Room,
-    private readonly hiddenMarks: HiddenMarkPlaceholderAccess
+    private readonly room: RoomContext,
+    private readonly hiddenMarks: HiddenMarkPlaceholders
   ) {}
 
   /**
@@ -56,27 +53,6 @@ export class RoomMovementSources {
   ): Card[] {
     const sourceZone = this.room.getPublicZone(zoneID as PublicZoneName | null | undefined)
     return sourceZone?.remove(count, position) ?? []
-  }
-
-  /**
-   * 牌堆获得类协议未给 CardIDs 时只消费暗槽，不把已展示端点误当成被随机取得的牌。
-   * 非牌堆公共区不能走这里，否则全明牌来源会遗留原实体并触发匿名 fallback。
-   */
-  private takeUnknownCardsFromPublicZone(
-    count: number,
-    zoneID: PublicZoneName | null | undefined = 'pile',
-    position: PublicPosition = POSITION_TOP
-  ): Card[] {
-    const sourceZone = this.room.getPublicZone(zoneID as PublicZoneName | null | undefined)
-    if (!sourceZone || count <= 0) return []
-
-    const hiddenCards = sourceZone.cards.filter((card) => card.isKnown !== true)
-    const selected =
-      position === POSITION_BOTTOM
-        ? hiddenCards.slice(0, count)
-        : hiddenCards.slice(-count).reverse()
-    selected.forEach((card) => sourceZone.removeCard(card))
-    return selected
   }
 
   /**
@@ -230,7 +206,8 @@ export class RoomMovementSources {
    */
   isCardInPublicSource(card: Card, context: RoomMoveContext): boolean {
     const fromZone = getMoveZone(context.from)
-    const sourceZone = typeof fromZone === 'string' ? this.room.zones.get(fromZone) : undefined
+    const sourceZone =
+      fromZone !== null && isPublicZoneName(fromZone) ? this.room.zones.get(fromZone) : undefined
     return sourceZone?.cards.includes(card) === true
   }
 
@@ -380,7 +357,6 @@ export class RoomMovementSources {
     card.subZone = fromSubZone
     card.spellID = fromSubZone === 'mark' ? this.getSourceSpellID(context) : null
     card.setSeats([fromSeat], 'alignVisibleSubZoneTransfer')
-    this.room.markCounterDirty(card)
     this.room.notifyCardChanged(card, {
       type: 'card-bound',
       subZone: fromSubZone,
@@ -407,8 +383,12 @@ export class RoomMovementSources {
    * 这保持了“牌的公开身份”和“玩家暗牌数量”同时正确。
    * 返回被置换的占位实体；没有可用来源占位时返回 null。
    */
-  swapKnownCardWithPlayerSourcePlaceholder(card: Card, context: RoomMoveContext): Card | null {
-    const placeholder = this.findUnknownStoredSourcePlaceholder(context, card)
+  swapKnownCardWithPlayerSourcePlaceholder(
+    card: Card,
+    context: RoomMoveContext,
+    sourcePlaceholder?: Card
+  ): Card | null {
+    const placeholder = sourcePlaceholder ?? this.findUnknownStoredSourcePlaceholder(context, card)
     if (!placeholder) return null
 
     const fromSeat = getMoveSeat(context.from)
@@ -480,7 +460,8 @@ export class RoomMovementSources {
     } else if (oldLocation === 'player') {
       placeholder.bindCandidates(oldSeats, oldSubZone, oldSpellID)
     } else {
-      this.restoreUnknownPlaceholderToPreviousPublicLocation(
+      restorePublicSourceSlot(
+        this.room,
         card,
         placeholder,
         oldLocation,
@@ -493,111 +474,14 @@ export class RoomMovementSources {
   }
 
   /**
-   * 把被置换出的暗占位放回明牌原来的公共区槽位，保持 Zone 顺序和数量。
-   */
-  private restoreUnknownPlaceholderToPreviousPublicLocation(
-    card: Card,
-    placeholder: Card,
-    oldLocation: PublicZoneName | 'suspended',
-    keepPreviousPosition = false
-  ): void {
-    const zone = this.room.zones.get(oldLocation as PublicZoneName)
-    const oldZoneCardCount = zone?.cards.length ?? null
-    const oldZoneHasKnownCard = zone?.cards.includes(card) ?? false
-
-    if (oldLocation === 'suspended') {
-      // suspended 身份没有可回填的物理区域，因此来源占位必须退出玩家区。
-      // 但正 ID 暗占位的身份仍可能对应牌堆/其它暗手牌，需先退回未定位身份池。
-      const placeholderCardID = placeholder.id
-      const releasedIdentityID = this.room.releaseUnknownPlaceholderToOutside(
-        placeholder,
-        'restoreUnknownPlaceholderToPreviousPublicLocation:suspended'
-      )
-      if (trackerLogger.enabled !== false) {
-        trackerLogger.debug('暂停追踪来源占位置换后移出占位', {
-          knownCardID: card.id,
-          placeholderCardID,
-          releasedIdentityID,
-          oldLocation,
-          keepPreviousPosition
-        })
-      }
-      return
-    }
-
-    if (zone) {
-      // 公共候选槽本来就是不确定位置，可以由占位继续承载；确定明牌槽则不能被占位污染。
-      if (keepPreviousPosition) {
-        placeholder.moveToPublicZone(oldLocation as PublicZoneName)
-        zone.replaceCard(card, placeholder)
-        return
-      }
-
-      zone.removeCard(card)
-      // 确定明牌槽不能被占位污染；若牌堆顶已是连续明牌（如观虚刚展示的牌顶），
-      // 占位必须插到该明牌段下方，否则会盖住端点明牌并制造“N 暗 + 牌顶明牌”的假象。
-      if (oldLocation === 'pile') {
-        this.insertUnknownPlaceholderIntoPile(zone, placeholder)
-      } else {
-        zone.add(placeholder, POSITION_TOP)
-      }
-      return
-    }
-
-    // 找不到旧公共区同样意味着占位失去位置职责；统一走身份释放入口，
-    // 避免正 ID 暗占位变成 cardIndex 中永久不可见的 outside 身份。
-    const placeholderCardID = placeholder.id
-    const releasedIdentityID = this.room.releaseUnknownPlaceholderToOutside(
-      placeholder,
-      'restoreUnknownPlaceholderToPreviousPublicLocation:missingZone'
-    )
-    if (trackerLogger.enabled !== false) {
-      trackerLogger.warn('占位置换未回补公共区，已将占位移出追踪区', {
-        knownCardID: card.id,
-        placeholderCardID,
-        releasedIdentityID,
-        oldLocation,
-        keepPreviousPosition,
-        oldZoneCardCount,
-        oldZoneCardCountAfter: null,
-        oldZoneHasKnownCard
-      })
-    }
-  }
-
-  /**
    * 判断卡牌是否仍带有指定公共区候选，用于决定占位是否要保留原槽。
    */
-  hasPublicCandidateAt(card: Card, zoneID: PublicZoneName | 'suspended'): boolean {
+  hasPublicCandidateAt(card: Card, zoneID: CardLocation): boolean {
     if (!this.room.zones.has(zoneID as PublicZoneName)) return false
 
     return card.locationCandidates.some(
       (candidate) => candidate.type === 'public' && candidate.zone === zoneID
     )
-  }
-
-  /**
-   * 把无公共候选的暗占位放回牌堆时，避免盖住已确认的牌堆顶明牌段。
-   * 全是明牌时保持旧语义：占位落到牌顶。
-   */
-  insertUnknownPlaceholderIntoPile(zone: Zone, placeholder: Card): void {
-    const pileCards = zone.cards
-    let knownTopCount = 0
-    for (let i = pileCards.length - 1; i >= 0; i -= 1) {
-      if (pileCards[i]?.isKnown === true) knownTopCount += 1
-      else break
-    }
-
-    // 没有牌顶明牌段，或整堆都是明牌时，沿用牌顶回补，兼容既有单牌置换回归。
-    if (knownTopCount === 0 || knownTopCount === pileCards.length) {
-      zone.add(placeholder, POSITION_TOP)
-      return
-    }
-
-    // remove(TOP) 返回顶 -> 内；add(TOP) 按数组顺序 push，末张成为新牌顶。
-    const knownTopCards = zone.remove(knownTopCount, POSITION_TOP)
-    zone.add(placeholder, POSITION_TOP)
-    zone.add([...knownTopCards].reverse(), POSITION_TOP)
   }
 
   /**
@@ -607,7 +491,8 @@ export class RoomMovementSources {
   swapKnownCardWithPublicSourcePlaceholder(card: Card, context: RoomMoveContext): Card | null {
     const fromZone = getMoveZone(context.from)
     const fromPosition = getMovePosition(context.from)
-    const sourceZone = typeof fromZone === 'string' ? this.room.zones.get(fromZone) : undefined
+    const sourceZone =
+      fromZone !== null && isPublicZoneName(fromZone) ? this.room.zones.get(fromZone) : undefined
     if (!sourceZone || sourceZone.cards.includes(card) || card.suspended === true) return null
 
     const previousPublicZoneEntry = Array.from(this.room.zones.entries()).find(([, zone]) => {
@@ -617,7 +502,7 @@ export class RoomMovementSources {
     // 已知身份既不在玩家区，也不在其它公共区时，没有可由来源占位回补的旧位置。
     if (!isPlayerResidue && !previousPublicZoneEntry) return null
 
-    const replacement = this.takeCardsFromPublicZone(1, fromZone, fromPosition)[0]
+    const replacement = this.takeCardsFromPublicZone(1, sourceZone.zoneID, fromPosition)[0]
     if (!replacement) return null
 
     this.room.removeCardsFromConstraintGroups([replacement])
@@ -746,10 +631,33 @@ export class RoomMovementSources {
     // 未定位来源的暗牌沿用历史公共查询降级；已知牌不走此分支，也不授予 outside 语义。
     if (from.type === 'unresolved')
       return this.takeCardsFromPublicZone(count, 'pile', from.position)
+    if (from.zone === 'pile' && moveType === MOVE_TYPE.DRAW && options.knownCards?.length) {
+      // 已具名的槽留给 known 阶段，本次摸牌的暗部只使用同一端点内剩下的槽。
+      const known = new Set(options.knownCards)
+      const endpoint = this.room.getPublicEndpointCards('pile', count + known.size, from.position)
+      const remaining = endpoint.filter((card) => !known.has(card)).slice(0, count)
+      return this.takeSpecificSourceCards(remaining, remaining.length)
+    }
     if (from.zone !== 'pile' || moveType === MOVE_TYPE.DRAW) {
       return this.takeCardsFromPublicZone(count, from.zone, from.position)
     }
-    return this.takeUnknownCardsFromPublicZone(count, from.zone, from.position)
+    const pile = this.room.getZone('pile')
+    const selection = options.pileSelection
+    const position = selection === 'bottomSearch' ? POSITION_BOTTOM : from.position
+    const topCount = typeof selection === 'object' ? selection.topCount : undefined
+    const selected = pile.removeHidden(count, position, topCount)
+    if (selection !== 'bottomSearch' || selected.length === count) return selected
+
+    // 暗槽不足，至少一张明牌必定离堆。条件未知时撤销剩余可选牌的定位，按张数结算。
+    // 同批已具名的牌仍由 known 阶段移动。
+    const remaining = pile.cards.filter((card) => !options.knownCards?.includes(card))
+    this.room.removeCardsFromConstraintGroups(remaining)
+    const released = remaining.flatMap((card) => {
+      const id = this.room.anonymizeLocatedIdentity(card, 'bottomSearch')
+      return id === null ? [] : [id]
+    })
+    this.room.identity.anonymizeKnownPileIdentities(released, 'bottomSearch')
+    return [...selected, ...pile.removeHidden(count - selected.length, position)]
   }
 
   /**

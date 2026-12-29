@@ -63,6 +63,12 @@ export function handleUseSpell(msg) {
     case 13185: // 厚实
     case 13293:
     case 13294: // 削命 谋命
+    case 13314:
+    case 13315:
+    case 13316:
+    case 13317: // 药理
+    case 13307:
+    case 13308: // 妙技
       if (SeatID === Game.myID) {
         laya.zhanfaCounter(SpellID)
       }

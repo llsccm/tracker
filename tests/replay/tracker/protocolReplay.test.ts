@@ -84,6 +84,47 @@ describe('tracker protocol replay', () => {
     ).toEqual([1])
   })
 
+  it('回放复用外围计数和生命周期规则，实例之间不共享状态', () => {
+    const records = openingRecords().concat([
+      { seq: 5, className: 'MsgGameTurnNtf', payload: { TurnCnt: 1 } },
+      { seq: 6, className: 'GsCGamephaseNtf', payload: { Round: 0, SeatID: 1 } },
+      {
+        seq: 7,
+        className: 'PubGsCMoveCard',
+        payload: movePayload({ CardIDs: [0, 0], CardCount: 2 })
+      },
+      {
+        seq: 8,
+        className: 'PubGsCUseCard',
+        payload: { SeatID: 1, useType: 1, spellID: 1, isSend: 0 }
+      },
+      { seq: 9, className: 'PubGsCUseSpell', payload: { SpellID: 3090, SeatID: 1, EffectIndex: 1 } }
+    ])
+    const first = new TrackerProtocolReplayer({ currentUserID: 101 })
+    expect(first.replay(records).success).toBe(true)
+    expect(first.gameState.getSpellState('三板斧')).toBe(1)
+    expect(first.gameState.getSpellState('手到擒来')).toBe(1)
+    expect(first.gameState.getSpellState('神龙摆尾')).toBe(2)
+    expect(first.gameState.getSpellState('多多益善')).toBe(1)
+    expect(first.gameState.getSpellState(3090)).toBe(1)
+
+    const second = new TrackerProtocolReplayer({ currentUserID: 101 })
+    expect(
+      second.replay(
+        records.concat([
+          { seq: 10, className: 'GsCGamephaseNtf', payload: { Round: 0, SeatID: 2 } },
+          { seq: 11, className: 'MsgGameTurnNtf', payload: { TurnCnt: 2 } }
+        ])
+      ).success
+    ).toBe(true)
+    expect(second.gameState.getSpellState('手到擒来')).toBe(0)
+    expect(second.gameState.getSpellState('多多益善')).toBe(0)
+    expect(second.gameState.getSpellState(3090)).toBeUndefined()
+    expect(second.gameState.getSpellState('神龙摆尾')).toBe(2)
+    expect(first.gameState.getSpellState('手到擒来')).toBe(1)
+    expect(first.gameState.getSpellState(3090)).toBe(1)
+  })
+
   it.each([
     ['发动者', 101, 1],
     ['目标角色', 202, 2]

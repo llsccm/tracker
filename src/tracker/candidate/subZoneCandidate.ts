@@ -1,4 +1,5 @@
-import type { SpellID, SubZone, SubZoneCandidate } from '../types'
+import type { SpellID, SubZone } from '../types/primitives'
+import type { SubZoneCandidate } from '../types/endpoints'
 
 export interface SubZoneCandidateInput {
   seatID?: number

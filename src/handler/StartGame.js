@@ -1,4 +1,4 @@
-import { user } from '@/tracker'
+import { user } from '@/appState'
 import { tracker } from '@/tracker/runtime/browser'
 import { addTooltip } from '@/utils/notification'
 import { resetSeatOverlay } from '@/ui/seatOverlay'

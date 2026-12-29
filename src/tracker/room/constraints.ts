@@ -1,9 +1,7 @@
-import type { Card, Player } from '@/tracker/model'
+import type { Card } from '../model/Card'
+
 import { trackerLogger } from '@/utils/logger'
-import {
-  createLocationCandidateKey,
-  parseLocationCandidateKey
-} from '../candidate/locationCandidate'
+import { createLocationCandidateKey } from '../candidate/locationCandidate'
 import {
   ConstraintGroup,
   type ConstraintGroupOptions,
@@ -11,9 +9,12 @@ import {
 } from '../constraint/ConstraintGroup'
 import { computeHandSlotAllocation, type HandSlotAllocation } from '../constraint/handSlotUsage'
 import { isAmbiguousKnownCard } from '../projection/AmbiguousKnownIndex'
-import type { Room } from '../Room'
+import { syncPlayerViewGroups } from '../projection/playerViewSync'
+import type { RoomContext } from './contracts'
 import { recordTraversal } from '../traversalStats'
-import type { LocationCandidate, MoveSourceEvent, SeatID } from '../types'
+import type { LocationCandidate } from '../types/endpoints'
+import type { MoveSourceEvent } from '../types/protocol'
+import type { SeatID } from '../types/primitives'
 import {
   assertAmbiguousKnownIndexConsistency,
   assertConservation,
@@ -21,8 +22,6 @@ import {
   assertPlayerSnapshotConsistency,
   type RoomDiagnostics
 } from './diagnostics'
-
-const MAX_TRACKED_CANDIDATE_SEATS = 4
 
 // 约束组 dirty 标记只关心实际结构变化；集合等价时避免重复刷新模糊明牌的分组描述。
 function areNumberSetsEqual(left: Set<number>, right: Set<number>): boolean {
@@ -66,10 +65,23 @@ function areSourceEventsEqual(
  * 权威状态仍由 Room 持有，手牌槽缓存只在单次收敛调用内存活。
  */
 export class RoomConstraints {
-  declare room: Room
+  declare room: RoomContext
+  private touchedSeats: Set<SeatID> | null = null
 
-  constructor(room: Room) {
+  constructor(room: RoomContext) {
     this.room = room
+  }
+
+  recordTouchedSeats(card: Card, event: Record<string, unknown>): void {
+    const touchedSeats = this.touchedSeats
+    if (!touchedSeats) return
+    card.seats.forEach((seatID) => touchedSeats.add(seatID))
+    if (Array.isArray(event.previousSeats)) {
+      event.previousSeats.forEach((seatID: SeatID) => touchedSeats.add(seatID))
+    }
+    for (const key of ['previousOwner', 'nextOwner', 'previousResolvedSeat', 'nextResolvedSeat']) {
+      if (typeof event[key] === 'number') touchedSeats.add(event[key])
+    }
   }
 
   /** 执行不动点收敛，并按原顺序同步索引、玩家视图组与计数器；诊断由 Room 在 DEV 时传入。 */
@@ -88,13 +100,16 @@ export class RoomConstraints {
     // 受影响座位筛选：只累计上次分配之后的触碰座位；分配消费后清空。
     const pendingAllocationTouchedSeats = new Set<SeatID>()
     // 收敛轮数：喂给非终止回归看门狗（正常 ≤2 轮）。
+    const observedSeatIDs = Array.from(room.players.values())
+      .filter((player) => player.hasObservedHandCount)
+      .map((player) => player.seatID)
     let rounds = 0
 
     try {
       while (changed && limit-- > 0) {
         changed = false
         overbroadKnownCards = []
-        room.resolveTouchedSeats = pendingAllocationTouchedSeats
+        this.touchedSeats = pendingAllocationTouchedSeats
         rounds += 1
 
         // === 约束一：候选席位变化后同步确定拥有者 ===
@@ -104,7 +119,7 @@ export class RoomConstraints {
         for (const card of playerCards) {
           changed = card.syncOwnerFromSeats('room:resolveOwner') || changed
           // 判断是否过渡发散 停止追踪
-          if (this.isOverbroadKnownCard(card)) {
+          if (room.identity.isOverbroadKnownCard(card)) {
             overbroadKnownCards.push(card)
           }
         }
@@ -117,9 +132,6 @@ export class RoomConstraints {
         // === 约束三：暗牌额度降为 0 时的排他排除 ===
         // 首轮只批量计算有观测手牌数的座位；后续轮次按触碰座位及共享组依赖重算，
         // 跳过依赖闭包以外的座位，复用它们的手牌分配缓存。
-        const observedSeatIDs = Array.from(room.players.entries())
-          .filter(([, player]) => player.hasObservedHandCount)
-          .map(([seatID]) => seatID)
         if (playerSnapshotSeq !== room.dirtyCardSeq) {
           playerCards = room.refreshPlayerSnapshot()
           playerSnapshotSeq = room.dirtyCardSeq
@@ -128,6 +140,7 @@ export class RoomConstraints {
           observedSeatIDs,
           rounds === 1 ? null : pendingAllocationTouchedSeats
         )
+        const affectedSeats = new Set(affectedSeatIDs)
         computeHandSlotAllocation(room, affectedSeatIDs, playerCards).forEach(
           (allocation, seatID) => {
             handAllocations.set(seatID, allocation)
@@ -139,7 +152,7 @@ export class RoomConstraints {
 
         for (const [seatID, player] of room.players.entries()) {
           // 共享组可能让暗实体匹配影响间接关联座位，只跳过依赖闭包以外的玩家。
-          if (!affectedSeatIDs.includes(seatID)) {
+          if (!affectedSeats.has(seatID)) {
             continue
           }
 
@@ -190,7 +203,7 @@ export class RoomConstraints {
         }
       }
     } finally {
-      room.resolveTouchedSeats = null
+      this.touchedSeats = null
     }
 
     room.lastResolveRounds = rounds
@@ -202,9 +215,9 @@ export class RoomConstraints {
 
     // changed=true 说明本轮可能新增过渡发散明牌，需全量扫描；稳定时只检查本轮收集的集合。
     if (changed) {
-      this.suspendOverbroadKnownCards()
+      room.identity.suspendOverbroadKnownCards()
     } else {
-      this.suspendOverbroadKnownCards(overbroadKnownCards)
+      room.identity.suspendOverbroadKnownCards(overbroadKnownCards)
     }
 
     // 增量维护区域投影索引；游标断档时 applyDirtyCardEvents 内部回退全量 rebuild。
@@ -220,7 +233,7 @@ export class RoomConstraints {
     if (shouldAssertShadowIndexes) assertLocationIndexConsistency(room)
 
     // 新旧投影同时覆盖来源清理、候选收缩和容器迁座；纯公共区变化无需同步玩家组。
-    this.syncViewGroups(affectedSeats)
+    syncPlayerViewGroups(this.room, affectedSeats)
 
     // 卡牌脏事件维护索引成员；约束组结构变化只需刷新存量模糊明牌的分组与来源描述。
     const constraintGroups = Array.from(room.constraintGroups.values())
@@ -237,6 +250,7 @@ export class RoomConstraints {
 
     // 触发计数器与视图订阅更新
     room.counter.update()
+    room.mainHand.refresh()
 
     if (import.meta.env.DEV) assertConservation(room, 'resolveConstraints')
   }
@@ -252,7 +266,7 @@ export class RoomConstraints {
       Array.from(this.room.constraintGroups.values(), (group) => {
         const seats = new Set(Array.from(group.cards).flatMap((card) => Array.from(card.seats)))
         group.expectedSlotsByLocation.forEach((_, key) => {
-          const location = parseLocationCandidateKey(key)
+          const location = group.getExpectedLocation(key)
           if (location?.type === 'player' && location.subZone === 'hand') seats.add(location.seatID)
         })
         return seats
@@ -411,7 +425,7 @@ export class RoomConstraints {
       })
 
       if (group.cards.size === 0) {
-        this.room.deleteConstraintGroup(groupID)
+        this.room.constraintGroups.delete(groupID)
         changed = true
       }
     }
@@ -420,65 +434,6 @@ export class RoomConstraints {
       this.room.markConstraintGroupsDirty('removeCardsFromConstraintGroups')
     }
     return changed
-  }
-
-  /**
-   * 稳定差量同步卡牌列表：保留已有项顺序，移除失效项，新项追加到尾部。
-   */
-  syncStableCardList(existingCards: Card[] = [], currentCards: Card[] = []): Card[] {
-    const currentSet = new Set(currentCards)
-    const existingSet = new Set(existingCards)
-    const nextCards = existingCards.filter((card) => currentSet.has(card))
-
-    currentCards.forEach((card) => {
-      if (!existingSet.has(card)) {
-        nextCards.push(card)
-      }
-    })
-
-    return nextCards
-  }
-
-  /**
-   * 响应式同步：约束收敛完毕后，将最新的卡牌分配状态同步至各个玩家的物理数组与标记区映射中，
-   * 并使用稳定排序（维持原有顺序，新摸入/移入的追加到尾部），以便于视图渲染。
-   * 传入 `seatIDs` 时只刷新指定玩家，供快路径/A2 只同步受影响座位（C1）。
-   */
-  syncViewGroups(seatIDs?: Iterable<SeatID>): void {
-    const idx = this.room.locationIndex
-    const targetPlayers =
-      seatIDs === undefined
-        ? Array.from(this.room.players.values())
-        : Array.from(seatIDs, (seatID) => this.room.getPlayer(seatID)).filter(
-            (player): player is Player => Boolean(player)
-          )
-
-    targetPlayers.forEach((player) => {
-      const seat = player.seatID
-      const knownHand = idx.knownHandBySeat.get(seat) ?? []
-      const candidateHand = idx.candidateHandBySeat.get(seat) ?? []
-      const equip = idx.equipBySeat.get(seat) ?? []
-      const judge = idx.judgeBySeat.get(seat) ?? []
-      const mark = idx.markBySeatAndSpell.get(seat) ?? new Map()
-
-      player.knownHandCards = this.syncStableCardList(player.knownHandCards, knownHand)
-      player.candidateHandCards = this.syncStableCardList(player.candidateHandCards, candidateHand)
-      player.equipCards = this.syncStableCardList(player.equipCards, equip)
-      player.judgeCards = this.syncStableCardList(player.judgeCards, judge)
-
-      for (const spellID of player.markCards.keys()) {
-        if (!mark.has(spellID)) {
-          player.markCards.delete(spellID)
-        }
-      }
-
-      mark.forEach((spellCards, spellID) => {
-        player.markCards.set(
-          spellID,
-          this.syncStableCardList(player.markCards.get(spellID) ?? [], spellCards)
-        )
-      })
-    })
   }
 
   /**
@@ -555,70 +510,5 @@ export class RoomConstraints {
   private affectsAmbiguousKnownIndex(card: Card): boolean {
     if (this.room.ambiguousKnownIndex.items.has(card.id)) return true
     return isAmbiguousKnownCard(card)
-  }
-
-  /**
-   * 暂停追踪候选席位过度发散的明牌。
-   * 当一张明牌可能在 4 个及以上玩家手里时，继续传播会污染后续推断，
-   * 因此将它移入 suspendedKnownCards，直到协议再次明确出现该牌。
-   */
-  isOverbroadKnownCard(card: Card): boolean {
-    return (
-      card.isKnown === true &&
-      card.suspended !== true &&
-      card.location === 'player' &&
-      card.seats.size >= MAX_TRACKED_CANDIDATE_SEATS
-    )
-  }
-
-  suspendOverbroadKnownCards(cards: Iterable<Card> = this.room.trackedCards): void {
-    for (const card of cards) {
-      if (this.isOverbroadKnownCard(card)) {
-        this.suspendKnownCard(card, 'candidateSeats>=4')
-      }
-    }
-  }
-
-  /**
-   * 将指定正 ID 身份从候选推断体系中摘除，放入房间级暂停追踪集合。
-   * 洗牌路径会先 confirmKnown()，表示身份已经明确、只是具体位置暂停维护；
-   * 后续协议再次携带该 ID 时再恢复普通追踪。
-   */
-  suspendKnownCard(card: Card, reason: string): void {
-    if (!card || card.suspended) return
-
-    this.removeCardsFromConstraintGroups([card])
-    card.clearSeats(`suspendKnownCard:${reason}`)
-    card.setLocationCandidates([], `suspendKnownCard:${reason}:candidates`)
-    card.location = 'suspended'
-    card.subZone = null
-    card.suspended = true
-    this.room.markCounterDirty(card)
-    this.room.suspendedKnownCards.add(card)
-
-    if (import.meta.env.DEV && trackerLogger.enabled !== false) {
-      trackerLogger.info('卡牌身份位置发散，暂停追踪', {
-        id: card.id,
-        name: card.name,
-        reason,
-        suspendedCount: this.room.suspendedKnownCards.size
-      })
-    }
-  }
-
-  /**
-   * 当协议再次明确出现某张暂停追踪的正 ID 身份时，恢复该牌的普通追踪状态。
-   */
-  resumeSuspendedKnownCard(card: Card): void {
-    if (!card || (card.suspended !== true && !this.room.suspendedKnownCards.has(card))) return
-
-    card.suspended = false
-    this.room.suspendedKnownCards.delete(card)
-    if (import.meta.env.DEV && trackerLogger.enabled !== false) {
-      trackerLogger.info('卡牌身份再次出现，恢复追踪', {
-        id: card.id,
-        name: card.name
-      })
-    }
   }
 }

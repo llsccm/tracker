@@ -1,3 +1,5 @@
+import type { MoveZone } from '@/tracker/helper/moveEndpoint'
+import { isPublicZoneName } from '@/tracker/types/primitives'
 import { trackerLogger } from '@/utils/logger'
 import { getPopupSpaceCards } from './popupSpaces'
 import {
@@ -5,16 +7,11 @@ import {
   fromPublicCandidate
 } from '@/tracker/candidate/locationCandidate'
 import { createPublicCandidate, normalizePublicPosition } from '@/tracker/candidate/publicCandidate'
-import type { Card } from '@/tracker/model'
+import type { Card } from '@/tracker/model/Card'
 import { getConstraintSlotState } from '@/tracker/constraint/constraintSlots'
-import type {
-  PlayerLocationCandidate,
-  PublicLocationCandidate,
-  PublicZoneName,
-  SeatID,
-  SpellID
-} from '@/tracker/types'
-import type { Room } from '@/tracker/Room'
+import type { PlayerLocationCandidate, PublicLocationCandidate } from '@/tracker/types/endpoints'
+import type { SeatID, SpellID } from '@/tracker/types/primitives'
+import type { RoomContext } from '../contracts'
 import { getKnownHandCardsBySeat, getPlayerHandCardsBySeat } from './sourceQueries'
 import {
   PAIDUI_POSITIONS,
@@ -31,7 +28,7 @@ import {
  * 普通来源取牌由来源组件负责，整体收敛仍由 Room 在移动阶段结束后执行。
  */
 export class RoomMovementCandidates {
-  constructor(private readonly room: Room) {}
+  constructor(private readonly room: RoomContext) {}
 
   /**
    * 判断玩家间随机手牌转移是否值得做完整实体候选传播。
@@ -53,7 +50,7 @@ export class RoomMovementCandidates {
     sourceEvent
   }: RandomHandTransferCheckOptions): boolean {
     // 非跨座位、无转移张数，或席位缺失时，不构成随机手牌转移。
-    if (!(count > 0) || sourceSeat === null || targetSeat === null || sourceSeat === targetSeat) {
+    if (!hasRandomHandTransferRoute(sourceSeat, targetSeat, count)) {
       return false
     }
 
@@ -76,7 +73,16 @@ export class RoomMovementCandidates {
    * 玩家间随机获得手牌时，让来源手牌的全部实体共同参与来源/目标位置约束。
    * 返回参与建模的实体；空数组表示未建立候选模型，调用方仍可执行默认暗牌移动。
    */
-  markRandomHandTransferCandidates({
+  markRandomHandTransferCandidates(options: RandomHandTransferOptions): Card[] {
+    const source = this.prepareRandomHandTransfer(options)
+    if (!source) return []
+    const sourceCandidateCards = this.allocateRandomHandTransferSource(source)
+    if (sourceCandidateCards.length === 0) return []
+    this.createRandomHandTransferConstraint(sourceCandidateCards, source)
+    return sourceCandidateCards
+  }
+
+  private prepareRandomHandTransfer({
     fromSeat,
     targetSeat,
     count,
@@ -85,9 +91,13 @@ export class RoomMovementCandidates {
     sourceUnknownCount,
     sourceEvent,
     force = false
-  }: RandomHandTransferOptions): Card[] {
-    if (!(count > 0) || fromSeat === null || targetSeat === null || fromSeat === targetSeat) {
-      return []
+  }: RandomHandTransferOptions): RandomHandTransferSource | null {
+    if (
+      fromSeat === null ||
+      targetSeat === null ||
+      !hasRandomHandTransferRoute(fromSeat, targetSeat, count)
+    ) {
+      return null
     }
 
     const sourcePlayer = this.room.getPlayer(fromSeat)
@@ -105,7 +115,7 @@ export class RoomMovementCandidates {
       typeof observedUnknownCount === 'number' &&
       observedSourceTotal <= observedUnknownCount
     ) {
-      return []
+      return null
     }
 
     const existingSourceCards = getPlayerHandCardsBySeat(this.room, fromSeat)
@@ -115,7 +125,7 @@ export class RoomMovementCandidates {
       !(sourceHandTotalObserved || sourcePlayer?.hasObservedHandCount) &&
       !existingSourceCards.some((card) => card.isKnown === true)
     ) {
-      return []
+      return null
     }
 
     if (
@@ -145,7 +155,7 @@ export class RoomMovementCandidates {
           sourceEvent: sourceEvent ?? { type: 'randomHandTransferCandidates' }
         })
       }
-      return []
+      return null
     }
 
     // 唯一归属实体才按 1 实体 = 1 手牌槽计；多座位候选只表示“可能在该手牌”。
@@ -177,7 +187,7 @@ export class RoomMovementCandidates {
         })
       }
 
-      return []
+      return null
     }
 
     if (exclusiveSourceCards.length > sourceTotal) {
@@ -194,9 +204,27 @@ export class RoomMovementCandidates {
         })
       }
 
-      return []
+      return null
     }
 
+    return {
+      existingSourceCards,
+      exclusiveSourceCards,
+      sourceTotal,
+      fromSeat,
+      targetSeat,
+      count,
+      sourceEvent
+    }
+  }
+
+  private allocateRandomHandTransferSource({
+    existingSourceCards,
+    exclusiveSourceCards,
+    sourceTotal,
+    fromSeat,
+    targetSeat
+  }: RandomHandTransferSource): Card[] {
     // 唯一归属实体已完整覆盖手牌时，优先只用它们建模，避免把上一次随机转移的
     // 跨座位残留候选再次并入本次 N 选 K，造成 existingEntityCount > sourceTotal。
     const seedSourceCards =
@@ -221,11 +249,6 @@ export class RoomMovementCandidates {
       return []
     }
 
-    // 保留实体原有的其他席位候选，再加入本次目标席位，避免覆盖前序不确定性。
-    const candidateSeats = Array.from(
-      new Set(sourceCandidateCards.flatMap((card) => Array.from(card.seats)).concat(targetSeat))
-    )
-
     // addSeat 会在已有完整位置候选时真正追加目标手牌候选，不再只过滤旧候选。
     sourceCandidateCards.forEach((card) => {
       card.addSeat(targetSeat, 'randomHandTransferCandidates')
@@ -235,6 +258,32 @@ export class RoomMovementCandidates {
     // 期望数量只适用于上一事件，必须先失效，否则旧组的 `target=0`
     // 会在收敛时删除本次新加入的目标候选。
     this.invalidateHandTransferConstraintsForCards(sourceCandidateCards, fromSeat, targetSeat)
+
+    return sourceCandidateCards
+  }
+
+  private createRandomHandTransferConstraint(
+    sourceCandidateCards: Card[],
+    {
+      sourceTotal,
+      fromSeat,
+      targetSeat,
+      count,
+      sourceEvent,
+      existingSourceCards,
+      exclusiveSourceCards
+    }: RandomHandTransferSource
+  ): void {
+    const candidateSeats = Array.from(
+      new Set(sourceCandidateCards.flatMap((card) => Array.from(card.seats)).concat(targetSeat))
+    )
+    const createdAnonymousCount = Math.max(
+      0,
+      sourceTotal -
+        (exclusiveSourceCards.length === sourceTotal
+          ? exclusiveSourceCards.length
+          : existingSourceCards.length)
+    )
     // 完整 hand 位置名额负责明暗实体的同一套数量约束。
     const fromHandKey = createLocationCandidateKey({
       type: 'player',
@@ -272,7 +321,7 @@ export class RoomMovementCandidates {
         sourceTotal,
         expectedSourceSlots: sourceTotal - count,
         expectedTargetSlots: count,
-        createdAnonymousCount: fallbackCards.length,
+        createdAnonymousCount,
         // 日志只展开已公开身份；暗实体仅输出数量，避免调试信息泄露其真实 ID。
         cards: sourceCandidateCards
           .filter((card) => card.isKnown === true)
@@ -284,8 +333,6 @@ export class RoomMovementCandidates {
         hiddenEntityCount: sourceCandidateCards.filter((card) => card.isKnown !== true).length
       })
     }
-
-    return sourceCandidateCards
   }
 
   /**
@@ -305,7 +352,10 @@ export class RoomMovementCandidates {
     sourceEvent
   }: StoredToHandCandidatesOptions): boolean {
     if (!(count > 0) || toSeat === null) return false
-    const markCandidate =
+    const markCandidate:
+      | (PlayerLocationCandidate & { spellID: SpellID })
+      | { type: 'popup'; spaceID: number }
+      | null =
       fromPopupSpaceID !== undefined
         ? { type: 'popup' as const, spaceID: fromPopupSpaceID }
         : fromSeat !== null && fromSpellID !== null
@@ -421,7 +471,7 @@ export class RoomMovementCandidates {
   shouldMarkRandomHandToPublicCandidates(
     sourceSeat: SeatID | null,
     targetSeat: SeatID | null,
-    toZone: PublicZoneName,
+    toZone: MoveZone,
     unknownCount: number
   ): boolean {
     return sourceSeat !== null && targetSeat === null && toZone === 'pile' && unknownCount > 0
@@ -460,6 +510,7 @@ export class RoomMovementCandidates {
     }
     if (sourceCandidateCards.length === 0) return []
 
+    if (!isPublicZoneName(toZone)) return []
     const candidate = createPublicCandidate(toZone, position, unknownCount)
     sourceCandidateCards.forEach((card) => card.addPublicCandidate(candidate))
 
@@ -491,8 +542,10 @@ export class RoomMovementCandidates {
   }: UnknownPileReturnOptions): void {
     if (toZone !== 'pile' || !(count > 0)) return
 
+    if (!isPublicZoneName(toZone)) return
     const candidate = createPublicCandidate(toZone, position, count)
-    this.room.trackedCards
+    this.room.ambiguousKnownIndex
+      .getPublicCandidateCards()
       .filter((card) =>
         card.publicCandidates?.some((item) => item.zone === 'pile' && item.position === 'top')
       )
@@ -530,11 +583,15 @@ export class RoomMovementCandidates {
       return []
     }
 
-    const affectedCards = this.room.trackedCards.filter((card) =>
-      card.publicCandidates?.some(
-        (candidate) => candidate.zone === fromZone && candidate.position === position
+    const affectedCards = this.room.ambiguousKnownIndex
+      .getPublicCandidateCards()
+      .filter(
+        (card) =>
+          !this.room.pileOrder.tracks(card.id) &&
+          card.publicCandidates?.some(
+            (candidate) => candidate.zone === fromZone && candidate.position === position
+          )
       )
-    )
 
     if (affectedCards.length === 0) return []
 
@@ -627,17 +684,12 @@ export class RoomMovementCandidates {
       let groupChanged = false
 
       affectedSeats.forEach((seatID) => {
-        const handLocationKey = createLocationCandidateKey({
-          type: 'player',
-          seatID,
-          subZone: 'hand',
-          spellID: null
+        const locationKeys = Array.from(group.expectedSlotsByLocation.keys()).filter((key) => {
+          const location = group.getExpectedLocation(key)
+          return (
+            location?.type === 'player' && location.seatID === seatID && location.subZone === 'hand'
+          )
         })
-        const handLocationKeyParts = handLocationKey.split(':')
-        const locationPrefix = `${handLocationKeyParts.slice(0, -1).join(':')}:`
-        const locationKeys = Array.from(group.expectedSlotsByLocation.keys()).filter((key) =>
-          key.startsWith(locationPrefix)
-        )
 
         locationKeys.forEach((key) => {
           if (group.expectedSlotsByLocation.delete(key)) groupChanged = true
@@ -647,7 +699,7 @@ export class RoomMovementCandidates {
       if (!groupChanged) return
 
       if (group.expectedSlotsByLocation.size === 0) {
-        this.room.deleteConstraintGroup(groupID)
+        this.room.constraintGroups.delete(groupID)
       }
       changed = true
     })
@@ -659,7 +711,7 @@ export class RoomMovementCandidates {
 }
 
 /** 收集某标记空间内仍可能位于该空间、可展示身份且未交给账本管理的牌。 */
-function getVisibleMarkSpaceCards(room: Room, seatID: SeatID, spellID: SpellID): Card[] {
+function getVisibleMarkSpaceCards(room: RoomContext, seatID: SeatID, spellID: SpellID): Card[] {
   const markCandidate = {
     type: 'player' as const,
     seatID,
@@ -679,4 +731,22 @@ function getVisibleMarkSpaceCards(room: Room, seatID: SeatID, spellID: SpellID):
           .getPossibleLocations()
           .some((candidate) => createLocationCandidateKey(candidate) === markKey)
     )
+}
+
+interface RandomHandTransferSource {
+  existingSourceCards: Card[]
+  exclusiveSourceCards: Card[]
+  sourceTotal: number
+  fromSeat: SeatID
+  targetSeat: SeatID
+  count: number
+  sourceEvent: RandomHandTransferOptions['sourceEvent']
+}
+
+function hasRandomHandTransferRoute(
+  sourceSeat: SeatID | null,
+  targetSeat: SeatID | null,
+  count: number
+): boolean {
+  return count > 0 && sourceSeat !== null && targetSeat !== null && sourceSeat !== targetSeat
 }

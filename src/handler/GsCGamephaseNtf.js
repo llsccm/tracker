@@ -54,6 +54,7 @@ export function handleGamePhase(msg) {
 }
 
 function clearRoundResult() {
+  if (typeof document === 'undefined') return
   const suitEl = document.getElementById('suit')
   if (suitEl) suitEl.innerText = ''
 
@@ -72,6 +73,7 @@ function updateRoundStateLabel(round) {
   const roundStateName =
     SeatRoundState.GetRoundStateName(round) || ROUND_STATE_FALLBACK_NAMES[round]
   if (!roundStateName) return
+  if (typeof document === 'undefined') return
 
   const nav = document.getElementById('phrase')
   if (!nav) return

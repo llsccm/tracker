@@ -411,7 +411,7 @@ describe('重连残局降级追踪', () => {
   it('关闭跨账本强断言，仍保持实体与公共区域结构一致性检查', () => {
     const { room, errorSpy, warn } = createDegradedRoom()
     warn.mockClear()
-    room.pileIdentityLedger.reconcilePileCount(999)
+    room.identity.reconcilePileCount(999)
     expect(assertPileIdentityLedgerConsistency(room, 'test:degraded')).toEqual([])
     expect(warn).not.toHaveBeenCalled()
     expect(getPublicZoneConsistencyIssues(room)).toEqual([])

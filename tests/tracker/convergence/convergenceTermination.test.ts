@@ -83,7 +83,6 @@ describe('收敛终止性回归护栏（#2 约束二收敛非终止）', () => {
     expect(getPlayerCardsSnapshot(room)).toHaveLength(2)
     expect(getPlayerCardsSnapshot(room).filter((card) => card.isAnonymous)).toHaveLength(1)
     expect(stats.sites.get('handSlotCounts:collectBySeat')).toEqual({ calls: 2, visited: 3 })
-    expect(room.resolveTouchedSeats).toBeNull()
   })
 
   it('匿名手牌补位后只重算受影响座位，手牌槽缓存不跨次收敛复用', () => {
@@ -103,7 +102,6 @@ describe('收敛终止性回归护栏（#2 约束二收敛非终止）', () => {
     expect(secondRefresh).toHaveBeenCalledTimes(1)
     expect(getPlayerCardsSnapshot(room)).toHaveLength(1)
     expect(getPlayerCardsSnapshot(room)[0].resolvedSeat).toBe(1)
-    expect(room.resolveTouchedSeats).toBeNull()
 
     const anonymousHandCard = getPlayerCardsSnapshot(room)[0]
     firstRefresh.mockClear()
@@ -114,7 +112,6 @@ describe('收敛终止性回归护栏（#2 约束二收敛非终止）', () => {
     expect(firstRefresh).toHaveBeenCalledTimes(1)
     expect(secondRefresh).toHaveBeenCalledTimes(1)
     expect(getPlayerCardsSnapshot(room)).toEqual([anonymousHandCard])
-    expect(room.resolveTouchedSeats).toBeNull()
   })
 
   it('分配后的排他沿共享组传递重算，保留无关座位缓存', () => {

@@ -159,14 +159,14 @@ describe('装备标记容器只读规则', () => {
   it('零张通知不创建账本，普通暗置仅由协调层写入观测而不接管空间迁移', () => {
     const { room } = createTestRoom({ cardIDs: [1, 2], seatIDs: [0, 6] })
     const zeroCount = createMarkContext(room, [], { cardCount: 0 })
-    expect(room.movement.hiddenMarks.handleMuniuMarkMove(zeroCount)).toBe(false)
+    expect(room.movement.hiddenMarks.equipment.handleMuniuMarkMove(zeroCount)).toBe(false)
     expect(zeroCount.skipUnknownMovement).toBe(false)
     expect(room.readSkillState(HIDDEN_MARK_STATE_KEY)).toBeUndefined()
 
     const putIntoContainer = createMarkContext(room, [], {
       from: { type: 'player', seatID: 0, subZone: 'hand' }
     })
-    expect(room.movement.hiddenMarks.handleMuniuMarkMove(putIntoContainer)).toBe(false)
+    expect(room.movement.hiddenMarks.equipment.handleMuniuMarkMove(putIntoContainer)).toBe(false)
     expect(putIntoContainer.skipUnknownMovement).toBe(false)
     const state = room.readSkillState<HiddenMarkState>(HIDDEN_MARK_STATE_KEY)!
     expect(state.muniuMarkSeat).toBe(6)
@@ -186,7 +186,7 @@ describe('装备标记容器只读规则', () => {
     const forEach = vi.spyOn(room.cards, 'forEach')
 
     const { result, stats } = collectTraversalStats(() =>
-      room.movement.hiddenMarks.handleMuniuMarkMove(context)
+      room.movement.hiddenMarks.equipment.handleMuniuMarkMove(context)
     )
 
     expect(result).toBe(true)

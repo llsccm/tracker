@@ -1,3 +1,9 @@
+import { parseJieLiNotice, type JieLiContextData } from '../protocol/jieLiNotice'
+export {
+  parseJieLiNotice,
+  type JieLiContextData,
+  type JieLiParsedNotice
+} from '../protocol/jieLiNotice'
 import { getMovePosition } from '@/tracker/helper/moveEndpoint'
 /**
  * 族钟繇【诫厉】（SpellID=3483）交换适配。
@@ -17,32 +23,21 @@ import type { Card } from '@/tracker/model/Card'
 import { POSITION_TOP } from '../candidate/cardPositions'
 import { createPublicCandidate } from '../candidate/publicCandidate'
 import { MOVE_TYPE } from '../protocol/MoveEventNormalizer'
-import type { Room } from '../Room'
+import type { SkillRoomContext } from '../room/contracts'
 import type { RoomSkillPlugin } from '../room/moveEvents'
 import { getPositiveIDs } from '../helper/cardIDs'
 import { getCount, getEventSourceCards, patchEvent, type MoveEventDraft } from './moveEventUtils'
-import type { SkillChoiceMessage } from './protocolEvents'
+import type { SkillChoiceMessage, SkillProtocolIntent } from '../protocol/protocolEvents'
+import { PILE_TOP_REVEAL_TARGET } from './protocolReveals'
 import { defineSkillState } from './skillState'
 
 export const JIE_LI_SPELL_ID = 3483
-
-export type JieLiContextData = {
-  actorSeat: number
-  targetSeat: number
-  pileCount: number
-  hasFullInformation: boolean
-}
 
 export type JieLiSelectionData = {
   actorSeat: number
   targetSeat: number
   handCardIDs: number[]
   pileCardIDs: number[]
-}
-
-export interface JieLiParsedNotice extends JieLiContextData {
-  pileCardIDs: number[] | null
-  handCardIDs: number[] | null
 }
 
 type JieLiInformationMode = 'full' | 'limited'
@@ -86,11 +81,11 @@ type JieLiViewMode = 'default' | 'target-full' | 'target-limited' | 'observer-li
 
 const jieLiState = defineSkillState<JieLiState>(JIE_LI_SPELL_ID)
 
-function getBatch(room: Room): JieLiBatch | undefined {
+function getBatch(room: SkillRoomContext): JieLiBatch | undefined {
   return jieLiState.read(room)?.batch
 }
 
-export function clearJieLiState(room: Room): void {
+export function clearJieLiState(room: SkillRoomContext): void {
   jieLiState.clear(room)
 }
 
@@ -99,7 +94,7 @@ export function clearJieLiState(room: Room): void {
  * 同时记录通知是否包含完整观看信息，供其它视角选择精确移动或弱候选推断。
  * 这里不保存任何牌 ID。
  */
-export function recordJieLiContext(room: Room, data: JieLiContextData): void {
+export function recordJieLiContext(room: SkillRoomContext, data: JieLiContextData): void {
   const state = jieLiState.ensure(room, () => ({}))
   state.context = data
   delete state.batch
@@ -111,7 +106,7 @@ export function recordJieLiContext(room: Room, data: JieLiContextData): void {
  * 生产目标视角中，pileCardIDs 只查找前一条牌堆进交换区消息所对应的匿名槽，
  * 不把这些 ID 写入卡牌实体。
  */
-export function recordJieLiSelection(room: Room, data: JieLiSelectionData): boolean {
+export function recordJieLiSelection(room: SkillRoomContext, data: JieLiSelectionData): boolean {
   const batch = getBatch(room)
   if (
     !batch ||
@@ -151,52 +146,7 @@ export function recordJieLiSelection(room: Room, data: JieLiSelectionData): bool
   return true
 }
 
-export function parseJieLiNotice(msg: {
-  Params?: readonly number[]
-  SeatID?: number
-  SrcSeatID?: number
-  targetSeatID?: number
-}): JieLiParsedNotice | null {
-  const { Params, SeatID, SrcSeatID, targetSeatID } = msg
-  if (targetSeatID === undefined || !Array.isArray(Params) || Params.length === 0) {
-    return null
-  }
-
-  const actorSeat = (SrcSeatID ?? SeatID) as number
-  const targetSeat = targetSeatID
-  const [pileCount, handCount] = Params
-  if (!Number.isInteger(pileCount) || pileCount <= 0) return null
-
-  if (Params.length === 1) {
-    return {
-      actorSeat,
-      targetSeat,
-      pileCount,
-      hasFullInformation: false,
-      pileCardIDs: null,
-      handCardIDs: null
-    }
-  }
-
-  if (
-    !Number.isInteger(handCount) ||
-    handCount < 0 ||
-    Params.length !== 2 + pileCount + handCount
-  ) {
-    return null
-  }
-
-  return {
-    actorSeat,
-    targetSeat,
-    pileCount,
-    hasFullInformation: true,
-    pileCardIDs: Params.slice(2, 2 + pileCount),
-    handCardIDs: Params.slice(2 + pileCount)
-  }
-}
-
-export function handleJieLiChoice(room: Room, msg: SkillChoiceMessage): boolean {
+export function handleJieLiChoice(room: SkillRoomContext, msg: SkillChoiceMessage): boolean {
   const { Datas, Type } = msg
   if (Type !== 53 || !Array.isArray(Datas) || room.mySeatID !== Datas[1]) return false
 
@@ -225,7 +175,7 @@ export function handleJieLiChoice(room: Room, msg: SkillChoiceMessage): boolean 
   })
 }
 
-function resolveViewMode(room: Room, eventActorSeat?: number): JieLiViewMode {
+function resolveViewMode(room: SkillRoomContext, eventActorSeat?: number): JieLiViewMode {
   const context = jieLiState.read(room)?.context
   const actorSeat =
     eventActorSeat != null && eventActorSeat !== 255 ? eventActorSeat : (context?.actorSeat ?? null)
@@ -255,26 +205,17 @@ function noOp(event: MoveEventDraft): MoveEventDraft {
   return patchEvent(event, { type: 'noop' })
 }
 
-/** 候选提交后用零张移动触发收敛与索引同步，不改变物理区域或手牌张数。 */
+/** 候选提交后触发一次约束收敛与索引同步，不伪造移动也不改变物理区域。 */
 function resolveOnlyMove(event: MoveEventDraft): MoveEventDraft {
-  return patchEvent(event, {
-    cardIDs: [],
-    cardCount: 0,
-    options: {
-      cardCount: 0,
-      handMoveCount: 0,
-      pileIdentityCardIDs: [],
-      sourceCards: []
-    }
-  })
+  return patchEvent(event, { type: 'resolveConstraints' })
 }
 
-function failObserverInference(event: MoveEventDraft, room: Room): MoveEventDraft {
+function failObserverInference(event: MoveEventDraft, room: SkillRoomContext): MoveEventDraft {
   clearJieLiState(room)
   return noOp(event)
 }
 
-function collectObserverTargetHandCards(room: Room, targetSeat: number): Card[] {
+function collectObserverTargetHandCards(room: SkillRoomContext, targetSeat: number): Card[] {
   const knownHandCards = room.locationIndex.knownHandBySeat.get(targetSeat) ?? []
   const candidateHandCards = room.locationIndex.candidateHandBySeat.get(targetSeat) ?? []
 
@@ -298,7 +239,7 @@ function hasTargetHandBranch(card: Card, targetSeat: number): boolean {
   return card.location === 'player' && card.subZone === 'hand' && card.seats.has(targetSeat)
 }
 
-function stageObserverPile(event: MoveEventDraft, room: Room): MoveEventDraft {
+function stageObserverPile(event: MoveEventDraft, room: SkillRoomContext): MoveEventDraft {
   const move = event.protocol
   const context = jieLiState.read(room)?.context
   const count = getCount(event)
@@ -319,7 +260,7 @@ function stageObserverPile(event: MoveEventDraft, room: Room): MoveEventDraft {
   return noOp(event)
 }
 
-function stageObserverTargetHand(event: MoveEventDraft, room: Room): MoveEventDraft {
+function stageObserverTargetHand(event: MoveEventDraft, room: SkillRoomContext): MoveEventDraft {
   const move = event.protocol
   const batch = jieLiState.read(room)?.observerBatch
   const count = getCount(event)
@@ -340,7 +281,7 @@ function stageObserverTargetHand(event: MoveEventDraft, room: Room): MoveEventDr
   return noOp(event)
 }
 
-function returnObserverCardsToPile(event: MoveEventDraft, room: Room): MoveEventDraft {
+function returnObserverCardsToPile(event: MoveEventDraft, room: SkillRoomContext): MoveEventDraft {
   const move = event.protocol
   const batch = jieLiState.read(room)?.observerBatch
   if (
@@ -357,7 +298,10 @@ function returnObserverCardsToPile(event: MoveEventDraft, room: Room): MoveEvent
   return noOp(event)
 }
 
-function returnObserverCardsToTargetHand(event: MoveEventDraft, room: Room): MoveEventDraft {
+function returnObserverCardsToTargetHand(
+  event: MoveEventDraft,
+  room: SkillRoomContext
+): MoveEventDraft {
   const move = event.protocol
   const batch = jieLiState.read(room)?.observerBatch
   if (
@@ -384,7 +328,7 @@ function returnObserverCardsToTargetHand(event: MoveEventDraft, room: Room): Mov
 
 function failTargetInference(
   event: MoveEventDraft,
-  room: Room,
+  room: SkillRoomContext,
   informationMode: JieLiInformationMode
 ): MoveEventDraft {
   clearJieLiState(room)
@@ -403,7 +347,7 @@ function getKnownPileIdentityIDs(cards: Card[]): number[] {
  */
 function stagePileToExchange(
   event: MoveEventDraft,
-  room: Room,
+  room: SkillRoomContext,
   informationMode: JieLiInformationMode
 ): MoveEventDraft {
   const move = event.protocol
@@ -481,7 +425,7 @@ function stagePileToExchange(
 
 function stageTargetHandToExchange(
   event: MoveEventDraft,
-  room: Room,
+  room: SkillRoomContext,
   informationMode: JieLiInformationMode
 ): MoveEventDraft {
   const move = event.protocol
@@ -522,7 +466,7 @@ function buildFinalPileOrder(batch: JieLiBatch): Card[] | null {
 
 function returnTargetViewCardsToPile(
   event: MoveEventDraft,
-  room: Room,
+  room: SkillRoomContext,
   informationMode: JieLiInformationMode
 ): MoveEventDraft {
   const move = event.protocol
@@ -567,7 +511,7 @@ function returnTargetViewCardsToPile(
 
 function returnCardsToTargetHand(
   event: MoveEventDraft,
-  room: Room,
+  room: SkillRoomContext,
   informationMode: JieLiInformationMode
 ): MoveEventDraft {
   const move = event.protocol
@@ -608,7 +552,10 @@ function returnCardsToTargetHand(
   })
 }
 
-export default function decorateJieLi(event: MoveEventDraft, room: Room): MoveEventDraft {
+export default function decorateJieLi(
+  event: MoveEventDraft,
+  room: SkillRoomContext
+): MoveEventDraft {
   const move = event.protocol
   const spellID = move.SpellID
   if (spellID !== JIE_LI_SPELL_ID) return event
@@ -665,6 +612,7 @@ export default function decorateJieLi(event: MoveEventDraft, room: Room): MoveEv
 export const jieLiPlugin: RoomSkillPlugin = {
   id: 'jieLi',
   spellIDs: [JIE_LI_SPELL_ID],
+  excludesGenericHandExchange: true,
   decorateMove: decorateJieLi,
   onProtocolEvent(event, room) {
     const msg = event.message
@@ -672,6 +620,7 @@ export const jieLiPlugin: RoomSkillPlugin = {
 
     if (event.type === 'targetNotice') {
       const noticeMsg = event.message
+      // Params: [pileCount, handCount, ...pileTopCardIDs, ...handCardIDs]
       if (
         noticeMsg.targetSeatID !== undefined &&
         noticeMsg.Param == 1 &&
@@ -689,6 +638,19 @@ export const jieLiPlugin: RoomSkillPlugin = {
           pileCount: notice.pileCount,
           hasFullInformation: notice.hasFullInformation
         })
+        // 协议已按视角隔离：完整载荷只同步其明确声明的牌面，计数-only 不伪造牌面。
+        if (!notice.pileCardIDs) return
+        const intents: SkillProtocolIntent[] = [
+          { type: 'reveal', target: PILE_TOP_REVEAL_TARGET, cardIDs: notice.pileCardIDs }
+        ]
+        if (notice.handCardIDs && notice.handCardIDs.length > 0 && notice.targetSeat !== 255) {
+          intents.push({
+            type: 'reveal',
+            target: { type: 'player', seatID: notice.targetSeat, inferFullHand: true },
+            cardIDs: notice.handCardIDs
+          })
+        }
+        return intents
       }
       return
     }

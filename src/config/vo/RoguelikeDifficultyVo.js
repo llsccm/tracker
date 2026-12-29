@@ -11,40 +11,4 @@ export default class RoguelikeDifficultyVo {
   sdifname = ''
   diflv = 0
   seasonID = 0
-
-  get DifID() {
-    return this.difID || 0
-  }
-
-  get Bdif() {
-    return this.bdif || 0
-  }
-
-  get Sdif() {
-    return this.sdif || 0
-  }
-
-  get BdescList() {
-    return this.bdesc ? this.bdesc.split(',') : []
-  }
-
-  get PreID() {
-    return this.preID || 0
-  }
-
-  get Bdifname() {
-    return this.bdifname || ''
-  }
-
-  get Sdifname() {
-    return this.sdifname || ''
-  }
-
-  get Diflv() {
-    return this.diflv || 0
-  }
-
-  get SeasonID() {
-    return this.seasonID || 0
-  }
 }

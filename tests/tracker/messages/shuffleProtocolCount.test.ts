@@ -27,7 +27,14 @@ function anonymousDiscardGain(cardCount: number) {
 }
 
 function shuffleMove(cardCount: number) {
-  return protocolMove({ CardIDs: [], CardCount: cardCount, FromZone: 2, ToZone: 9, MoveType: 0 })
+  return protocolMove({
+    CardIDs: [],
+    CardCount: cardCount,
+    FromZone: 2,
+    ToZone: 9,
+    ToID: 255,
+    MoveType: 255
+  })
 }
 
 function expectConsistentPile(room: Room, count: number) {

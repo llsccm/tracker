@@ -3,7 +3,7 @@ import { n2N } from '@/utils'
 import { CARD_INSTANCE_STATUS } from '../projection/CardCounter'
 import type { CardInstanceStatus, QueryDimension } from '../projection/CardCounter'
 import type { Room } from '../Room'
-import type { CardID } from '../types'
+import type { CardID } from '../types/primitives'
 
 const COLOR_MAP = ['', 'heart', 'diamond', 'spade', 'club', 'hongsha', 'heisha']
 const DISCARD_FILTERS = [

@@ -1,6 +1,7 @@
-import type { Room } from '../Room'
-import type { CardID, PatchedMoveCardFields } from '../types'
-import type { SkillUseSpellMessage } from './protocolEvents'
+import type { SkillRoomContext } from '../room/contracts'
+import type { CardID } from '../types/primitives'
+import type { PatchedMoveCardFields } from '../types/protocol'
+import type { SkillUseSpellMessage } from '../protocol/protocolEvents'
 import { defineStoredCardsPlugin } from './storedCardsPlugin'
 
 export const shengMoPlugin = defineStoredCardsPlugin({
@@ -10,12 +11,12 @@ export const shengMoPlugin = defineStoredCardsPlugin({
   record: recordShengMo
 })
 
-function recordShengMo(room: Room, msg: SkillUseSpellMessage): void {
+function recordShengMo(room: SkillRoomContext, msg: SkillUseSpellMessage): void {
   if (room.mySeatID === undefined || msg.SeatID === room.mySeatID) return
   room.setSkillState(msg.SpellID, [...(msg.CardIDs ?? [])])
 }
 
-function handleShengMo(patched: PatchedMoveCardFields, room: Room): void {
+function handleShengMo(patched: PatchedMoveCardFields, room: SkillRoomContext): void {
   const spellCards = room.readSkillState<CardID[]>(patched.SpellID)
 
   if (

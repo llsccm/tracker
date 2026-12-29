@@ -6,7 +6,6 @@ import { CARD_INSTANCE_STATUS } from '@/tracker/projection/CardCounter'
 import type { Room } from '@/tracker/Room'
 import { getPileDisplayCards } from '@/tracker/view/pileOrder'
 import { HIDDEN_MARK_STATE_KEY, type HiddenMarkState } from '@/tracker/room/movement/types'
-import { getPublicFieldCandidateCards } from '@/tracker/view/publicFieldCandidates'
 import { trackerLogger } from '@/utils/logger'
 import {
   createTestRoom,
@@ -37,7 +36,7 @@ function recycleIdsToDiscard(room: Room, ids: number[]) {
     pile.removeCard(card)
     discard.add(card)
   })
-  room.pileIdentityLedger.applyMove({
+  room.identity.commitMove({
     eventType: 'moveKnown',
     fromZone: 1,
     toZone: 2,
@@ -53,7 +52,7 @@ function recycleIdsToDiscard(room: Room, ids: number[]) {
 /** 同步本用例直接准备的明暗手牌，暗槽只提交数量，不绑定其历史正 ID。 */
 function recordHandSetup(room: Room, knownIDs: number[], count: number) {
   const pileCountAfter = getPile(room).cards.length
-  room.pileIdentityLedger.applyMove({
+  room.identity.commitMove({
     eventType: 'moveKnown',
     fromZone: 1,
     toZone: 5,
@@ -270,22 +269,6 @@ describe('牌堆展示顺序', () => {
     expectConsistentPublicZones(room)
   })
 
-  it('显式 null 牌堆数量按未提供协议数量处理', () => {
-    const { room } = createTestRoom({
-      cardIDs: [1, 2, 3],
-      materializeDeckIdentities: false
-    })
-    recycleIdsToDiscard(room, [1])
-
-    withWarnSpy((warnSpy) => {
-      room.shufflePile({ cardCount: null })
-      expect(warnSpy).not.toHaveBeenCalled()
-      expect(getPile(room).cards).toHaveLength(3)
-      expect(getDiscard(room).cards).toEqual([])
-      expectConsistentPublicZones(room)
-    })
-  })
-
   it.each([3, 5])('洗牌按协议 %i 张调整暗槽并保留暗手牌实体', (cardCount) => {
     const { room } = createTestRoom({
       cardIDs: [1, 2, 3, 4, 5],
@@ -310,7 +293,7 @@ describe('牌堆展示顺序', () => {
         expect(card.seats.has(1)).toBe(true)
         expect(card.suspended).toBe(false)
         expect(card.isKnown).toBe(false)
-        expect(getPublicFieldCandidateCards(room)).not.toContain(card)
+        expect(room.ambiguousKnownIndex.getPublicFieldCandidateCards()).not.toContain(card)
       })
       const placeholders = playerHandPlaceholders(room, 1)
       expect(placeholders).toHaveLength(2)
@@ -355,7 +338,7 @@ describe('牌堆展示顺序', () => {
     })
     const hiddenHandCard = takeAnonymousCard(room)
     hiddenHandCard.bindCandidates([1], 'hand')
-    room.applyPileIdentityMove({
+    room.identity.applyPileIdentityMove({
       eventType: 'move',
       fromZone: 1,
       toZone: 5,
@@ -375,7 +358,7 @@ describe('牌堆展示顺序', () => {
     expect(hiddenHandCard.isKnown).toBe(false)
     expect(hiddenHandCard.suspended).toBe(false)
     expect(getSuspendedIdentityIDs(room)).toEqual([])
-    expect(getPublicFieldCandidateCards(room)).not.toContain(hiddenHandCard)
+    expect(room.ambiguousKnownIndex.getPublicFieldCandidateCards()).not.toContain(hiddenHandCard)
     expect(room.counter.cardInstances[4].status).toBe(CARD_INSTANCE_STATUS.UNKNOWN)
     expectConsistentPublicZones(room)
   })
@@ -553,7 +536,9 @@ describe('牌堆展示顺序', () => {
     expect(hiddenHandPlaceholder.seats.has(1)).toBe(true)
     expect(hiddenHandPlaceholder.suspended).toBe(false)
     expect(hiddenHandPlaceholder.isKnown).toBe(false)
-    expect(getPublicFieldCandidateCards(room)).not.toContain(hiddenHandPlaceholder)
+    expect(room.ambiguousKnownIndex.getPublicFieldCandidateCards()).not.toContain(
+      hiddenHandPlaceholder
+    )
     const placeholders = playerHandPlaceholders(room, 1)
     expect(placeholders).toHaveLength(1)
     expect(placeholders[0]).toBe(hiddenHandPlaceholder)
@@ -621,8 +606,10 @@ describe('牌堆展示顺序', () => {
       isKnown: true,
       suspended: true
     })
-    expect(getPublicFieldCandidateCards(room)).toContain(room.cardIndex.get(5))
-    expect(getPublicFieldCandidateCards(room)).not.toContain(hiddenMarkPlaceholder)
+    expect(room.ambiguousKnownIndex.getPublicFieldCandidateCards()).toContain(room.cardIndex.get(5))
+    expect(room.ambiguousKnownIndex.getPublicFieldCandidateCards()).not.toContain(
+      hiddenMarkPlaceholder
+    )
     expect(getSuspendedIdentityIDs(room)).toEqual([2, 3, 5])
     expect(getPile(room).cards.every((card) => card.isAnonymous)).toBe(true)
     expectConsistentPublicZones(room)
@@ -681,7 +668,7 @@ describe('牌堆展示顺序', () => {
     expect(getSuspendedIdentityIDs(room)).toEqual([3, 11, 12, 73, 105])
 
     // 旧夹具隐含“先从牌堆物化，再按完整标记快照置换”两个事实；显式准备前一个事实。
-    room.resolvePublicKnownCards(visibleMarkIdentityIDs, {
+    room.identity.resolvePublicKnownCards(visibleMarkIdentityIDs, {
       zoneName: 'pile',
       position: POSITION_TOP
     })

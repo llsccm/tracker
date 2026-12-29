@@ -1,7 +1,8 @@
 import { CARD_INSTANCE_STATUS } from '../projection/CardCounter'
 import type { Card } from '@/tracker/model/Card'
-import type { Room } from '../Room'
-import type { CardID, NormalizedMoveEvent, SeatID, SubZone } from '../types'
+import type { SkillRoomContext } from '../room/contracts'
+import type { CardID, SeatID, SubZone } from '../types/primitives'
+import type { NormalizedMoveEvent } from '../types/contracts'
 
 /** 技能移动装饰器消费并返回的完整标准化移动事件。 */
 export type MoveEventDraft = NormalizedMoveEvent
@@ -43,7 +44,11 @@ export function hasPositiveID(cardIDs: readonly CardID[] = []): boolean {
  *
  * 调用会推进 `constraintGroupSeq`，因此只应在确定需要创建新约束组时执行。
  */
-export function nextGroupID(room: Room, spellID: number | string, label: string): string {
+export function nextGroupID(
+  room: SkillRoomContext,
+  spellID: number | string,
+  label: string
+): string {
   return `${label}_${spellID}_${++room.constraintGroupSeq}`
 }
 
@@ -73,9 +78,9 @@ export function patchEvent(event: MoveEventDraft, patch: MoveEventPatch = {}): M
  *
  * 数字协议区和空值还未映射为 Room 公共区名称，不能直接作为 `room.zones` 的键。
  */
-export function getSourceZoneCards(event: MoveEventDraft, room: Room): Card[] {
+export function getSourceZoneCards(event: MoveEventDraft, room: SkillRoomContext): Card[] {
   if (event.from.type !== 'public') return []
-  return room.zones.get(event.from.zone)?.cards ?? []
+  return [...(room.zones.get(event.from.zone)?.cards ?? [])]
 }
 
 /**
@@ -84,7 +89,7 @@ export function getSourceZoneCards(event: MoveEventDraft, room: Room): Card[] {
  * 优先使用协议给出的正 ID；否则从明确玩家子区挑选暗牌；公共区来源最后按牌顶优先
  * 顺序补足。返回数量最多为事件声明的 `cardCount`。
  */
-export function getEventSourceCards(event: MoveEventDraft, room: Room): Card[] {
+export function getEventSourceCards(event: MoveEventDraft, room: SkillRoomContext): Card[] {
   const count = getCount(event)
   const knownCards = room.findCardsByIDs(event.cardIDs)
   if (knownCards.length > 0) return knownCards.slice(0, count)
@@ -98,7 +103,7 @@ export function getEventSourceCards(event: MoveEventDraft, room: Room): Card[] {
 
 /** 从明确玩家子区中按现有实体顺序选取指定数量的未公开牌。 */
 function getUnknownPlayerCards(
-  room: Room,
+  room: SkillRoomContext,
   seatID: SeatID | undefined,
   count: number,
   subZone: SubZone = 'hand'

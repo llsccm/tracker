@@ -1,5 +1,5 @@
-import type { RoomMoveContext } from '../room/index'
-import type { NormalizedMoveEvent } from '../types'
+import type { RoomMoveContext } from '../room/movement/types'
+import type { NormalizedMoveEvent } from '../types/contracts'
 
 interface MoveSummaryOptions {
   normalizeCardIDs?: boolean

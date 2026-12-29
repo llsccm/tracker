@@ -13,11 +13,10 @@ const { drawLastUseCard, shaCounter, useCounter, layaShaCounter, layaUseCounter 
 vi.mock('@/draw', () => ({ drawLastUseCard }))
 vi.mock('@/tracker', () => ({
   Game: {
-    myID: 3,
-    shaCounter,
-    useCounter
+    myID: 3
   }
 }))
+vi.mock('@/runtime/gameStateEffects', () => ({ shaCounter, useCounter }))
 vi.mock('@/runtime/gameAdapter', () => ({
   laya: {
     shaCounter: layaShaCounter,

@@ -1,18 +1,15 @@
 import { CardConfig, SpellExtendConfig } from '@/config'
 import { Game } from '@/tracker'
-import {
-  getRenderedMainHandCardIDs,
-  subscribeRenderedMainHandCardIDs
-} from '@/tracker/view/PlayerHandView'
+import { tracker } from '@/tracker/runtime/browser'
 import { renderPeiXiuMapWindow } from './PeiXiuMapWindow'
 
 let unsubscribeRenderedMainHandCardIDs = null
 
 /**
- * 读取当前已渲染的主视角手牌花色；尚未完成主手牌镜像时返回 null。
+ * 读取领域投影中的主视角确定手牌花色；投影尚未建立时返回 null。
  */
 export function getRenderedPeiXiuHandSuitColors() {
-  const cardIDs = getRenderedMainHandCardIDs()
+  const cardIDs = tracker.getMainHandCardIDs()
   if (cardIDs === null) return null
 
   const cardConfig = CardConfig.GetInstance()
@@ -45,7 +42,7 @@ export function refreshPeiXiuHandSuitColors() {
 export function bindPeiXiuHandSuitColorRefresh() {
   if (unsubscribeRenderedMainHandCardIDs) return
 
-  unsubscribeRenderedMainHandCardIDs = subscribeRenderedMainHandCardIDs(refreshPeiXiuHandSuitColors)
+  unsubscribeRenderedMainHandCardIDs = tracker.subscribeMainHandCardIDs(refreshPeiXiuHandSuitColors)
 }
 
 /** 解绑应用级主手牌镜像监听。 */

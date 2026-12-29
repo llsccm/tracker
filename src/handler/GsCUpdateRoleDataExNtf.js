@@ -1,5 +1,6 @@
 import { SpellExtendConfig } from '@/config'
-import { Game, globalConfig } from '@/tracker'
+import { Game } from '@/tracker'
+import { globalConfig } from '@/appState'
 import { tracker } from '@/tracker/runtime/browser'
 import { renderPeiXiuMapWindow, setPeiXiuMapWindowVisible } from '@/ui/PeiXiuMapWindow'
 import { getRenderedPeiXiuHandSuitColors } from '@/ui/PeiXiuHandMirror'
@@ -11,16 +12,6 @@ export function handleUpdateRoleDataExNtf(msg) {
   const { Datas, SeatID, DataID } = msg
   tracker.dispatchSkillProtocolEvent({ type: 'roleData', message: msg })
   switch (DataID) {
-    // OPT_DATA_ADD_SPELL_EFFECT
-    case 8:
-      if (Array.isArray(Datas)) {
-        const spellID = msg.Datas[0]
-        // 清理宴戏
-        if (spellID === 7017) Game.deleteState('tracker', 7017)
-      }
-
-      break
-
     //出杀次数
     case 1:
       if (Game.currentID == SeatID && Array.isArray(Datas)) {

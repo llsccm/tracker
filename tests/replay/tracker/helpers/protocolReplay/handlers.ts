@@ -1,9 +1,10 @@
 import { POSITION_BOTTOM, POSITION_RANDOM, POSITION_TOP } from '@/tracker/candidate/cardPositions'
 import type { GameState } from '@/tracker/Game'
+import { shaCounter, useCounter, drawCounter } from '@/runtime/gameStateEffects'
 import type { Room } from '@/tracker/Room'
 import { normalizeMoveEvent } from '@/tracker/protocol/MoveEventNormalizer'
-import type { RecordedTrackerProtocol } from '@/tracker/runtime/protocolRecorder'
 import type { ReconnectGameSnapshot } from '@/tracker/types'
+import type { RecordedTrackerProtocol } from './types'
 import {
   FULL_HAND_ROLE_OPT_SPELL_IDS,
   hasMixedTrackerMoveVisibility,
@@ -23,6 +24,7 @@ import { getPlayerCardsSnapshot } from '@/tracker/projection/playerSnapshot'
 
 interface ReplayMoveContext {
   game: GameState
+  room: Room
   CardIDs: number[]
   CardCount: number
   FromID: number
@@ -354,8 +356,8 @@ function applyUseCardState(
   const useType = readNumber(payload.useType)
   const spellID = readNumber(payload.spellID ?? payload.SpellID)
   if (useType === 1 && !isTruthyProtocol(payload.isSend)) {
-    if (spellID === 1) gameState.shaCounter()
-    if (spellID) gameState.useCounter()
+    if (spellID === 1) shaCounter(gameState)
+    if (spellID) useCounter(gameState)
     return applied()
   }
 
@@ -759,7 +761,7 @@ function applyMoveCard(
   context: TrackerProtocolReplayContext,
   record: RecordedTrackerProtocol
 ): ApplyTrackerProtocolResult {
-  requireReadyRoom(context, record, '同步移动协议')
+  const room = requireReadyRoom(context, record, '同步移动协议')
   const move = readMove(record)
   const notes: string[] = []
   const rawMove = { ...move, isSend: isTruthyProtocol(record.payload.isSend) }
@@ -775,6 +777,7 @@ function applyMoveCard(
   const normalizedEvent = normalizeMoveEvent(normalizedMove, rawMove)
   const moveContext: ReplayMoveContext = {
     game: context.gameState,
+    room,
     CardIDs: [...normalizedMove.CardIDs],
     CardCount: move.CardCount,
     FromID: move.FromID,
@@ -937,7 +940,7 @@ function applyGameFlowState(
   }
 
   if (game.myID !== undefined && context.ToID === game.myID && game.turn > 0) {
-    game.drawCounter(context.CardCount)
+    drawCounter(game, context.CardCount)
   }
 }
 
@@ -1047,18 +1050,15 @@ function applyJiaoYuState(context: ReplayMoveContext): string | null {
   if (!(colors instanceof Set) || colors.size === 0) return null
 
   const markSpellID = Number(context.FromID || context.SpellID)
-  const markCards =
-    context.game.room
-      ?.refreshPlayerSnapshot()
-      .filter(
-        (card) =>
-          card.location === 'player' &&
-          card.subZone === 'mark' &&
-          Number(card.spellID) === markSpellID &&
-          card.isKnown &&
-          card.id > 0 &&
-          colors.has(card.color)
-      ) ?? []
+  const markCards = getPlayerCardsSnapshot(context.room).filter(
+    (card) =>
+      card.location === 'player' &&
+      card.subZone === 'mark' &&
+      Number(card.spellID) === markSpellID &&
+      card.isKnown &&
+      card.id > 0 &&
+      colors.has(card.color)
+  )
   const spellCardIDs = markCards.map((card) => card.id)
   if (spellCardIDs.length === context.CardCount) {
     context.CardIDs.splice(0, context.CardIDs.length, ...spellCardIDs)

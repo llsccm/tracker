@@ -1,7 +1,12 @@
-import type { Room } from '../Room'
+import type { SkillRoomContext } from '../room/contracts'
 import type { RoomSkillPlugin } from '../room/moveEvents'
-import type { CardID, NormalizedMoveEvent, SeatID } from '../types'
-import type { SkillChoiceMessage, SkillTargetNotice } from './protocolEvents'
+import type { CardID, SeatID } from '../types/primitives'
+import type { NormalizedMoveEvent } from '../types/contracts'
+import type {
+  SkillChoiceMessage,
+  SkillIntentResult,
+  SkillTargetNotice
+} from '../protocol/protocolEvents'
 
 interface XiaShuState {
   shownCardIDs: CardID[]
@@ -12,7 +17,7 @@ interface XiaShuState {
 
 const XIA_SHU_SPELL_ID = 361
 
-export function handleXiaShuTargetNotice(room: Room, msg: SkillTargetNotice): boolean {
+export function handleXiaShuTargetNotice(room: SkillRoomContext, msg: SkillTargetNotice): boolean {
   const shownCardIDs = msg.Params.filter((id) => id > 0)
   const targetSeatID = msg.targetSeatID
   if (!shownCardIDs.length || targetSeatID == null || targetSeatID === 255) return false
@@ -20,7 +25,7 @@ export function handleXiaShuTargetNotice(room: Room, msg: SkillTargetNotice): bo
   return true
 }
 
-export function handleXiaShuChoice(room: Room, msg: SkillChoiceMessage): boolean {
+export function handleXiaShuChoice(room: SkillRoomContext, msg: SkillChoiceMessage): boolean {
   const choice = msg.Datas[0]
   if (choice !== 1 && choice !== 2) return false
   const state = room.readSkillState<XiaShuState>(XIA_SHU_SPELL_ID)
@@ -30,7 +35,10 @@ export function handleXiaShuChoice(room: Room, msg: SkillChoiceMessage): boolean
   return true
 }
 
-export function settleXiaShuAfterMove(event: NormalizedMoveEvent, room: Room): void {
+export function settleXiaShuAfterMove(
+  event: NormalizedMoveEvent,
+  room: SkillRoomContext
+): SkillIntentResult {
   const state = room.readSkillState<XiaShuState>(XIA_SHU_SPELL_ID)
   if (!state || (state.choice !== 1 && state.choice !== 2)) return
   const { from, to } = event
@@ -48,23 +56,27 @@ export function settleXiaShuAfterMove(event: NormalizedMoveEvent, room: Room): v
   )
     return
 
-  if (state.choice === 2) {
-    // 通用转移已建立 N 选 K 约束；零增量确认展示牌留在目标手中，再让约束收敛。
-    const completed = room.moveCards(state.shownCardIDs, {
-      from: { type: 'player', seatID: state.targetSeatID, subZone: 'hand' },
-      to: { type: 'player', seatID: state.targetSeatID, subZone: 'hand' },
-      cardCount: state.shownCardIDs.length,
-      handMoveCount: 0,
-      sourceEvent: {
-        type: 'xiaShu:hidden-choice',
-        label: '下书选择暗牌，展示牌留在原目标手牌'
-      }
-    })
-    if (!completed) return
-    room.applyPileIdentityReveal(state.shownCardIDs)
-    room.notifyCardsRevealed(state.shownCardIDs)
-  }
   room.deleteSkillState(XIA_SHU_SPELL_ID)
+  if (state.choice === 2) {
+    // 通用转移已建立 N 选 K 约束；由 Controller 沿标准揭示管线零增量确认展示牌留在原目标手中。
+    return {
+      type: 'reveal',
+      target: {
+        type: 'player',
+        seatID: state.targetSeatID,
+        fromSeatID: state.targetSeatID,
+        fromZone: null,
+        fromSubZone: 'hand',
+        subZone: 'hand',
+        handMoveCount: 0,
+        sourceEvent: {
+          type: 'xiaShu:hidden-choice',
+          label: '下书选择暗牌，展示牌留在原目标手牌'
+        }
+      },
+      cardIDs: state.shownCardIDs
+    }
+  }
 }
 
 export const xiaShuPlugin: RoomSkillPlugin = {

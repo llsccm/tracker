@@ -1,4 +1,4 @@
-import type { CardID } from '../types'
+import type { CardID } from '../types/primitives'
 
 /**
  * 从协议牌 ID 中提取去重后的真实身份（过滤 0，保留首次出现顺序）；
