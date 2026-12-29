@@ -4,12 +4,12 @@ import { wait } from '@/utils'
 
 /** @typedef {import('@/types/global').GameNode} GameNode */
 
-// 每回合都可以发动
-const ROUND_ZHAN_FA_IDS = new Set([
-  2100, 2101, 2108, 2109, 2110, 2312, 2313, 2317, 2319, 2320, 2321, 2322
+// 每回合重置雷火势、妙技、药理。同名战法按配置中的 spellID 区分。
+const ROUND_ZHAN_FA_SKILL_IDS = new Set([
+  13087, 13088, 13096, 13307, 13308, 13314, 13315, 13316, 13317
 ])
-// 手到擒来 多多益善 自己的回合结束才清空
-const SELF_TURN_ZHAN_FA_IDS = new Set([2079, 2080, 2081, 2082, 2083, 2084])
+// 手到擒来、多多益善只在自己的回合结束时清空。
+const SELF_TURN_ZHAN_FA_SKILL_IDS = new Set([13070, 13071, 13072, 13073, 13074, 13075])
 
 /**
  * 方法重定义/热替换工具
@@ -637,12 +637,14 @@ export class GameRuntime {
     return true
   }
 
-  /** 存战斗中所有战法实例 */
+  /** 以 ui.SkillId 为键，保存已注册的战法实例。 */
   zhanfaMap = new Map()
 
+  /** 需要计数的战法 */
   ZHANFA = new Set([
     13027, 13028, 13029, 13039, 13040, 13041, 13087, 13088, 13089, 13184, 13185, 13293, 13294,
-    13033, 13034, 13035, 13070, 13071, 13072, 13073, 13074, 13075, 13091, 13098
+    13033, 13034, 13035, 13070, 13071, 13072, 13073, 13074, 13075, 13091, 13098, 13314, 13315,
+    13316, 13317
   ])
 
   shaCounter() {
@@ -694,8 +696,8 @@ export class GameRuntime {
   }
 
   // TODO 厚实等数据存在实例上 但是实例会销毁重建
-  zhanfaCounter(SkillId) {
-    const zhanfa = this.zhanfaMap.get(SkillId)
+  zhanfaCounter(skillId) {
+    const zhanfa = this.zhanfaMap.get(skillId)
 
     if (!zhanfa) return
     if (zhanfa.n === undefined) zhanfa.n = 0
@@ -715,15 +717,14 @@ export class GameRuntime {
   }
 
   resetRoundZhanFa(previousSeatID) {
-    for (const [_, ui] of this.zhanfaMap) {
-      // 每回合都可以发动
-      if (ui?.n !== undefined && ROUND_ZHAN_FA_IDS.has(ui.PlotID)) {
+    for (const [skillId, ui] of this.zhanfaMap) {
+      // 存储在ui上的战法
+      if (ui?.n !== undefined && ROUND_ZHAN_FA_SKILL_IDS.has(skillId)) {
         ui.Value = ui.n = 0
       }
 
-      // 自己的回合结束才清空 手到擒来 多多益善
       // 主视角下一个角色回合开始 代表主视角的回合已经结束
-      if (previousSeatID === Game.myID && SELF_TURN_ZHAN_FA_IDS.has(ui.PlotID)) {
+      if (previousSeatID === Game.myID && SELF_TURN_ZHAN_FA_SKILL_IDS.has(skillId)) {
         ui.Value = 0
       }
     }
