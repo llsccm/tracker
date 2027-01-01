@@ -24,22 +24,15 @@ import {
   handleKillEffect,
   handlePackageOpened,
   handleSkinWishPool,
-  handleTableInfo,
-  handleUserProfileSkin
+  handleTableInfo
 } from './handler/clientEnhancements'
+import { handleUserProfileSkin } from './handler/userProfileSkin'
 import { handleUserSession } from './handler/userSession'
 import { laya } from './runtime/gameAdapter'
 import { Game } from './tracker'
 import { UI } from '@/appState'
 import { tracker } from './tracker/runtime/browser'
 import { handleBroadMsg } from './handler/chat'
-
-// const DOUDIZHU_MSGS = new Set([
-//   'decodeMsgGameStart',
-//   'decodeMsgBroadcastMoveCard',
-//   'decodeSNoticeOp',
-//   'MsgGameOver'
-// ])
 
 export function logic(msg) {
   try {
@@ -53,12 +46,6 @@ export function logic(msg) {
     if (!isRetainedLogicMessage(className)) return
 
     handleUserSession(msg, className)
-
-    // if (typeof PUERTS_JS_RESOURCES !== 'undefined') {
-    //   if (!hasRuntime()) return
-    //   if (DOUDIZHU_MSGS.has(className)) handleDoudizhuMessage(msg)
-    //   return
-    // }
 
     switch (className) {
       // 绑定码

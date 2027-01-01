@@ -1,8 +1,8 @@
 import { isPlayerIdField, redactSeatInfoEntry, type SessionPseudonymizer } from './redact'
 
 /**
- * 与离线回放器 `tests/replay/tracker/helpers/protocolReplay/handlers.ts` 1:1 对齐的
- * 22 类记牌器核心协议。只做协议名级放行，不按技能 ID 或运行期状态过滤。
+ * 与离线回放器 `tests/replay/tracker/helpers/protocolReplay/handlers.ts` 对齐的
+ * 记牌器核心协议。只做协议名级放行，不按技能 ID 或运行期状态过滤。
  */
 export const TRACKER_PROTOCOL_CLASSES: ReadonlySet<string> = new Set([
   'decodeGameRecordInitInfo',
@@ -29,7 +29,31 @@ export const TRACKER_PROTOCOL_CLASSES: ReadonlySet<string> = new Set([
   'ClientLeavetableRep'
 ])
 
-const EMPTY_PAYLOAD_CLASSES = new Set(['MsgGameOver', 'ClientLeavetableRep'])
+// 斗地主还需采集选将、阶段与技能通知，独立于手牌处理器消费的消息子集。
+export const DOUDIZHU_PROTOCOL_CLASSES: ReadonlySet<string> = new Set([
+  'decodeSyncGameSeat',
+  'decodeMsgGameStart',
+  'decodeMsgOptionalGeneralsResponse',
+  'decodeMsgPreSelectGeneralResponse',
+  'decodeMsgSelectGeneralResponse',
+  'decodeMsgBroadcastGeneralNotify',
+  'decodeMsgCurGamePhaseNtf',
+  'decodeMsgRequestGrabLandlordNotify',
+  'decodeMsgIdentitySyncResponse',
+  'decodeSyncGameData',
+  'decodeMsgBroadcastCardZoneType',
+  'decodeMsgBroadcastMoveCard',
+  'decodeSNoticeOp',
+  'decodeMsgRequestPlayCardNotify',
+  'decodeAIClientHelpPlayCardResp',
+  'decodeMsgBroadcastPlayCardShow',
+  'decodeSSyncUseSkill',
+  'MsgGameOver',
+  'ClientLeavetableRep'
+])
+
+const EMPTY_PAYLOAD_CLASSES = new Set(['ClientLeavetableRep'])
+const GAMEOVER_SUMMARY_FIELDS = ['Count', 'GameModel', 'ModeType', 'Result', 'RuleType'] as const
 
 const ROOT_IGNORED_FIELDS = new Set([
   'ByteData',
@@ -39,6 +63,7 @@ const ROOT_IGNORED_FIELDS = new Set([
   'DataCount',
   'FItem',
   'ProtoObj',
+  'protoObj',
   'Spell',
   '_className_',
   'className',
@@ -91,7 +116,11 @@ export function captureTrackerProtocol(
   if (!isPlainProtocolObject(message)) return null
 
   const className = getProtocolClassName(message)
-  if (!className || !TRACKER_PROTOCOL_CLASSES.has(className)) return null
+  if (
+    !className ||
+    (!TRACKER_PROTOCOL_CLASSES.has(className) && !DOUDIZHU_PROTOCOL_CLASSES.has(className))
+  )
+    return null
 
   if (readFieldSafely(message, 'isSend')) return null
 
@@ -118,6 +147,20 @@ function sanitizeRootPayload(
   className: string,
   state: SanitizeState
 ): Record<string, unknown> {
+  if (className === 'MsgGameOver') {
+    return buildGameOverPayload(message, state)
+  }
+
+  if (DOUDIZHU_PROTOCOL_CLASSES.has(className)) {
+    return sanitizeValue(
+      getDoudizhuPayload(message),
+      state,
+      0,
+      undefined,
+      ROOT_IGNORED_FIELDS
+    ) as Record<string, unknown>
+  }
+
   if (className === 'decodeGameRecordInitInfo') {
     return buildRecordInitPayload(message, state)
   }
@@ -127,6 +170,26 @@ function sanitizeRootPayload(
   }
 
   return sanitizeValue(message, state, 0, undefined, ROOT_IGNORED_FIELDS) as Record<string, unknown>
+}
+
+function getDoudizhuPayload(message: Record<string, unknown>): Record<string, unknown> {
+  const protoObj = readFieldSafely(message, 'ProtoObj')
+  if (isPlainProtocolObject(protoObj)) return protoObj
+  const fallback = readFieldSafely(message, 'protoObj')
+  return isPlainProtocolObject(fallback) ? fallback : message
+}
+
+function buildGameOverPayload(
+  message: Record<string, unknown>,
+  state: SanitizeState
+): Record<string, unknown> {
+  const source = getDoudizhuPayload(message)
+  const payload: Record<string, unknown> = {}
+  for (const key of GAMEOVER_SUMMARY_FIELDS) {
+    const value = sanitizeValue(readFieldSafely(source, key), state, 0, key)
+    if (value !== OMITTED) payload[key] = value
+  }
+  return payload
 }
 
 function buildRecordInitPayload(

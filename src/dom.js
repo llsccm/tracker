@@ -32,11 +32,12 @@ function getTrackedHandNumbers(seatID) {
 }
 
 export async function Init() {
+  window.WDVerSion = '1.0.0'
   configureViewport(globalConfig)
   startGameSizeUpdates()
   console.info('🚀 初始化...')
-  const environment = await waitForFrameEnvironment()
-  if (environment === 'legacy') await initFrame()
+  await waitForFrameEnvironment()
+  await initFrame()
 
   return true
 }

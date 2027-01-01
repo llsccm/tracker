@@ -39,6 +39,15 @@ work in progress
 
 [到此项目中下载微端文件](https://github.com/llsccm/sgs-electron)
 
+## 重制版 poker 脚本
+
+经典版与重制版 poker 使用独立脚本。经典版不在 `/220/miniGame/` 页面启动，poker 仅匹配三国杀域名下的 `/220/miniGame/*` 页面。
+
+- `pnpm dev:poker`：启动 poker 开发服务；安装开发脚本后，在页面右下角展开“斗地主助手”可勾选出牌提示，展开其中的“协议录制 · DEV”可开始、停止、导出或清空录制。
+- `pnpm build:poker`：手动打包到 `out/poker/daxiaochao-poker.user.js`，配套元信息为 `daxiaochao-poker.meta.js`。该构建不包含协议录制功能。
+
+poker 页面右下角的“斗地主助手”提供出牌提示开关，默认开启；轮到自己决策时自动请求本地模型，技能版与 DouZero 的前 5 个候选分别显示在左上角和右上角，可取消勾选关闭。poker 脚本手动发布，不随 GitHub Release / CDN 工作流发布，也不配置这两个渠道的自动更新地址。经典版的开发、构建与发布命令保持不变。协议约定见 [斗地主说明](docs/doudizhu.md)。
+
 ## 开源许可
 
 本项目当前分发版本采用 [GPL-3.0-or-later](https://www.gnu.org/licenses/gpl-3.0.html)。

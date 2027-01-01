@@ -1,4 +1,4 @@
-import { getProtocolRecorderApi, type ProtocolRecorderStatus } from './index'
+import { bindProtocolRecorderControls } from './controls'
 
 const PANEL_ID = 'protocolRecorderPanel'
 const STYLE_ID = 'protocolRecorderStyle'
@@ -46,13 +46,6 @@ function ensureStyles(): void {
   document.head.appendChild(style)
 }
 
-function formatStatusText(status: ProtocolRecorderStatus): string {
-  if (status.limitReached) return `已达上限 (${status.count})`
-  if (status.active) return `录制中 · ${status.count} 条`
-  if (status.count > 0) return `已停止 · ${status.count} 条`
-  return '未录制'
-}
-
 export function mountProtocolRecorderControls(): boolean {
   if (typeof document === 'undefined') return false
   if (document.getElementById(PANEL_ID)) return true
@@ -63,7 +56,6 @@ export function mountProtocolRecorderControls(): boolean {
 
   ensureStyles()
 
-  const api = getProtocolRecorderApi()
   const panel = document.createElement('div')
   panel.id = PANEL_ID
   panel.innerHTML = `
@@ -86,37 +78,8 @@ export function mountProtocolRecorderControls(): boolean {
 
   parent.insertBefore(panel, anchor)
 
-  const recordSwitch = panel.querySelector<HTMLInputElement>('#protocolRecordSwitch')
-  const exportBtn = panel.querySelector<HTMLButtonElement>('#protocolRecordExport')
-  const clearBtn = panel.querySelector<HTMLButtonElement>('#protocolRecordClear')
-  const statusText = panel.querySelector<HTMLDivElement>('#protocolRecordStatus')
-
-  const render = (status: ProtocolRecorderStatus): void => {
-    if (recordSwitch) recordSwitch.checked = status.active
-    if (exportBtn) exportBtn.disabled = status.count === 0
-    if (clearBtn) clearBtn.disabled = !status.active && status.count === 0
-    if (statusText) {
-      statusText.dataset.recording = String(status.active)
-      statusText.textContent = formatStatusText(status)
-    }
-  }
-
-  recordSwitch?.addEventListener('change', () => {
-    if (recordSwitch.checked) api.start()
-    else api.stop()
-  })
-
-  exportBtn?.addEventListener('click', () => {
-    api.export()
-  })
-
-  clearBtn?.addEventListener('click', () => {
-    api.clear()
-  })
-
   unsubscribeStatus?.()
-  unsubscribeStatus = api.subscribe(render)
-  render(api.status())
+  unsubscribeStatus = bindProtocolRecorderControls(panel)
 
   return true
 }

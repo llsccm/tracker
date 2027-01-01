@@ -17,9 +17,11 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "dev:poker": "vite --config vite.poker.config.js",
     "build": "vite build --mode development",
     "build:prod": "vite build --mode production",
     "build:cdn": "vite build --mode cdn",
+    "build:poker": "vite build --config vite.poker.config.js --mode production",
     "preview": "vite preview",
     "format": "prettier --write ./src/**/*.{ts,js}",
     "lint": "eslint .",

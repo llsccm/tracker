@@ -9,8 +9,11 @@
 - 使用 `pnpm` 作为包管理器。
 - 安装依赖：`pnpm install`。
 - 启动开发服务器：`pnpm dev`。
+- poker 开发服务：`pnpm dev:poker`，通过独立入口启动，右下角挂载“斗地主助手”折叠面板，仅 DEV 环境在面板中提供协议录制工具。
 - 开发模式构建：`pnpm build`。
 - 生产模式构建：`pnpm build:prod`（GitHub Releases 渠道）。
+- poker 手动构建：`pnpm build:poker`，输出 `out/poker/daxiaochao-poker.user.js` 与 `daxiaochao-poker.meta.js`；普通构建不包含录制功能。poker 不参与 Release / CDN 工作流，不配置这两个渠道的自动更新地址。
+- 两个脚本共用 `vite.shared.config.js`，分别由 `vite.config.js` 与 `vite.poker.config.js` 选择入口和元信息；经典版仍输出到 `dist/`，与 poker 输出目录互不清理。
 - 构建的 `--mode` 选择环境文件与发布元信息，不直接决定 `import.meta.env.DEV`。
   未显式覆盖 `NODE_ENV` 时，`pnpm build` 与 `pnpm build:prod` 都采用 `NODE_ENV=production`，
   DEV 专用诊断会被移除。需要带这些诊断的构建时，显式设置 `NODE_ENV=development` 后再执行 `pnpm build`。

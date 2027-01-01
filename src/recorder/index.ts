@@ -7,7 +7,11 @@ import {
   type RecordedProtocol
 } from './store'
 
-export { captureTrackerProtocol, TRACKER_PROTOCOL_CLASSES } from './capture'
+export {
+  captureTrackerProtocol,
+  DOUDIZHU_PROTOCOL_CLASSES,
+  TRACKER_PROTOCOL_CLASSES
+} from './capture'
 export { SessionPseudonymizer } from './redact'
 export {
   createProtocolRecorderStore,

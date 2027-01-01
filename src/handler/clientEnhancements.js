@@ -1,6 +1,6 @@
 import { laya } from '../runtime/gameAdapter'
 import { Game } from '../tracker'
-import { globalConfig, user } from '@/appState'
+import { globalConfig } from '@/appState'
 import { showStatusTip } from '../ui/statusTip'
 import { wait } from '../utils'
 
@@ -38,13 +38,6 @@ export function handleGeneralSkin(msg) {
 
     GeneralSkin.state = 0
   })
-}
-
-export function handleUserProfileSkin(msg) {
-  if (!globalConfig.blockSkinStateSwitch) return
-  if (msg.ProtoObj?.nickname_usertempid === user.userID) return
-  // 动态三国秀
-  if (msg.Info) msg.Info.IsUseDySkinShow = false
 }
 
 export function handleTableInfo() {

@@ -2,49 +2,29 @@ import { logic } from './logic.js'
 import { Init } from './dom.js'
 import { attachProtocolRecorder } from './recorder'
 import { notifyScriptError } from './utils/errorNotifier.js'
+import { isPokerPage } from './runtime/environment.js'
+import { installProtocolConsole } from './runtime/protocolConsole.js'
 
-console.info(
-  '%c三国杀小抄',
-  'font-weight: bold; color: white; background-color: #525288; padding: 1px 4px; border-radius: 4px;'
-)
+function startClassic() {
+  console.info(
+    '%c三国杀小抄',
+    'font-weight: bold; color: white; background-color: #525288; padding: 1px 4px; border-radius: 4px;'
+  )
 
-const _SGSMODULE = []
-window._SGSMODULE = _SGSMODULE
-
-if (import.meta.env.DEV) {
-  attachProtocolRecorder(window._SGSMODULE)
-}
-
-const sgsConsoleLog = function (...args) {
-  const msg = args[0]
-  if (
-    window._debug &&
-    msg != null &&
-    typeof msg === 'object' &&
-    msg.className !== 'decodeSSCChatmsgNtf'
-  ) {
-    console.info(...args)
+  const moduleQueue = installProtocolConsole()
+  if (import.meta.env.DEV) {
+    attachProtocolRecorder(moduleQueue)
   }
-  window._SGSMODULE.forEach((fn) => fn?.(...args))
+
+  main('INIT')
+    .then((ready) => {
+      if (ready) moduleQueue.push(main)
+    })
+    .catch((error) => {
+      console.error('[INIT] 初始化失败:', error)
+      notifyScriptError(error, 'main.INIT')
+    })
 }
-
-const originalConsole = window.console
-
-window.console = new Proxy(originalConsole, {
-  set(target, prop, value, receiver) {
-    if (prop === 'log') {
-      return true
-    }
-    return Reflect.set(target, prop, value, receiver)
-  }
-})
-
-Object.defineProperty(originalConsole, 'log', {
-  value: sgsConsoleLog,
-  writable: true,
-  configurable: true,
-  enumerable: true
-})
 
 function main() {
   const args = Array.prototype.slice.call(arguments)
@@ -59,11 +39,4 @@ function main() {
   }
 }
 
-main('INIT')
-  .then((ready) => {
-    if (ready) window._SGSMODULE.push(main)
-  })
-  .catch((error) => {
-    console.error('[INIT] 初始化失败:', error)
-    notifyScriptError(error, 'main.INIT')
-  })
+if (!isPokerPage()) startClassic()

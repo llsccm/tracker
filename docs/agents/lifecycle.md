@@ -8,7 +8,7 @@ Room 内部状态所有权、行为模块与写入管线见 [`room.md`](room.md)
 
 ## 一、应用整体运行周期
 
-入口文件为 [`src/index.js`](../../src/index.js)，核心流转如下：
+经典版入口文件为 [`src/index.js`](../../src/index.js)，在 `/220/miniGame/` 页面跳过启动；核心流转如下：
 
 ```mermaid
 graph TD
@@ -27,13 +27,19 @@ graph TD
 - **执行时序与入口**：
   1. [`src/index.js`](../../src/index.js) 的 `main('INIT')` 调用 [`src/dom.js`](../../src/dom.js) 的 `Init()`。
   2. `Init()` 调用 [`src/ui/lifecycle.js`](../../src/ui/lifecycle.js) 的 `configureViewport()` 配置布局视口，并通过 `startGameSizeUpdates()` 一次性订阅统一窗口尺寸通知。订阅持续到页面销毁，中心位置立即更新，`scheduleSetGameSize()` 对连续尺寸变化进行防抖，回调执行时重新读取当前 `laya.scene` 的尺寸与最终页面变换。
-  3. `waitForFrameEnvironment()` 只轮询宿主依赖（`JSZipUtils`、`CtrUtil.Ctr.Ofb_Dec`、`ChannelUtils`、`#bgDiv`），返回 `legacy`；重置版 `PUERTS_JS_RESOURCES` 则返回 `puerts`。界面注入不等待 Laya 场景。
-  4. `Init()` 根据环境调用 [`src/dom.js`](../../src/dom.js) 的 `initFrame()`；重置版直接完成 INIT，保留协议入口调用 `initFrame()` 的行为：
+  3. `waitForFrameEnvironment()` 只轮询经典版宿主依赖（`JSZipUtils`、`CtrUtil.Ctr.Ofb_Dec`、`ChannelUtils`、`#bgDiv`），就绪后结束等待。界面注入不等待 Laya 场景。
+  4. `Init()` 调用 [`src/dom.js`](../../src/dom.js) 的 `initFrame()`：
      - 首次调用创建 `frameReady` Promise，后续调用共享同一结果，页面内只执行一次界面初始化；
      - `createSeatOverlay` + `addFrame()`，经 [`src/utils/htmlResource.js`](../../src/utils/htmlResource.js) 的 `loadInterfaceHtml()` 加载远端 `html/iframe.html`；
      - DOM 注入完成后立即调用 `setGameSize()`：主窗口尺寸由 `dom.js` 调整，座位覆盖层统一交给 [`src/ui/seatOverlay.js`](../../src/ui/seatOverlay.js) 的 `updateSeatOverlay()`，按当前场景的 `width` / `height` 与游戏缩放同步 `UI` 和外层 `#seatUI`；场景尚未就绪时留待座位更新或首轮消息再次同步；
      - [`src/config/ConfigManager.js`](../../src/config/ConfigManager.js) 的 `loadAndParseConfigs()` 解析远端 `Config_w.sgs`。
   5. `Init()` 完成后明确返回 `true`，入口将 `main` 推入 `window._SGSMODULE`；异步初始化失败由入口记录错误并调用 `notifyScriptError()`。
+
+重制版 poker 由 [`src/poker/index.js`](../../src/poker/index.js) 独立启动，仅匹配 `/220/miniGame/` 页面。两个入口共用 [`src/runtime/protocolConsole.js`](../../src/runtime/protocolConsole.js) 接管控制台；poker 使用 `grant: none`，直接通过 `window` 接入宿主窗口，本地模型通过原生 `fetch` 连接支持 CORS 的服务。poker 直接注册斗地主处理器，不调用经典版 `Init()`、不修改视口、不加载经典版界面或配置。协议监听不等待 canvas；斗地主面板自行等待 canvas 后挂载。DOM 就绪后在右下角挂载“斗地主助手”，出牌提示默认开启，轮到自己决策时自动请求本地模型；技能版与 DouZero 各最多 5 个候选分别显示在左上角、右上角，可取消勾选关闭，也可通过 `window.__dxcPokerHints` 配置连接或提交完整快照。关闭提示、结束或离桌使在途提示失效，详见 [`../doudizhu.md`](../doudizhu.md)。DEV 环境先注册协议录制监听，再在助手面板中挂载录制工具；助手与记录保留到页面结束，不随单局面板清理。
+
+poker 左右出牌提示框通过 `subscribeDoudizhuViewMount()` 与明牌框共用挂载生命周期；明牌框移除时一并移除提示框并使原在途结果失效，重新挂载时恢复提示框。右下角助手及其开关、服务地址、DEV 录制工具仍属于页面生命周期。
+
+poker 通过 `syncUserIdentity()` 同步首次协议用户身份，并将 `ClientUserbaseinfoRep` / `ClientUserdetailRep` 交给共用的 `handleUserProfileSkin()`，按本地 `blockSkinStateSwitch` 屏蔽其他用户动态三国秀，保留自己的动态三国秀；该链路不调用经典版 `initFrame()`。
 
 覆盖层通过 `Laya.Utils.getTransformRelativeToWindow(scene, 0, 0)` 读取场景最终的页面原点与缩放。
 该变换包含场景、舞台和 Canvas 适配，以及游戏对 `window.PclobbyEnlargeNumber` 的实际应用，
@@ -62,7 +68,7 @@ graph TD
 ### 3. 页面刷新与销毁
 
 - 页面内只初始化一次 UI，刷新页面后旧脚本与其 DOM、窗口监听、定时任务一起销毁，新页面重新执行 INIT。
-- `frameReady` 保留成功或失败的初始化结果，初始化失败后通过刷新页面重新尝试；HTML 加载失败直接拒绝初始化，由启动入口或重置版协议入口记录错误。
+- `frameReady` 保留成功或失败的初始化结果，初始化失败后通过刷新页面重新尝试；HTML 加载失败直接拒绝初始化，由经典版启动入口记录错误。
 - 主界面窗口订阅持续到页面销毁；拖拽窗口等局部组件仍在自身销毁时取消订阅和断开观察器。页面级 UI 生命周期与下节单局 Room/View 生命周期分别管理。
 
 ---
@@ -324,7 +330,7 @@ graph LR
 | 生命周期阶段 | 核心符号                                                   | 源码位置                                                                                                                                                                     | 职责                                  |
 | ------------ | ---------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------- |
 | 应用装载     | `main('INIT')`                                             | [`src/index.js`](../../src/index.js)                                                                                                                                         | 脚本入口与消息订阅                    |
-| 库就绪轮询   | `waitForFrameEnvironment`                                  | [`src/ui/lifecycle.js`](../../src/ui/lifecycle.js)                                                                                                                           | 等待宿主依赖并返回环境类型            |
+| 库就绪轮询   | `waitForFrameEnvironment`                                  | [`src/ui/lifecycle.js`](../../src/ui/lifecycle.js)                                                                                                                           | 等待经典版宿主依赖就绪                |
 | DOM 注入     | `initFrame`                                                | [`src/dom.js`](../../src/dom.js)                                                                                                                                             | 注入 UI 骨架与配置加载                |
 | 配置解析     | `loadAndParseConfigs`                                      | [`src/config/ConfigManager.js`](../../src/config/ConfigManager.js)                                                                                                           | 解析 `Config_w.sgs`                   |
 | 单局 Room    | `tracker.initTrackerRoom`                                  | [`trackerController.ts`](../../src/tracker/runtime/trackerController.ts)                                                                                                     | 创建 Room 与移动装饰器                |

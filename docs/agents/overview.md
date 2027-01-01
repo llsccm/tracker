@@ -10,7 +10,9 @@
 
 - 本项目是"三国杀打小抄"浏览器用户脚本，基于 Vite 与 `vite-plugin-monkey` 构建。
 - 主要入口：
-  - `src/index.js`：用户脚本主入口，负责初始化与 `window._SGSMODULE` 消息分发。
+  - `src/index.js`：经典版入口，负责初始化；在重制版 poker 页面跳过启动。
+  - `src/poker/index.js`：重制版 poker 独立入口，装配斗地主消息处理、本地模型提示与 DEV 协议录制工具条；模型提示边界见 [`../doudizhu.md`](../doudizhu.md)。
+  - `src/runtime/protocolConsole.js`：两个入口共用的控制台接管与 `window._SGSMODULE` 消息分发。
 - 当前保留范围：记牌器（`src/tracker/` 主动运行）、山河图信息展示、斗地主记牌、基础聊天输出兼容、本地设置、裴秀路线/地图辅助。
 - 已清理/隔离范围：Laya 自动化、后端网络集成、皮肤/主题/壁纸/卡背自定义、报表、CDK、秒杀、签到、快捷语音、自动任务、自动托管、手牌自动化等非保留能力。
 - 核心模块：
@@ -30,12 +32,14 @@
     - `trackerVisibility.ts`：记牌器面板显隐与快捷键
     - 记牌器主面板渲染在 `src/tracker/view/`，不在本目录
   - `src/featureFlags.js`：保留能力标记与消息白名单（生命周期、聊天、山河图、牌局状态、记牌器核心消息）。
-  - `src/logic.js`：游戏消息路由与记牌器核心编排；非保留消息先经白名单过滤。
+  - `src/logic.js`：经典版游戏消息路由与记牌器核心编排，消息经保留白名单过滤；重制版 poker 消息由独立入口处理。
   - `src/handler/`：协议处理器（主要由 `index.js` 聚合导出，部分由 `logic.js` 直接导入）：
-    - `clientEnhancements.js`：特效/皮肤屏蔽、弹窗关闭、心愿池提示与房间口号处理，由 `logic.js` 直接导入。
-    - `userSession.js`：首次用户身份同步、面板初始化与用户信息展示，由 `logic.js` 直接导入。
+    - `clientEnhancements.js`：特效/武将皮肤屏蔽、弹窗关闭、心愿池提示与房间口号处理，由 `logic.js` 直接导入。
+    - `userProfileSkin.js`：经典版与 poker 共用的动态三国秀屏蔽，遵循 `blockSkinStateSwitch` 并保留当前用户的动态三国秀。
+    - `userIdentity.js`：经典版与 poker 共用的首次协议身份同步，不触发经典版界面初始化。
+    - `userSession.js`：经典版首次身份同步后的面板初始化与用户信息展示，由 `logic.js` 直接导入。
     - `chat.js`：聊天过滤、房间号链接化、重复消息与广播兼容。
-    - `doudizhu.js`：斗地主记牌。
+    - `doudizhu.js`：斗地主消息入口与记牌展示；`doudizhuProtocol.js` 归一化协议，`doudizhuState.js` 维护各角色手牌与第一牌堆未见统计，详见 [`../doudizhu.md`](../doudizhu.md)。
     - `StartGame.js`：开局/录像座位注册（`handleStartGame` / `handleRecordStartGame`）；当前 `logic` 主动接通的是录像座位旗标路径。
     - `MsgGameOver.js` / `MsgGameTurnNtf.js` / `GsCGamephaseNtf.js` / `GsCTriggerSpellNew.js`：结束、轮次、阶段、技能触发。
     - `PubGsCMoveCard.js`：移动协议预处理与同步到 `tracker`。

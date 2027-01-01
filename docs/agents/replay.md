@@ -19,6 +19,8 @@
 
 | 路径 | 作用 |
 | --- | --- |
+| `src/recorder/` | DEV 环境的入口消息采集、玩家 ID 匿名化、内存存储与 JSONL 导出，支持 tracker 与斗地主协议 |
+| `tests/recorder/recorder.test.ts` | 录制筛选、正文提取、匿名化与 JSONL 顺序的普通单元测试 |
 | `tests/replay/tracker/protocolReplay.test.ts` | 纯夹具回放器的单元与诊断回归 |
 | `tests/replay/tracker/protocolReplay.runner.js` | 读取本地 JSONL 并执行一次真实录制回放的 Vitest runner |
 | `tests/replay/tracker/helpers/protocolReplay/index.ts` | `TrackerProtocolReplayer`、JSONL 回放编排和报告格式化 |
@@ -62,8 +64,15 @@ PowerShell、编码和文件路径写法按 [`commands.md`](commands.md) 与 Ser
 
 ## JSONL 输入约定
 
-旧浏览器端协议录制器及技能内录制元数据已从运行时移除，待后续改为在宿主入口独立采集；当前离线回放器
-独立维护 `RecordedTrackerProtocol` 类型，直接消费外部或既有 JSONL 录制文件。
+浏览器端录制器在 `src/index.js` 的 DEV 分支通过 `attachProtocolRecorder()` 订阅宿主入口消息，
+独立于技能处理和对局运行状态采集，支持设置页开关、内存存储和 JSONL 导出。协议名列表定义在
+`src/recorder/capture.ts`：`TRACKER_PROTOCOL_CLASSES` 对应既有 tracker 协议，
+`DOUDIZHU_PROTOCOL_CLASSES` 另外包含斗地主选将、阶段、移牌、展示等消息；斗地主的
+`ProtoObj` / `protoObj` 正文会提取为 `payload`，玩家 `uid` 使用会话内稳定匿名 ID。
+
+当前离线回放器独立维护 `RecordedTrackerProtocol` 类型，只消费自身支持的 tracker 协议集合；
+录制器支持斗地主不代表 tracker 回放器支持斗地主。斗地主录制字段和使用方式见
+[`../doudizhu.md`](../doudizhu.md)。
 
 回放移动上下文显式保存 Controller 返回的就绪 Room，玩家区查询使用
 `getPlayerCardsSnapshot(room)`，不经 `GameState.room` 的窄接口访问完整 Room。

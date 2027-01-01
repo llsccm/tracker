@@ -26,7 +26,7 @@ export class SessionPseudonymizer {
 }
 
 export function isPlayerIdField(key: string): boolean {
-  return key === 'user_temp_id' || key === 'ClientID'
+  return key === 'user_temp_id' || key === 'ClientID' || key === 'uid'
 }
 
 export function redactSeatInfoEntry(

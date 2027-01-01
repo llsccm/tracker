@@ -14,7 +14,6 @@ const browserRuntimeGlobals = {
   ChannelUtils: 'readonly',
   JSZip: 'readonly',
   Zlib: 'readonly',
-  unsafeWindow: 'readonly',
   __VERSION__: 'readonly'
 }
 
